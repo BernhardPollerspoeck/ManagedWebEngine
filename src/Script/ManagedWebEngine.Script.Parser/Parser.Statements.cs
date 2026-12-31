@@ -1507,6 +1507,50 @@ internal sealed partial class Parser
         {
             var first = true;
             var done = false;
+            var phase = ImportPhasePrefix();
+            if (phase != ImportPhase.Evaluation)
+            {
+                Next();
+            }
+
+            if (phase == ImportPhase.Source)
+            {
+                var ds = startLoc;
+                var local = ParseIdent(false);
+                CheckLValSimple(local, BindLexical, null, DeclarationKind.Import);
+                specifiers.Add(Done(new ImportDefaultSpecifier(local), ds));
+                ExpectContextual("from");
+                if (type != TokenType.String)
+                {
+                    throw Unexpected();
+                }
+
+                var sourcePhaseFrom = (Literal)ParseExprAtom(null, false);
+                var sourcePhaseAttributes = ParseWithClause();
+                Semicolon();
+                return Done(new ImportDeclaration(specifiers.ToArray(), sourcePhaseFrom, sourcePhaseAttributes, ImportPhase.Source), s);
+            }
+
+            if (phase == ImportPhase.Defer)
+            {
+                var ns = startLoc;
+                Expect(TokenType.Star);
+                ExpectContextual("as");
+                var local = ParseIdent(false);
+                CheckLValSimple(local, BindLexical, null, DeclarationKind.Import);
+                specifiers.Add(Done(new ImportNamespaceSpecifier(local), ns));
+                ExpectContextual("from");
+                if (type != TokenType.String)
+                {
+                    throw Unexpected();
+                }
+
+                var deferFrom = (Literal)ParseExprAtom(null, false);
+                var deferAttributes = ParseWithClause();
+                Semicolon();
+                return Done(new ImportDeclaration(specifiers.ToArray(), deferFrom, deferAttributes, ImportPhase.Defer), s);
+            }
+
             if (type == TokenType.Name)
             {
                 var ds = startLoc;
@@ -1585,6 +1629,53 @@ internal sealed partial class Parser
         var attributes = ParseWithClause();
         Semicolon();
         return Done(new ImportDeclaration(specifiers.ToArray(), source, attributes), s);
+    }
+
+    /// <summary>
+    /// The phase keyword after <c>import</c>: <c>defer</c> before <c>*</c> (<c>import defer * as ns</c>), <c>source</c> before a
+    /// binding (<c>import source x from</c>, also <c>import source from from</c>); otherwise the word is a default binding
+    /// (<c>import defer from</c>, <c>import source, { a } from</c>) and the import is of the evaluation phase.
+    /// </summary>
+    private ImportPhase ImportPhasePrefix()
+    {
+        if (type != TokenType.Name || containsEsc || value is not ("defer" or "source"))
+        {
+            return ImportPhase.Evaluation;
+        }
+
+        var next = SkipWhiteSpaceFrom(pos, out _);
+        if ((string)value! == "defer")
+        {
+            return CharAt(next) == '*' ? ImportPhase.Defer : ImportPhase.Evaluation;
+        }
+
+        var word = WordAt(next, out var end);
+        if (word is null)
+        {
+            // A binding written with an escape (import source \u0078 from) is still a binding.
+            return CharAt(next) == '\\' ? ImportPhase.Source : ImportPhase.Evaluation;
+        }
+
+        // import source from "x" imports the default as source; import source from from "x" is a source phase import of from.
+        return word != "from" || WordAt(SkipWhiteSpaceFrom(end, out _), out _) == "from" ? ImportPhase.Source : ImportPhase.Evaluation;
+    }
+
+    /// <summary>The identifier without escapes that starts at <paramref name="p"/>, or null.</summary>
+    private string? WordAt(int p, out int end)
+    {
+        end = p;
+        var ch = FullCharCodeAt(p);
+        if (ch < 0 || !IsIdentifierStart(ch))
+        {
+            return null;
+        }
+
+        while (end < input.Length && IsIdentifierChar(ch = FullCharCodeAt(end)))
+        {
+            end += ch > 0xFFFF ? 2 : 1;
+        }
+
+        return CharAt(end) == '\\' ? null : input[p..end];
     }
 
     private IReadOnlyList<ImportAttribute> ParseWithClause()

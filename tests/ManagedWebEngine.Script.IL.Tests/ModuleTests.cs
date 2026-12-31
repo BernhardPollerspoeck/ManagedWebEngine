@@ -1,6 +1,9 @@
 namespace ManagedWebEngine.Script.IL.Tests;
 
-/// <summary>ES modules (#1416): live bindings, cycles, errors in the graph, top-level await and import().</summary>
+/// <summary>
+/// ES modules (#1416): live bindings, cycles, errors in the graph, top-level await and import(); import defer and the
+/// source phase imports (#1586).
+/// </summary>
 public sealed class ModuleTests
 {
     private const string Base = "https://example.test/";
@@ -142,5 +145,96 @@ public sealed class ModuleTests
         Assert.True(second.Succeeded, second.Error?.Message);
         var lines = _host.Lines.Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(["call framework", "job framework", "page document", "timer framework"], lines);
+    }
+
+    [Fact]
+    public void DeferredImportEvaluatesOnFirstUseOfAStringKey()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import defer * as ns from './dep.js';
+            import * as eager from './other.js';
+            console.log('main');
+            console.log(ns[Symbol.toStringTag] + ' ' + ns.then + ' ' + (ns === eager));
+            console.log('value ' + ns.value);
+            console.log(Object.keys(ns).join());
+            """;
+        _host.Modules[Base + "dep.js"] = "console.log('dep'); export const value = 42; export function then() {}";
+        _host.Modules[Base + "other.js"] = "console.log('other');";
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("other\nmain\nDeferred Module undefined false\ndep\nvalue 42\nvalue", output);
+    }
+
+    [Fact]
+    public void DeferredImportEvaluatesItsAsyncDependenciesAtOnce()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import defer * as ns from './dep.js';
+            console.log('main');
+            console.log(ns.value);
+            """;
+        _host.Modules[Base + "dep.js"] = "import { tla } from './tla.js'; console.log('dep'); export const value = tla;";
+        _host.Modules[Base + "tla.js"] = "console.log('tla'); await null; export const tla = 'done';";
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("tla\nmain\ndep\ndone", output);
+    }
+
+    [Fact]
+    public void DeferredNamespaceThrowsWhileItsModuleEvaluates()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import defer * as ns from './dep.js';
+            globalThis.ns = ns;
+            try { ns.value; } catch (e) { console.log(e.constructor.name); }
+            """;
+        _host.Modules[Base + "dep.js"] = """
+            try { globalThis.ns.value; } catch (e) { console.log('inner ' + e.constructor.name); }
+            export const value = 1;
+            throw new RangeError('boom');
+            """;
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("inner TypeError\nRangeError", output);
+    }
+
+    [Fact]
+    public void DynamicImportDeferDoesNotEvaluate()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import.defer('./dep.js').then(ns => {
+              console.log('loaded ' + ns[Symbol.toStringTag]);
+              console.log(ns.value);
+            });
+            """;
+        _host.Modules[Base + "dep.js"] = "console.log('dep'); export const value = 7;";
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("loaded Deferred Module\ndep\n7", output);
+    }
+
+    [Fact]
+    public void SourcePhaseImportOfAJavaScriptModuleIsASyntaxError()
+    {
+        _host.Modules[Base + "main.js"] = "import source x from './dep.js'; console.log('main');";
+        _host.Modules[Base + "dep.js"] = "console.log('dep');";
+        _host.Modules[Base + "dynamic.js"] = "import.source('./dep.js').catch(e => console.log(e.constructor.name + ': ' + e.message));";
+
+        var (result, output) = Run("main.js");
+        var (dynamic, dynamicOutput) = Run("dynamic.js");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("SyntaxError", result.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, output);
+        Assert.True(dynamic.Succeeded, dynamic.Error?.Message);
+        Assert.Equal("SyntaxError: Source phase import object is not available for requested module './dep.js'", dynamicOutput);
     }
 }

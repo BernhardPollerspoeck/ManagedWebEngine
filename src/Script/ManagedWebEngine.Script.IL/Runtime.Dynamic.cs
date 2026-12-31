@@ -271,4 +271,13 @@ internal static partial class Runtime
 
         return arguments[0] is string text ? realm.RunEval(text, strict, env, inParameters) : arguments[0];
     }
+
+    /// <summary>
+    /// <see cref="CallEval"/> in tail position of strict code (#1587): a function other than the realm's eval is a proper tail
+    /// call where it allows one; a direct eval never is.
+    /// </summary>
+    public static object TailCallEval(object callee, object thisValue, object[] arguments, Env? env, bool strict, bool inParameters) =>
+        ReferenceEquals(callee, R.EvalFunction)
+            ? CallEval(callee, thisValue, arguments, env, strict, inParameters)
+            : TailCall(callee, thisValue, arguments, "eval");
 }

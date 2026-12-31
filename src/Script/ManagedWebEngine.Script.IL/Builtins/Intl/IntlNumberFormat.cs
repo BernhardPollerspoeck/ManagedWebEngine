@@ -37,6 +37,9 @@ internal sealed class NumberFormatter
     public int RoundingIncrement = 1;
     public string TrailingZeroDisplay = "auto";
 
+    /// <summary>The exact decimal value to format instead of the double's digits (DurationFormat's seconds with their fraction, #1588).</summary>
+    public string? ExactValue;
+
     /// <summary>The rounding type: "fractionDigits", "significantDigits", "morePrecision" or "lessPrecision".</summary>
     public string RoundingType = "fractionDigits";
 
@@ -47,9 +50,11 @@ internal sealed class NumberFormatter
     // ----- Digits -----
 
     /// <summary>The decimal digits of |x| in its shortest round-trip form: value = 0.digits × 10^exponent.</summary>
-    private static (List<int> Digits, int Exponent) Decompose(double x)
+    private static (List<int> Digits, int Exponent) Decompose(double x) => Decompose(Math.Abs(x).ToString("R", CultureInfo.InvariantCulture));
+
+    /// <summary>The decimal digits of a decimal string without sign (an exact mathematical value, as DurationFormat passes).</summary>
+    private static (List<int> Digits, int Exponent) Decompose(string text)
     {
-        var text = Math.Abs(x).ToString("R", CultureInfo.InvariantCulture);
         var exponent = 0;
         var e = text.IndexOf('E');
         if (e >= 0)
@@ -140,7 +145,7 @@ internal sealed class NumberFormatter
     /// <summary>The integer and fraction digits of |x| rounded as the options say (ECMA-402 FormatNumericToString).</summary>
     public (string Integer, string Fraction) ToDigits(double x)
     {
-        var (digits, exponent) = Decompose(x);
+        var (digits, exponent) = ExactValue is { } exact ? Decompose(exact.TrimStart('-')) : Decompose(x);
         var negative = x < 0;
         var type = RoundingType;
         int minFrac = MinimumFractionDigits ?? 0, maxFrac = MaximumFractionDigits ?? 3;

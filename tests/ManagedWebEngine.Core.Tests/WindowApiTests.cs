@@ -10,6 +10,7 @@ using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -794,8 +795,10 @@ public sealed class WindowApiTests
         Assert.Contains("inner true true true true iframe 0 1", console);
     }
 
-    [Fact]
-    public async Task A_frame_message_to_its_parent_names_the_frame_as_source_and_the_reply_comes_from_the_parent()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_frame_message_to_its_parent_names_the_frame_as_source_and_the_reply_comes_from_the_parent(string engine)
     {
         await using var session = await Session.OpenAsync("""
             <script>
@@ -808,7 +811,7 @@ public sealed class WindowApiTests
               onmessage = (e) => console.log('frame got', e.data, e.source === parent);
               parent.postMessage('hi', '*');
             </script>"></iframe>
-            """);
+            """, engine: engine);
         await session.FramePixelsAsync();
         await session.SyncAsync();
 
@@ -989,8 +992,10 @@ public sealed class WindowApiTests
         Assert.Contains("got outer,inner", console);
     }
 
-    [Fact]
-    public async Task A_cross_origin_frame_throws_a_security_error_beyond_its_restricted_window()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_cross_origin_frame_throws_a_security_error_beyond_its_restricted_window(string engine)
     {
         await using var session = await Session.OpenAsync("""
             <iframe src="data:text/html,<script>var secret = 1; parent.postMessage('ready', '*');</script>"></iframe>
@@ -998,16 +1003,18 @@ public sealed class WindowApiTests
               onmessage = () => {
                 const iframe = document.querySelector('iframe'), w = iframe.contentWindow;
                 console.log('restricted', iframe.contentDocument, typeof w.postMessage, w.closed, w.parent === window, typeof w.location);
+                try { Object.getPrototypeOf(w); Object.keys(w); 'postMessage' in w; console.log('reflect ok'); } catch (e) { console.log('reflect', e.name); }
                 for (const access of [() => w.document, () => w.secret, () => { w.secret = 2; }, () => w.alert('x')]) {
                   try { access(); console.log('reached'); } catch (e) { console.log('blocked', e.name, e instanceof DOMException, e.message); }
                 }
               };
             </script>
-            """);
+            """, engine: engine);
         await session.SyncAsync();
 
         var console = session.Console();
         Assert.Contains("restricted null function false true object", console);
+        Assert.Contains("reflect ok", console);
         Assert.Equal(4, console.Count(line =>
             line == "blocked SecurityError true Blocked a frame with origin \"https://window.test\" from accessing a cross-origin frame."));
         Assert.DoesNotContain("reached", console);
@@ -1055,6 +1062,57 @@ public sealed class WindowApiTests
         Assert.Contains("page null", console);
         Assert.Equal(2, console.Count(line => line == "page blocked SecurityError"));
         Assert.DoesNotContain(console, line => line.Contains("reached"));
+    }
+
+    // Both engines (#1582): a same-origin frame's content window sends as the page (event.source is the page's window of the
+    // frame and the frame's parent), and a kept content window is checked again once its frame navigated to another origin.
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_same_origin_content_window_posts_as_its_caller_and_is_checked_again_after_a_cross_origin_navigation(string engine)
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe srcdoc="<script>
+              var value = 'same';
+              onmessage = (e) => { console.log('frame got', e.data, e.source === parent); e.source.postMessage('re-' + e.data, '*'); };
+              parent.postMessage('ready', '*');
+            </script>"></iframe>
+            <script>
+              const iframe = document.querySelector('iframe');
+              let kept, keptGetter, keptFunction;
+              onmessage = (e) => {
+                console.log('page got', e.data, e.source === iframe.contentWindow);
+                if (e.data === 'ready') {
+                  kept = iframe.contentWindow;
+                  keptGetter = Object.getOwnPropertyDescriptor(kept, 'scrollY')?.get ?? (() => kept.scrollY);
+                  keptFunction = kept.scrollTo;
+                  console.log('same', kept.value, kept === iframe.contentWindow, kept.document === iframe.contentDocument);
+                  kept.postMessage('ping', '*');
+                } else if (e.data === 're-ping') {
+                  kept.location.href = 'data:text/html,<script>parent.postMessage(`second`, `*`)<\/script>';
+                } else {
+                  try { console.log('after', kept.value); } catch (error) { console.log('after', error.name, iframe.contentDocument, kept === iframe.contentWindow); }
+                  // What was taken from the frame's window before no longer reaches the next, cross-origin document.
+                  try { console.log('kept getter reached', keptGetter.call(null)); } catch (error) { console.log('kept getter blocked'); }
+                  try { keptFunction.call(null, 0, 10); console.log('kept function reached'); } catch (error) { console.log('kept function blocked'); }
+                }
+              };
+            </script>
+            """, engine: engine);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("page got ready true", console);
+        Assert.Contains("same same true true", console);
+        Assert.Contains("frame got ping true", console);
+        Assert.Contains("page got re-ping true", console);
+        Assert.Contains("page got second true", console);
+        Assert.Contains("after SecurityError null true", console);
+        Assert.Contains("kept getter blocked", console);
+        Assert.Contains("kept function blocked", console);
     }
 
     [Fact]
@@ -1121,7 +1179,7 @@ public sealed class WindowApiTests
 
         public List<string> Console() => All.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
 
-        public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null)
+        public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null, string engine = "jint")
         {
             var services = Fakes.Services() with
             {
@@ -1139,7 +1197,7 @@ public sealed class WindowApiTests
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
-                Script = new JintScriptEngine(),
+                Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
                 ScriptLimits = limits ?? ScriptLimits.Default,
             };
             var session = new Session(InProcessEngine.Start(services));

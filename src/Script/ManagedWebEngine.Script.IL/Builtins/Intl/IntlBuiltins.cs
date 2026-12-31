@@ -145,9 +145,9 @@ internal sealed partial class Realm
             var key = Operations.ToString(A(a, 0));
             IEnumerable<string> values = key switch
             {
-                // Only what the own constructors accept: DateTimeFormat takes the ca values gregory and iso8601, the Collator no co value.
+                // Only what the own constructors accept: DateTimeFormat takes the ca values gregory and iso8601, the Collator the root collations.
                 "calendar" => ["gregory", "iso8601"],
-                "collation" => [],
+                "collation" => RootCollations,
                 "currency" => SupportedCurrencies.Value,
                 "numberingSystem" => ["latn"],
                 "timeZone" => SupportedTimeZones.Value,
@@ -164,6 +164,7 @@ internal sealed partial class Realm
         SetUpListFormat(intl);
         SetUpDisplayNames(intl);
         SetUpLocale(intl);
+        SetUpDurationFormat(intl);
 
         Method(StringPrototype, "localeCompare", 1, (t, a) =>
         {
@@ -274,9 +275,16 @@ internal sealed partial class Realm
         var numeric = GetBool(options, "numeric", null);
         var caseFirst = GetString(options, "caseFirst", ["upper", "lower", "false"], null);
         var (locale, dataLocale, keywords) = Resolve(requested, DefaultLocale,
-            new Dictionary<string, string?> { ["co"] = null, ["kf"] = caseFirst, ["kn"] = numeric is { } n ? (n ? "true" : "false") : null },
-            (key, value) => key switch { "kn" => value is "true" or "false", "kf" => value is "upper" or "lower" or "false", _ => false });
+            new Dictionary<string, string?> { ["co"] = collation, ["kf"] = caseFirst, ["kn"] = numeric is { } n ? (n ? "true" : "false") : null },
+            (key, value) => key switch
+            {
+                "kn" => value is "true" or "false",
+                "kf" => value is "upper" or "lower" or "false",
+                "co" => RootCollations.Contains(value),
+                _ => false,
+            });
         state.Locale = locale;
+        state.Collation = keywords["co"] ?? "default";
         state.Numeric = keywords["kn"] == "true";
         state.CaseFirst = keywords["kf"] ?? "false";
         state.Sensitivity = GetString(options, "sensitivity", ["base", "accent", "case", "variant"], null) ?? "variant";
@@ -294,9 +302,9 @@ internal sealed partial class Realm
         {
             var o = This(t, "NumberFormat", "format");
             var f = (NumberFormatter)o.State;
-            return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => f.Format(ToIntlNumber(A(a, 0))));
+            return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => string.Concat(NumberParts(f, A(a, 0)).Select(part => part.Value)));
         });
-        Method(p, "formatToParts", 1, (t, a) => PartsArray(((NumberFormatter)This(t, "NumberFormat", "formatToParts").State).FormatToParts(ToIntlNumber(A(a, 0))), null));
+        Method(p, "formatToParts", 1, (t, a) => PartsArray(NumberParts((NumberFormatter)This(t, "NumberFormat", "formatToParts").State, A(a, 0)), null));
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
             var f = (NumberFormatter)This(t, "NumberFormat", "resolvedOptions").State;
@@ -316,6 +324,31 @@ internal sealed partial class Realm
     }
 
     private static double ToIntlNumber(object value) => ToNumber(ToPrimitive(value, "number"));
+
+    /// <summary>
+    /// The parts of a value as ToIntlMathematicalValue reads it: a decimal string keeps its exact digits (in the standard
+    /// notation, not as a percent), any other value is its Number.
+    /// </summary>
+    private static List<Part> NumberParts(NumberFormatter f, object value)
+    {
+        var primitive = ToPrimitive(value, "number");
+        var x = ToNumber(primitive);
+        f.ExactValue = primitive is string s && double.IsFinite(x) && f.Notation == "standard" && f.Style != "percent"
+            && DecimalLiteral().Match(s) is { Success: true } m
+            ? m.Groups[1].Value.ToUpperInvariant()
+            : null;
+        try
+        {
+            return f.FormatToParts(x);
+        }
+        finally
+        {
+            f.ExactValue = null;
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*[+-]?((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$")]
+    private static partial System.Text.RegularExpressions.Regex DecimalLiteral();
 
     private JsArray PartsArray(List<Part> parts, string? unit)
     {
@@ -1101,10 +1134,16 @@ internal sealed partial class Realm
             var language = Subtag("language", v => v.Length is 2 or 3 or (>= 5 and <= 8) && v.All(char.IsAsciiLetter));
             var script = Subtag("script", v => v.Length == 4 && v.All(char.IsAsciiLetter));
             var region = Subtag("region", v => v.Length == 2 && v.All(char.IsAsciiLetter) || v.Length == 3 && v.All(char.IsAsciiDigit));
+            var variants = Subtag("variants", v =>
+            {
+                var list = v.ToLowerInvariant().Split('-');
+                return list.All(x => x.Length is >= 5 and <= 8 && x.All(char.IsAsciiLetterOrDigit) || x.Length == 4 && char.IsAsciiDigit(x[0]) && x.All(char.IsAsciiLetterOrDigit))
+                    && list.Distinct(StringComparer.Ordinal).Count() == list.Length;
+            });
             var finalScript = script ?? parts.Script;
             var finalRegion = region ?? parts.Region;
             var baseTag = (language ?? parts.Language) + (finalScript is null ? string.Empty : "-" + finalScript)
-                + (finalRegion is null ? string.Empty : "-" + finalRegion) + parts.Variants;
+                + (finalRegion is null ? string.Empty : "-" + finalRegion) + (variants is null ? parts.Variants : "-" + variants);
             var keywords = UnicodeKeywords(canonical);
             void Keyword(string option, string key, string[]? values)
             {
@@ -1112,6 +1151,12 @@ internal sealed partial class Realm
                 if (value is null)
                 {
                     return;
+                }
+
+                if (option == "firstDayOfWeek")
+                {
+                    // WeekdayToUValue: the numbers 0 to 7 name the days, 0 and 7 both Sunday.
+                    value = value switch { "0" or "7" => "sun", "1" => "mon", "2" => "tue", "3" => "wed", "4" => "thu", "5" => "fri", "6" => "sat", _ => value };
                 }
 
                 if (values is null && option != "numeric" && !IsUnicodeType(value))
@@ -1124,6 +1169,7 @@ internal sealed partial class Realm
 
             Keyword("calendar", "ca", null);
             Keyword("collation", "co", null);
+            Keyword("firstDayOfWeek", "fw", null);
             Keyword("hourCycle", "hc", ["h11", "h12", "h23", "h24"]);
             Keyword("caseFirst", "kf", ["upper", "lower", "false"]);
             Keyword("numeric", "kn", null);
@@ -1134,13 +1180,16 @@ internal sealed partial class Realm
             return new JsLocale(proto, full);
         });
         JsLocale ThisLocale(object t, string name) => t as JsLocale ?? throw TypeError($"Method Intl.Locale.prototype.{name} called on incompatible receiver");
+        p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.Locale", PropertyFlags.Configurable));
+        SetUpLocaleInfo(p, ThisLocale);
         Method(p, "toString", 0, (t, _) => ThisLocale(t, "toString").Tag);
         Method(p, "toJSON", 0, (t, _) => ThisLocale(t, "toJSON").Tag);
         Accessor(p, "baseName", t => BaseName(ThisLocale(t, "baseName").Tag));
         Accessor(p, "language", t => ParseLocale(ThisLocale(t, "language").Tag).Language);
         Accessor(p, "script", t => ParseLocale(ThisLocale(t, "script").Tag).Script ?? (object)Undefined.Value);
         Accessor(p, "region", t => ParseLocale(ThisLocale(t, "region").Tag).Region ?? (object)Undefined.Value);
-        foreach (var (name, key) in new[] { ("calendar", "ca"), ("collation", "co"), ("hourCycle", "hc"), ("caseFirst", "kf"), ("numberingSystem", "nu") })
+        Accessor(p, "variants", t => ParseLocale(ThisLocale(t, "variants").Tag).Variants is { Length: > 0 } v ? v[1..] : Undefined.Value);
+        foreach (var (name, key) in new[] { ("calendar", "ca"), ("collation", "co"), ("firstDayOfWeek", "fw"), ("hourCycle", "hc"), ("caseFirst", "kf"), ("numberingSystem", "nu") })
         {
             Accessor(p, name, t => UnicodeKeywords(ThisLocale(t, name).Tag).TryGetValue(key, out var v) ? v == "true" ? string.Empty : v : Undefined.Value);
         }
@@ -1166,6 +1215,85 @@ internal sealed partial class Realm
             var parts = ParseLocale(locale.Tag);
             return WithBase(locale, IntlTables.Minimize(parts.Language, parts.Script, parts.Region));
         });
+    }
+
+    /// <summary>The collations of CLDR's root locale, which getCollations names and the Collator accepts (on the locale's own order).</summary>
+    private static readonly string[] RootCollations = ["emoji", "eor"];
+
+    /// <summary>The Intl Locale Info methods (#1588): the locale's preferences from its keywords, else from its region's data.</summary>
+    private void SetUpLocaleInfo(JsObject p, Func<object, string, JsLocale> thisLocale)
+    {
+        // A keyword of the tag wins; "true" (a keyword without value) is the empty string, as the getters give it.
+        JsArray FromKeyword(string tag, string key, Func<string[]> data) =>
+            MakeArray((UnicodeKeywords(tag).TryGetValue(key, out var value) ? [value == "true" ? string.Empty : value] : data()).Cast<object>());
+
+        Method(p, "getCalendars", 0, (t, _) =>
+        {
+            var tag = thisLocale(t, "getCalendars").Tag;
+            return FromKeyword(tag, "ca", () => IntlTables.RegionCalendars(PreferenceRegion(tag)));
+        });
+        Method(p, "getCollations", 0, (t, _) => FromKeyword(thisLocale(t, "getCollations").Tag, "co", () => RootCollations));
+        Method(p, "getHourCycles", 0, (t, _) =>
+        {
+            var tag = thisLocale(t, "getHourCycles").Tag;
+            return FromKeyword(tag, "hc", () => [IntlTables.HourCycle(ParseLocale(tag).Language, PreferenceRegion(tag))]);
+        });
+        Method(p, "getNumberingSystems", 0, (t, _) =>
+        {
+            var tag = thisLocale(t, "getNumberingSystems").Tag;
+            return FromKeyword(tag, "nu", () => [NumberFormatter.DefaultNumberingSystem(BaseName(tag))]);
+        });
+        Method(p, "getTimeZones", 0, (t, _) =>
+        {
+            // Only the region subtag names the zones; without one there are none to name.
+            var region = ParseLocale(thisLocale(t, "getTimeZones").Tag).Region;
+            return region is null ? Undefined.Value : MakeArray(IanaTimeZones.ZonesOfRegion(region).Cast<object>());
+        });
+        Method(p, "getTextInfo", 0, (t, _) =>
+        {
+            var parts = ParseLocale(thisLocale(t, "getTextInfo").Tag);
+            var script = parts.Script ?? IntlTables.Maximize(parts.Language, null, parts.Region).Script;
+            var info = new JsObject(ObjectPrototype);
+            info.DefineOwn("direction", new PropertySlot(script is null ? Undefined.Value : IntlTables.ScriptDirection(script) ?? (object)Undefined.Value, PropertyFlags.All));
+            return info;
+        });
+        Method(p, "getWeekInfo", 0, (t, _) =>
+        {
+            var tag = thisLocale(t, "getWeekInfo").Tag;
+            var (firstDay, weekend) = IntlTables.WeekData(PreferenceRegion(tag));
+            if (UnicodeKeywords(tag).TryGetValue("fw", out var fw) && Array.IndexOf(["mon", "tue", "wed", "thu", "fri", "sat", "sun"], fw) is var day and >= 0)
+            {
+                firstDay = day + 1;
+            }
+
+            return ResolvedObject(("firstDay", firstDay), ("weekend", MakeArray(weekend.Select(d => (object)(double)d))));
+        });
+    }
+
+    /// <summary>
+    /// The region of a locale's regional preferences (Intl Locale Info, the region of a locale): the "rg" override, the
+    /// region subtag, the region of the "sd" subdivision, the likely region, and the world (001) without any.
+    /// </summary>
+    private static string PreferenceRegion(string tag)
+    {
+        var keywords = UnicodeKeywords(tag);
+        if (keywords.TryGetValue("rg", out var rg) && rg.EndsWith("zzzz", StringComparison.Ordinal) && rg.Length is 6 or 7)
+        {
+            return rg[..^4].ToUpperInvariant();
+        }
+
+        var parts = ParseLocale(tag);
+        if (parts.Region is { } region)
+        {
+            return region;
+        }
+
+        if (keywords.TryGetValue("sd", out var sd) && sd.Length >= 3)
+        {
+            return char.IsAsciiDigit(sd[0]) ? sd[..3] : sd[..2].ToUpperInvariant();
+        }
+
+        return IntlTables.Maximize(parts.Language, parts.Script, null).Region ?? "001";
     }
 
     private static (string Language, string? Script, string? Region, string Variants) ParseLocale(string tag)

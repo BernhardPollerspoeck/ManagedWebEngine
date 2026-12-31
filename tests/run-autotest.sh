@@ -4,8 +4,8 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--acceptance]
-#        [--soak-minutes <n>] [--checks-fail-run] [--checks-history <file>] [--gate] [results-folder]
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--bot-checks]
+#        [--acceptance] [--soak-minutes <n>] [--both-engines] [--checks-fail-run] [--checks-history <file>] [--gate] [results-folder]
 #        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), against
 #                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
@@ -23,6 +23,8 @@
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 #   --real-sites           also renders the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side
 #                          by side (needs network; nightly).
+#   --bot-checks           also renders the bot checks and sign-in pages of tests/bot-checks.txt in the engine (also with the
+#                          Firefox mask, --firefox-mask) and in Playwright's Chromium (#1389; needs network; nightly, #1583).
 #   --acceptance           also runs the acceptance check of real sites (#1490, criterion C of release 1: tests/acceptance-sites.txt,
 #                          the steps of every site in the engine and in Chromium; needs network and Chromium; nightly). Its
 #                          verdict (passed, failed, or not measurable when a site did not load in both browsers because of the
@@ -31,6 +33,13 @@
 #                          4 pages out of process through tests/real-sites.txt and the local test pages, the memory of every
 #                          process sampled; verdict (passed or failed, with the reason) in "Nightly checks", the memory curve
 #                          in <results>/soak/memory.svg.
+#   --both-engines         runs the real sites, the bot checks, the acceptance check, the soak run, Speedometer and every WPT
+#                          testharness.js page (with --wpt-testharness-all) once more on the own JavaScript engine Script.IL
+#                          (--engine il, #1583; the evidence #1498 asks for before the switch), with their results next to
+#                          Jint's in the section "Jint and Script.IL" of report.md (WPT per directory; Speedometer per step
+#                          both engines finished, from the step logs both runs then write). Only the nightly workflow uses it:
+#                          it doubles those runs (every WPT testharness.js page takes about 105 minutes per engine). The
+#                          checks on Script.IL are informational: they never fail the run, also not with --checks-fail-run.
 #   --checks-fail-run      a failed --acceptance or --soak-minutes check makes the run exit with 4 (otherwise they have a status
 #                          of their own in report.md and never change the exit code; exit code 3 stays the gate's, for the
 #                          conformance regressions). A check that did not run counts as failed.
@@ -64,6 +73,8 @@ testharness_all=0
 run_speedometer=0
 run_real_sites=0
 run_acceptance=0
+run_bot_checks=0
+both_engines=0
 soak_minutes=0
 checks_fail_run=0
 checks_history_in=""
@@ -76,6 +87,8 @@ while [ $# -gt 0 ]; do
     --speedometer) run_speedometer=1; shift ;;
     --real-sites) run_real_sites=1; shift ;;
     --acceptance) run_acceptance=1; shift ;;
+    --bot-checks) run_bot_checks=1; shift ;;
+    --both-engines) both_engines=1; shift ;;
     --soak-minutes)
       if [ $# -lt 2 ] || ! [[ "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v m="$2" 'BEGIN { exit !(m > 0) }'; then
         echo "--soak-minutes needs a number of minutes above 0" >&2; exit 2
@@ -490,6 +503,19 @@ if [ "$run_wpt" -eq 1 ] && { [ "$wpt_all" -eq 1 ] || [ "${testharness_args[0]}" 
   phase_end
 fi
 
+# Every vendored testharness.js page on Script.IL too (#1583), only with --wpt-testharness-all and --both-engines (nightly):
+# about 105 minutes, numbers next to Jint's per directory in the section "Jint and Script.IL" of report.md. No baseline of
+# all pages on the own engine yet, so it is not gated; the gated dom/events step above stays.
+testharness_all_il_status=skipped
+if [ "$run_wpt" -eq 1 ] && [ "$testharness_all" -eq 1 ] && [ "$both_engines" -eq 1 ]; then
+  phase_begin "WPT testharness.js pages, all (own engine)"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    --engine il --testharness tests/data/wpt "$results/wpt-testharness-all-il" - \
+    2>&1 | tee "$results/wpt-testharness-all-il.log"
+  testharness_all_il_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
 # The WebAssembly spec tests (every .wast file of tests/data/wasm-spec) against IWasmEngine (the own compiler), in every
 # run, partial runs included (a few seconds): numbers into report.md, never the exit code without --gate.
 phase_begin "WebAssembly spec tests"
@@ -537,20 +563,38 @@ fi
 # Speedometer 3 (tests/data/speedometer), only with --speedometer: each default workload in a fresh page of the engine and
 # of Playwright's Chromium (when installed), from a local server; scores and per-workload results into report.md, never
 # the exit code without --gate (#1500: with it a workload of its baseline that does not pass makes the exit code 3).
+# With --both-engines (#1583) both runs keep the step parts each workload finished (--steps: read with every result poll,
+# every 500 ms, and once more after the result) and the workloads run once more on Script.IL (ungated: the baseline is
+# Jint's); the steps both engines finished are compared in speedometer/engines.md.
 speedometer_status=0
+speedometer_il_status=skipped
+speedometer_step_args=()
+if [ "$both_engines" -eq 1 ]; then speedometer_step_args=(--steps); fi
 if [ "$run_speedometer" -eq 1 ]; then
   phase_begin "Speedometer 3"
   dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- \
-    tests/data/speedometer "$results/speedometer" "${gate_args[@]}" \
+    tests/data/speedometer "$results/speedometer" "${gate_args[@]}" "${speedometer_step_args[@]}" \
     2>&1 | tee "$results/speedometer.log"
   speedometer_status=${PIPESTATUS[0]}
   phase_end
+  if [ "$both_engines" -eq 1 ]; then
+    phase_begin "Speedometer 3 (own engine)"
+    dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release --no-build -- \
+      tests/data/speedometer "$results/speedometer-il" --engine il "${speedometer_step_args[@]}" \
+      2>&1 | tee "$results/speedometer-il.log"
+    speedometer_il_status=${PIPESTATUS[0]}
+    dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release --no-build -- \
+      --compare-engines "$results/speedometer" "$results/speedometer-il" "$results/speedometer/engines.md" \
+      2>&1 | tee -a "$results/speedometer-il.log"
+    phase_end
+  fi
 fi
 
 # The real-site check (tests/real-sites.txt), only with --real-sites: each site in a fresh engine and a fresh page of
 # Playwright's Chromium (when installed), over the network; the summary with both screenshots side by side into report.md,
 # never the exit code.
 real_sites_status=0
+real_sites_il_status=skipped
 if [ "$run_real_sites" -eq 1 ]; then
   phase_begin "Real sites"
   dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- \
@@ -558,6 +602,36 @@ if [ "$run_real_sites" -eq 1 ]; then
     2>&1 | tee "$results/real-sites.log"
   real_sites_status=${PIPESTATUS[0]}
   phase_end
+  if [ "$both_engines" -eq 1 ]; then
+    phase_begin "Real sites (own engine)"
+    dotnet run --project tests/ManagedWebEngine.RealSites -c Release --no-build -- \
+      tests/real-sites.txt "$results/real-sites-il" --engine il \
+      2>&1 | tee "$results/real-sites-il.log"
+    real_sites_il_status=${PIPESTATUS[0]}
+    phase_end
+  fi
+fi
+
+# The bot checks (tests/bot-checks.txt, #1389), only with --bot-checks: each page in the engine, once more with the Firefox
+# mask for its site, and in Chromium, with 8 s to settle (the challenges take their time); with --both-engines also on
+# Script.IL (#1583). The summary into report.md, never the exit code.
+bot_checks_status=skipped
+bot_checks_il_status=skipped
+if [ "$run_bot_checks" -eq 1 ]; then
+  phase_begin "Bot checks"
+  dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- \
+    tests/bot-checks.txt "$results/bot-checks" --firefox-mask --settle-seconds 8 \
+    2>&1 | tee "$results/bot-checks.log"
+  bot_checks_status=${PIPESTATUS[0]}
+  phase_end
+  if [ "$both_engines" -eq 1 ]; then
+    phase_begin "Bot checks (own engine)"
+    dotnet run --project tests/ManagedWebEngine.RealSites -c Release --no-build -- \
+      tests/bot-checks.txt "$results/bot-checks-il" --firefox-mask --settle-seconds 8 --engine il \
+      2>&1 | tee "$results/bot-checks-il.log"
+    bot_checks_il_status=${PIPESTATUS[0]}
+    phase_end
+  fi
 fi
 
 # The acceptance check of real sites (tests/acceptance-sites.txt, #1502), only with --acceptance: every site in a fresh engine
@@ -572,6 +646,15 @@ if [ "$run_acceptance" -eq 1 ]; then
   acceptance_status=${PIPESTATUS[0]}
   phase_end
 fi
+acceptance_il_status=skipped
+if [ "$run_acceptance" -eq 1 ] && [ "$both_engines" -eq 1 ]; then
+  phase_begin "Acceptance of real sites (own engine)"
+  dotnet run --project tests/ManagedWebEngine.RealSites -c Release --no-build -- \
+    tests/acceptance-sites.txt "$results/acceptance-il" --acceptance --engine il \
+    2>&1 | tee "$results/acceptance-il.log"
+  acceptance_il_status=${PIPESTATUS[0]}
+  phase_end
+fi
 
 # The short soak run (#1465, #1502), only with --soak-minutes: 4 pages out of process for that many minutes through the
 # real sites and the local test pages, the crash check at half time; verdict.txt (passed or failed, with the reason) and the
@@ -584,6 +667,15 @@ if [ "$soak_minutes" != 0 ]; then
     tests/real-sites.txt "$results/soak" --tabs 4 --minutes "$soak_minutes" --warmup-minutes "$soak_warmup" \
     2>&1 | tee "$results/soak.log"
   soak_status=${PIPESTATUS[0]}
+  phase_end
+fi
+soak_il_status=skipped
+if [ "$soak_minutes" != 0 ] && [ "$both_engines" -eq 1 ]; then
+  phase_begin "Soak run ($soak_minutes min, own engine)"
+  dotnet run --project tests/ManagedWebEngine.Soak -c Release --no-build -- \
+    tests/real-sites.txt "$results/soak-il" --tabs 4 --minutes "$soak_minutes" --warmup-minutes "$soak_warmup" --engine il \
+    2>&1 | tee "$results/soak-il.log"
+  soak_il_status=${PIPESTATUS[0]}
   phase_end
 fi
 
@@ -711,8 +803,9 @@ checks=()
 checks_failed=0
 nightly_date=$(date -u +%Y-%m-%d)
 nightly_commit=$(git rev-parse --short HEAD 2> /dev/null || echo unknown)
+# A fourth argument "informational" (the checks on Script.IL, #1583): in the table and the history, but never a failure of the run.
 add_check() {
-  local label=$1 folder=$2 check_status=$3 verdict_status verdict_reason
+  local label=$1 folder=$2 check_status=$3 informational=${4:-} verdict_status verdict_reason
   [ "$check_status" = skipped ] && return
   if [ -f "$results/$folder/verdict.txt" ]; then
     IFS=$'\t' read -r verdict_status verdict_reason < "$results/$folder/verdict.txt"
@@ -720,11 +813,13 @@ add_check() {
     verdict_status="did not run"
     verdict_reason="exit code $check_status, no verdict: see \`$folder.log\`"
   fi
-  case "$verdict_status" in passed | "not measurable") ;; *) checks_failed=1 ;; esac
+  case "$verdict_status" in passed | "not measurable") ;; *) [ -n "$informational" ] || checks_failed=1 ;; esac
   checks+=("$label|$verdict_status|$verdict_reason")
 }
 add_check "Acceptance of real sites (C)" acceptance "$acceptance_status"
 add_check "Soak run (B)" soak "$soak_status"
+add_check "Acceptance of real sites on Script.IL (C)" acceptance-il "$acceptance_il_status" informational
+add_check "Soak run on Script.IL (B)" soak-il "$soak_il_status" informational
 if [ "$checks_fail_run" -eq 1 ] && [ "$checks_failed" -eq 1 ] && [ "$status" -eq 0 ]; then status=4; fi
 # The history: the previous nights' verdicts from --checks-history, this run's appended; the last 200 rows are kept.
 if [ ${#checks[@]} -gt 0 ]; then
@@ -878,7 +973,8 @@ nightly_checks_section() {
     echo
     echo "| Date | Commit | Check | Status | Reason |"
     echo "|---|---|---|---|---|"
-    tac "$results/nightly-checks.tsv" | head -n 28 | awk -F '\t' '{ gsub(/\|/, "\\|", $5); printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
+    # 14 nights: as many rows per night as this run has checks.
+    tac "$results/nightly-checks.tsv" | head -n $((14 * ${#checks[@]})) | awk -F '\t' '{ gsub(/\|/, "\\|", $5); printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
     echo
   fi
   if [ "$acceptance_status" != skipped ] && [ -f "$results/acceptance/report.md" ]; then
@@ -893,6 +989,101 @@ nightly_checks_section() {
     echo "### Soak run"
     echo
     sed -e '/^# /d' -e 's/^## /#### /' -e 's#(memory.svg)#(soak/memory.svg)#' -e 's#`samples.csv`#`soak/samples.csv`#' -e 's#`events.csv`#`soak/events.csv`#' "$results/soak/report.md"
+    echo
+  fi
+  if [ "$acceptance_il_status" != skipped ] && [ -f "$results/acceptance-il/report.md" ]; then
+    echo "### Acceptance of real sites (Script.IL)"
+    echo
+    echo "Informational (#1583), never a failure of the run. Its screenshots: \`acceptance-il/report.md\` and \`acceptance-il/<site>/\`; every number: \`acceptance-il/results.json\`."
+    echo
+    awk '/^## / { exit } !/^# / { print }' "$results/acceptance-il/report.md" | sed 's#](\#\([^)]*\))#](acceptance-il/report.md\#\1)#g'
+    echo
+  fi
+  if [ "$soak_il_status" != skipped ] && [ -f "$results/soak-il/report.md" ]; then
+    echo "### Soak run (Script.IL)"
+    echo
+    echo "Informational (#1583), never a failure of the run."
+    echo
+    sed -e '/^# /d' -e 's/^## /#### /' -e 's#(memory.svg)#(soak-il/memory.svg)#' -e 's#`samples.csv`#`soak-il/samples.csv`#' -e 's#`events.csv`#`soak-il/events.csv`#' "$results/soak-il/report.md"
+    echo
+  fi
+}
+# The section "Jint and Script.IL" of report.md (#1583, --both-engines): the headline of every check that ran on both engines
+# next to each other (the summary line its program prints, the soak run's verdict), then Speedometer per step both finished
+# and every WPT testharness.js directory with the subtests each engine passed.
+engine_line() {
+  local log=$1 prefix=$2 line
+  line=$( [ -f "$log" ] && grep -a "^$prefix" "$log" | tail -n 1)
+  if [ -n "$line" ]; then echo "${line#*: }" | sed 's/|/\\|/g'; else echo "did not run (see \`$(basename "$log")\`)"; fi
+}
+engine_verdict() {
+  local folder=$1 verdict_status verdict_reason
+  if [ -f "$results/$folder/verdict.txt" ]; then
+    IFS=$'\t' read -r verdict_status verdict_reason < "$results/$folder/verdict.txt"
+    echo "$verdict_status: ${verdict_reason//|/\\|}"
+  else
+    echo "did not run (see \`$folder.log\`)"
+  fi
+}
+wpt_total() {
+  if [ -f "$1" ]; then awk -F '|' '/^\| \*\*Total\*\* / { gsub(/ /, "", $4); gsub(/ /, "", $5); gsub(/ /, "", $6); print $4 " of " $5 " subtests (" $6 " %)" }' "$1"; else echo "did not run"; fi
+}
+engines_section() {
+  echo "## Jint and Script.IL"
+  echo
+  echo "The checks that ran on both script engines (\`--both-engines\`, #1583): Jint, the default, and the own engine Script.IL (\`--engine il\`), the evidence #1498 asks for before the switch. Each run's own section follows below (the Script.IL ones with \"(Script.IL)\" in their heading); the checks on Script.IL never fail the run."
+  echo
+  echo "| Check | Jint | Script.IL |"
+  echo "|---|---|---|"
+  if [ "$real_sites_il_status" != skipped ]; then
+    echo "| Real sites | $(engine_line "$results/real-sites.log" "Real sites (Jint): ") | $(engine_line "$results/real-sites-il.log" "Real sites (Script.IL): ") |"
+  fi
+  if [ "$bot_checks_il_status" != skipped ]; then
+    echo "| Bot checks | $(engine_line "$results/bot-checks.log" "Real sites (Jint): ") | $(engine_line "$results/bot-checks-il.log" "Real sites (Script.IL): ") |"
+  fi
+  if [ "$acceptance_il_status" != skipped ]; then
+    echo "| Acceptance of real sites (C) | $(engine_line "$results/acceptance.log" "Acceptance (Jint): ") | $(engine_line "$results/acceptance-il.log" "Acceptance (Script.IL): ") |"
+  fi
+  if [ "$soak_il_status" != skipped ]; then
+    echo "| Soak run (B) | $(engine_verdict soak) | $(engine_verdict soak-il) |"
+  fi
+  if [ "$speedometer_il_status" != skipped ]; then
+    echo "| Speedometer 3 | $(engine_line "$results/speedometer.log" "Speedometer 3: ManagedWebEngine ") | $(engine_line "$results/speedometer-il.log" "Speedometer 3: ManagedWebEngine (Script.IL) ") |"
+  fi
+  if [ "$testharness_all_il_status" != skipped ]; then
+    echo "| WPT testharness, every page | $(wpt_total "$results/wpt-testharness/per-dir.md") | $(wpt_total "$results/wpt-testharness-all-il/per-dir.md") |"
+  fi
+  echo
+  if [ "$speedometer_il_status" != skipped ]; then
+    if [ -f "$results/speedometer/engines.md" ]; then
+      sed 's/^## /### /' "$results/speedometer/engines.md"
+    else
+      echo "### Speedometer 3: Jint and Script.IL"
+      echo
+      echo "The comparison per step did not run. See \`speedometer-il.log\`."
+    fi
+    echo
+  fi
+  if [ "$testharness_all_il_status" != skipped ]; then
+    echo "### WPT testharness.js pages per directory"
+    echo
+    echo "Every vendored testharness.js page on both engines: the subtests passed of those the page reported (a page that stops early reports fewer). Per page: \`wpt-testharness/results.tsv\` and \`wpt-testharness-all-il/results.tsv\`."
+    echo
+    if [ -f "$results/wpt-testharness/per-dir.md" ] && [ -f "$results/wpt-testharness-all-il/per-dir.md" ]; then
+      echo "| Directory | Pages | Jint passed | of | % | Script.IL passed | of | % |"
+      echo "|---|---:|---:|---:|---:|---:|---:|---:|"
+      awk -F '|' '
+        function trim(text) { gsub(/^ +| +$/, "", text); return text }
+        FNR <= 2 || NF < 6 { next }
+        { dir = trim($2) }
+        FILENAME == ARGV[1] { if (!(dir in pages)) order[++n] = dir; pages[dir] = trim($3); jint[dir] = trim($4) " | " trim($5) " | " trim($6) }
+        FILENAME == ARGV[2] { if (!(dir in pages)) { order[++n] = dir; pages[dir] = trim($3) } il[dir] = trim($4) " | " trim($5) " | " trim($6) }
+        function row(d) { printf "| %s | %s | %s | %s |\n", d, pages[d], (d in jint) ? jint[d] : "- | - | -", (d in il) ? il[d] : "- | - | -" }
+        END { for (i = 1; i <= n; i++) if (order[i] != "**Total**") row(order[i]); row("**Total**") }
+      ' "$results/wpt-testharness/per-dir.md" "$results/wpt-testharness-all-il/per-dir.md"
+    else
+      echo "Not both runs wrote their table (exit codes $testharness_status and $testharness_all_il_status). See \`wpt-testharness.log\` and \`wpt-testharness-all-il.log\`."
+    fi
     echo
   fi
 }
@@ -911,6 +1102,7 @@ report="$results/report.md"
   fi
   if [ ${#checks[@]} -gt 0 ]; then echo; nightly_checks_section; fi
   if [ ${#gate_args[@]} -gt 0 ]; then echo; gate_report_section; fi
+  if [ "$both_engines" -eq 1 ]; then echo; engines_section; fi
   echo
   echo "| Suite | Passed | Failed | Skipped |"
   echo "|---|---:|---:|---:|"
@@ -1137,6 +1329,16 @@ report="$results/report.md"
     fi
     echo
   fi
+  if [ "$speedometer_il_status" != skipped ]; then
+    if { [ "$speedometer_il_status" -eq 0 ] || [ "$speedometer_il_status" -eq 3 ]; } && [ -f "$results/speedometer-il/summary.md" ]; then
+      sed 's#`speedometer/results.json`#`speedometer-il/results.json`#' "$results/speedometer-il/summary.md"
+    else
+      echo "## Speedometer 3 (Script.IL)"
+      echo
+      echo "Speedometer on the own engine did not run (exit code $speedometer_il_status). See \`speedometer-il.log\`."
+    fi
+    echo
+  fi
   if [ "$run_real_sites" -eq 1 ]; then
     if [ "$real_sites_status" -eq 0 ] && [ -f "$results/real-sites/report-section.md" ]; then
       cat "$results/real-sites/report-section.md"
@@ -1147,6 +1349,20 @@ report="$results/report.md"
     fi
     echo
   fi
+  # The runs on Script.IL (#1583) and the bot checks: their summaries link one folder up, into their own results folder.
+  for row in "real-sites-il|$real_sites_il_status|Real sites (Script.IL)|Real sites (Script.IL)" \
+    "bot-checks|$bot_checks_status|Real sites|Bot checks" "bot-checks-il|$bot_checks_il_status|Real sites (Script.IL)|Bot checks (Script.IL)"; do
+    IFS='|' read -r folder run_status heading label <<< "$row"
+    [ "$run_status" = skipped ] && continue
+    if [ "$run_status" -eq 0 ] && [ -f "$results/$folder/report-section.md" ]; then
+      sed "1s/^## $heading\$/## $label/" "$results/$folder/report-section.md"
+    else
+      echo "## $label"
+      echo
+      echo "$label did not run (exit code $run_status). See \`$folder.log\`."
+    fi
+    echo
+  done
   if { [ "$acid2_status" = 0 ] || [ "$acid2_status" = 3 ]; } && [ -f "$results/acid2/report-section.md" ]; then
     cat "$results/acid2/report-section.md"
   elif [ "$acid2_status" = skipped ]; then

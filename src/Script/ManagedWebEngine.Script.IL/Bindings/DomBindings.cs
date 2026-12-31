@@ -51,6 +51,7 @@ internal sealed partial class DomBindings
         SetUpElementInternals();
         SetUpCustomElements();
         SetUpCssom();
+        SetUpFrames();
     }
 
     public Realm Realm { get; }
@@ -68,7 +69,7 @@ internal sealed partial class DomBindings
         HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(),
         PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
-        DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
+        DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ProcessingInstructionInterface(), ElementInterface(),
         .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(), .. CssomInterfaces(),
         CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
     ];
@@ -137,21 +138,33 @@ internal sealed partial class DomBindings
     /// </summary>
     private void DefineMembers(JsObject target, IEnumerable<InterfaceMember> members, JsObject? interfaceObject)
     {
+        // The window's members on the global object read and drive the host, which after the realm's end serves the browsing
+        // context's next document (maybe of another origin): a member kept from a frame's window no longer acts then (#1582).
+        var window = ReferenceEquals(target, Realm.GlobalObject);
         foreach (var member in members)
         {
             switch (member)
             {
                 case OperationMember operation:
                     target.DefineOwn(operation.Name, new PropertySlot(
-                        new NativeFunction(Realm, operation.Name, operation.Length, (self, args) => Guard(() => operation.Call(self, args))), PropertyFlags.All));
+                        new NativeFunction(Realm, operation.Name, operation.Length, (self, args) => Guard(() =>
+                        {
+                            EnsureLiveWindow(window);
+                            return operation.Call(self, args);
+                        })), PropertyFlags.All));
                     break;
                 case AttributeMember attribute:
-                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => Guard(() => attribute.Get(self)));
+                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => Guard(() =>
+                    {
+                        EnsureLiveWindow(window);
+                        return attribute.Get(self);
+                    }));
                     object setter = attribute.Set is { } set
                         ? new NativeFunction(Realm, "set " + attribute.Name, 1, (self, args) =>
                         {
                             return Guard(() =>
                             {
+                                EnsureLiveWindow(window);
                                 set(self, WebIdl.Arg(args, 0));
                                 return Undefined.Value;
                             });
@@ -230,6 +243,7 @@ internal sealed partial class DomBindings
         DocumentFragment => "DocumentFragment",
         DocumentType => "DocumentType",
         Comment => "Comment",
+        ProcessingInstruction => "ProcessingInstruction",
         Dom.Text => "Text",
         CharacterData => "CharacterData",
         Element { IsHtml: true } element => _htmlInterfaceByLocalName.GetValueOrDefault(element.LocalName, "HTMLElement"),
@@ -300,18 +314,38 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>
-    /// The brand check of an operation or attribute: <paramref name="thisValue"/> is a wrapper of this realm around a
-    /// <typeparamref name="T"/>; anything else is the TypeError "Illegal invocation".
+    /// The brand check of an operation or attribute: <paramref name="thisValue"/> is a wrapper around a <typeparamref name="T"/>
+    /// that this realm reaches (<see cref="Reaches"/>); anything else is the TypeError "Illegal invocation".
     /// </summary>
     public T This<T>(object thisValue)
         where T : class =>
         thisValue switch
         {
-            HostObject { Target: T target } wrapper when wrapper.Bindings == this => target,
+            HostObject { Target: T target } wrapper when Reaches(wrapper) => target,
             // The global object is the window's wrapper; undefined is the global object for its operations (WebIDL [Global]).
-            _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && Window is T window => window,
+            _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && !Realm.Disposed && Window is T window => window,
             _ => throw Operations.TypeError("Illegal invocation"),
         };
+
+    /// <summary>Throws for a member of the window (<paramref name="window"/>) once the realm is disposed (#1582).</summary>
+    private void EnsureLiveWindow(bool window)
+    {
+        if (window && Realm.Disposed)
+        {
+            throw new DomException("InvalidStateError", "The window's document is no longer active.");
+        }
+    }
+
+    /// <summary>
+    /// Whether this realm takes <paramref name="wrapper"/> as the DOM object it wraps (#1582): a wrapper of this realm, or of
+    /// another realm of this engine that is not disposed. WebIDL's brand check is by interface, not by realm, and the realms
+    /// share one heap; only a frame of the same origin reaches another realm's wrappers (through the window forwarder of
+    /// <see cref="MessagingBindings"/>, which asks on every access). Another realm's wrappers are dead once it is disposed (a
+    /// frame that navigated away or was removed). A realm's own wrappers keep working on their DOM objects (DOM standard: an
+    /// event target of a document that is no longer fully active stays usable, only its listeners are skipped); what reads the
+    /// host, the window's members and the messaging natives, stops with the realm instead.
+    /// </summary>
+    internal bool Reaches(HostObject wrapper) => wrapper.Bindings == this || !wrapper.Bindings.Realm.Disposed;
 
     /// <summary>A member whose value does not depend on its object: the brand check, then the value.</summary>
     public object Branded<T>(object thisValue, object value)

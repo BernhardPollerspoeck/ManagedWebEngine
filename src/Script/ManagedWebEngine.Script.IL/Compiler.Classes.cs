@@ -276,7 +276,7 @@ internal sealed partial class Compiler
                                 // The initializer is a method of its own, called with the instance (or the class) as this.
                                 var function = new FunctionExpression(null, [], new FunctionBody([new ReturnStatement(field.Value)]), false, false, true,
                                     field.ValueScope!);
-                                initializer = MakeFunction(function, string.Empty, FunctionKind.Method);
+                                initializer = MakeFunction(function, string.Empty, FunctionKind.Method, fieldInitializer: true);
                             }
 
                             list.Add(E.Call(builder, Cb(field.Accessor ? nameof(ClassBuilder.DefineAutoAccessor) : nameof(ClassBuilder.DefineField)),

@@ -13,7 +13,8 @@ internal sealed record WorkloadResult(string Workload, WorkloadStatus Status, do
 {
     /// <summary>
     /// Speedometer's time of each step part the run finished (e.g. "Adding100Items-sync"), in ms, in their order; empty when
-    /// not read. Only Chromium's are read so far (the engine reports its steps in the step log), for the comparison per step.
+    /// not read. Chromium's are read at the end of a passed workload; the engine's only with <c>--steps</c> (#1583), for the
+    /// comparison of both script engines, and then also those of a workload that failed or timed out.
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, double>> Steps { get; init; } = [];
 }

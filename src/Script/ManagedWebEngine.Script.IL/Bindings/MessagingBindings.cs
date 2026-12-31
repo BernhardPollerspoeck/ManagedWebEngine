@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// postMessage, close, importScripts and name; the same JavaScript Jint runs (<see cref="MessagingScript"/>, contracts.md
 /// 9.102), on top of this realm's EventTarget, MessageEvent, ErrorEvent and reportError. This class gives it the native
 /// operations: the host's ports, workers, broadcast channels and windows by handle, and the realm's structured clone with
-/// transferred ports. A window of the same page is always the restricted proxy (no forwarder to its realm). Engine thread only.
+/// transferred ports. A window of the same page is the forwarder of <see cref="ForwarderSource"/> (#1582). Engine thread only.
 /// </summary>
 internal sealed class MessagingBindings
 {
@@ -28,7 +28,84 @@ internal sealed class MessagingBindings
     private readonly object _deliverError;
     private readonly object _deliverBroadcast;
     private readonly object _deliverWindow;
+    private readonly object _windowOf = Undefined.Value;
+    private readonly object _forwarderFactory = Undefined.Value;
     private int _lastHandle;
+
+    /// <summary>
+    /// The window forwarder (#1582, as Jint's JintRealm.Forwarding): a proxy that asks on every access whether the frame's window
+    /// is of the same origin (wFrame). Then it reaches that realm's global object, except for the windows and postMessage, which
+    /// stay with the restricted window so they keep their identity in this realm and postMessage sends as this realm (its origin
+    /// and event.source). Otherwise only the restricted window's cross-origin properties answer (<see cref="WindowProxyKeys"/>,
+    /// shared with Jint), its prototype is null, and everything else throws a SecurityError. The frame's functions come wrapped
+    /// so that the forwarder as their this is the frame's global object. A property the frame's global object gets as
+    /// non-configurable is mirrored on the proxy's target, which the proxy invariants ask for.
+    /// </summary>
+    private const string ForwarderSource = """
+        (native, crossOriginKeys, fromRestrictedKeys) => (handle, restricted) => {
+          'use strict';
+          const crossOrigin = new Set(crossOriginKeys.split(' '));
+          const fromRestricted = new Set(fromRestrictedKeys.split(' '));
+          const functions = new WeakMap();
+          const reached = () => native.wFrame(handle) ?? native.wCrossOrigin();
+          const answersCrossOrigin = (key) => typeof key !== 'string' || key === 'then' || crossOrigin.has(key);
+          let outer;
+          const adopt = (value, global) => {
+            if (value === global) return outer;
+            if (typeof value !== 'function') return value;
+            let wrapped = functions.get(value);
+            if (wrapped === undefined) {
+              wrapped = new Proxy(value, { apply: (target, thisArg, args) => Reflect.apply(target, thisArg === outer ? reached() : thisArg, args) });
+              functions.set(value, wrapped);
+            }
+            return wrapped;
+          };
+          outer = new Proxy({}, {
+            get(_, key) {
+              const global = native.wFrame(handle);
+              if (global === null) return answersCrossOrigin(key) ? restricted[key] : native.wCrossOrigin();
+              return fromRestricted.has(key) ? restricted[key] : adopt(Reflect.get(global, key, global), global);
+            },
+            set(_, key, value) {
+              const global = native.wFrame(handle);
+              if (global !== null) return Reflect.set(global, key, value, global);
+              if (key !== 'location') native.wCrossOrigin();
+              restricted.location = value;
+              return true;
+            },
+            has(_, key) {
+              const global = native.wFrame(handle);
+              return global !== null ? key in global : answersCrossOrigin(key) && key in restricted;
+            },
+            deleteProperty: (_, key) => Reflect.deleteProperty(reached(), key),
+            defineProperty(target, key, descriptor) {
+              const global = reached();
+              if (!Reflect.defineProperty(global, key, descriptor)) return false;
+              const defined = Reflect.getOwnPropertyDescriptor(global, key);
+              if (defined !== undefined && !defined.configurable) Reflect.defineProperty(target, key, defined);
+              return true;
+            },
+            getOwnPropertyDescriptor(target, key) {
+              const global = native.wFrame(handle);
+              if (global === null && !answersCrossOrigin(key)) native.wCrossOrigin();
+              const descriptor = Reflect.getOwnPropertyDescriptor(global ?? restricted, key);
+              if (descriptor !== undefined && Reflect.getOwnPropertyDescriptor(target, key) === undefined) descriptor.configurable = true;
+              return descriptor;
+            },
+            ownKeys(target) {
+              const global = native.wFrame(handle);
+              const keys = global !== null ? Reflect.ownKeys(global) : [...crossOrigin];
+              for (const key of Reflect.ownKeys(target)) if (!keys.includes(key)) keys.push(key);
+              return keys;
+            },
+            getPrototypeOf() {
+              const global = native.wFrame(handle);
+              return global !== null ? Object.getPrototypeOf(global) : null;
+            },
+          });
+          return outer;
+        }
+        """;
 
     public MessagingBindings(Realm realm, DomBindings bindings, ScriptWorkerScope? worker)
     {
@@ -131,12 +208,19 @@ internal sealed class MessagingBindings
             Set(native, "importScript", ImportScript);
         }
 
+        if (worker is null)
+        {
+            _forwarderFactory = realm.RunBindingScript(ForwarderSource, MessagingScript.SourceUrl,
+                [native, string.Join(' ', WindowProxyKeys.CrossOrigin), string.Join(' ', WindowProxyKeys.FromRestricted)]);
+        }
+
         var installed = realm.RunBindingScript(MessagingScript.Source, MessagingScript.SourceUrl, [native]);
         _makePort = Operations.Get(installed, "makePort");
         _deliver = Operations.Get(installed, "deliver");
         _deliverError = Operations.Get(installed, "deliverError");
         _deliverBroadcast = Operations.Get(installed, "deliverBroadcast");
         _deliverWindow = Operations.Get(installed, "deliverWindow");
+        _windowOf = Operations.Get(installed, "windowOf");
         if (worker is not null)
         {
             return;
@@ -345,9 +429,15 @@ internal sealed class MessagingBindings
         Set(native, "wParent", args => WindowHandle(WindowAt(args)?.Parent));
         Set(native, "wTop", args => WindowHandle(WindowAt(args)?.Top));
         Set(native, "wLength", args => (double)(WindowAt(args)?.Length ?? 0));
-        // No forwarder into another realm of the page: every other window is the restricted proxy.
-        Set(native, "wSamePage", _ => false);
-        Set(native, "wForwarder", args => Arg(args, 1));
+        // A window of this page's frame tree goes through the forwarder (#1582, as Jint's #1325): full access to its realm's
+        // global object while its document is of the same origin and in a realm of this engine, the restricted window otherwise.
+        Set(native, "wSamePage", args => WindowAt(args)?.SamePage ?? false);
+        Set(native, "wForwarder", args => Operations.Call(_forwarderFactory, Undefined.Value, [Arg(args, 0), Arg(args, 1)], "windowForwarder"));
+        Set(native, "wFrame", args => WindowAt(args) is { SameOriginRealm: Realm { Bindings: not null, Disposed: false } frame } && frame != _realm
+            ? frame.GlobalObject
+            : null!);
+        Set(native, "wCrossOrigin", _ => throw new DomException("SecurityError",
+            $"Blocked a frame with origin \"{_bindings.Document.Origin.Serialize()}\" from accessing a cross-origin frame."));
         Set(native, "wNavigate", args =>
         {
             if (Url.TryParse(Text(args, 1), Url.TryParse(host.DocumentUrl, null, out var b) ? b : null, out var url))
@@ -358,6 +448,12 @@ internal sealed class MessagingBindings
             return Undefined.Value;
         });
     }
+
+    /// <summary>
+    /// The script object of <paramref name="window"/> in this realm (iframe.contentWindow): the global object for the realm's own
+    /// window or a same-origin window of the page, the restricted window otherwise; null for none.
+    /// </summary>
+    public object WindowObject(IScriptWindow? window) => Operations.Call(_windowOf, Undefined.Value, [WindowHandle(window)], "windowOf");
 
     private IScriptWindow? WindowAt(object[] args) => _windows.GetValueOrDefault(Handle(args));
 
@@ -384,8 +480,11 @@ internal sealed class MessagingBindings
         return (double)handle;
     }
 
+    // A disposed realm's natives no longer act (#1582): its host now serves the browsing context's next document.
     private void Set(JsObject target, string name, Func<object[], object> body) =>
-        target.DefineOwn(name, new PropertySlot(new NativeFunction(_realm, name, 0, (_, args) => _bindings.Guard(() => body(args))), PropertyFlags.All));
+        target.DefineOwn(name, new PropertySlot(new NativeFunction(_realm, name, 0, (_, args) => _bindings.Guard(() => _realm.Disposed
+            ? throw new DomException("InvalidStateError", "The window's document is no longer active.")
+            : body(args))), PropertyFlags.All));
 
     private static object Arg(object[] args, int index) => WebIdl.Arg(args, index);
 

@@ -71,6 +71,12 @@ internal sealed class FunctionContext(bool strict)
     /// <summary>The function is an async generator: its yields await their operand (#1414).</summary>
     public bool AsyncGenerator { get; init; }
 
+    /// <summary>
+    /// Its calls in tail position are proper tail calls (#1587): strict code of a function that is no async function, generator
+    /// or class constructor (whose result the construct checks in its own code).
+    /// </summary>
+    public bool TailCalls { get; init; }
+
     public List<JumpEntry> Jumps { get; } = [];
 
     public List<ParameterExpression> Locals { get; } = [];
@@ -95,10 +101,16 @@ internal sealed partial class Compiler
     private CompileScope _scope;
     private IReadOnlyList<string> _pendingLabels = [];
 
-    // With a debugger (Debugger.cs): the script whose sequence points this code gets, and how many try blocks with a catch
-    // clause of this function enclose the code being compiled. Null without a debugger: then the code has no debug checks.
+    // With a debugger (Debugger.cs): the script whose sequence points this code gets. Null without a debugger: then the code
+    // has no debug checks.
     private DebugScript? _debug;
+
+    // How many try blocks with a catch clause of this function enclose the code being compiled: the debugger's points there
+    // know they are caught, and a return there is no tail call (#1587).
     private int _tryDepth;
+
+    // How many for-of loops of this function enclose the code being compiled: their iterator is closed after a return.
+    private int _forOfDepth;
 
     private Compiler(FunctionContext fn, CompileScope scope, string? source)
     {
@@ -120,6 +132,7 @@ internal sealed partial class Compiler
     private static readonly MethodInfo CacheGet = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Get))!;
     private static readonly MethodInfo CacheSet = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Set))!;
     private static readonly MethodInfo CacheCall = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Call))!;
+    private static readonly MethodInfo CacheTailCall = typeof(PropertyCache).GetMethod(nameof(PropertyCache.TailCall))!;
 
     private static readonly E TrueValue = E.Field(null, typeof(Operations).GetField(nameof(Operations.True))!);
     private static readonly E FalseValue = E.Field(null, typeof(Operations).GetField(nameof(Operations.False))!);
@@ -199,7 +212,12 @@ internal sealed partial class Compiler
     private static (E Block, FunctionContext Fn) FunctionBody(FunctionTemplate template, CompileScope? outer)
     {
         var node = template.Node;
-        var fn = new FunctionContext(node.Strict) { AsyncGenerator = template.IsAsyncGenerator };
+        var fn = new FunctionContext(node.Strict)
+        {
+            AsyncGenerator = template.IsAsyncGenerator,
+            TailCalls = node.Strict && !template.IsAsync && !template.IsGenerator && !template.IsFieldInitializer
+                && template.Kind is not (FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor),
+        };
         // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
         var scope = new CompileScope(outer, fn) { VarScope = true, Dynamic = !node.Strict && node.Scope.HasDirectEval };
         var compiler = new Compiler(fn, scope, template.Source) { _debug = template.Debug };
@@ -255,7 +273,7 @@ internal sealed partial class Compiler
         var bodyStatements = new List<E>();
         if (node.IsExpressionBody)
         {
-            bodyStatements.Add(E.Return(fn.Return, compiler.Expr((JsExpression)node.Body)));
+            bodyStatements.Add(E.Return(fn.Return, fn.TailCalls ? compiler.TailExpr((JsExpression)node.Body) : compiler.Expr((JsExpression)node.Body)));
         }
         else
         {
@@ -530,9 +548,13 @@ internal sealed partial class Compiler
     }
 
     /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
-    private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
+    private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null, bool fieldInitializer = false)
     {
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart) { Debug = _debug };
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart)
+        {
+            Debug = _debug,
+            IsFieldInitializer = fieldInitializer,
+        };
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv(), CalleeOrNull());
     }
 
@@ -560,7 +582,7 @@ internal sealed partial class Compiler
             case VariableDeclaration declaration:
                 return VariableDeclaration(declaration);
             case ReturnStatement ret:
-                return Jump(null, isContinue: false, ret.Argument is null ? UndefinedConstant : Expr(ret.Argument));
+                return Jump(null, isContinue: false, ret.Argument is null ? UndefinedConstant : InTailPosition() ? TailExpr(ret.Argument) : Expr(ret.Argument));
             case IfStatement ifStatement:
                 return E.IfThenElse(Test(ifStatement.Test), Statement(ifStatement.Consequent),
                     ifStatement.Alternate is null ? E.Empty() : Statement(ifStatement.Alternate));
@@ -1176,6 +1198,48 @@ internal sealed partial class Compiler
 
         return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, CallArguments(call, call.Arguments), E.Constant(Describe(callee)));
     }
+
+    /// <summary>
+    /// A return statement here is in tail position (#1587, HasCallInTailPosition), unless code of this function runs after it:
+    /// in the try block of a try with a catch clause (<see cref="_tryDepth"/>); in the try block or catch block of a try with a
+    /// finally block, or in a disposal scope of <c>using</c> (each an open <see cref="FinallyFrame"/> that is no finally block
+    /// itself); in a for-of loop, which closes its iterator (<see cref="_forOfDepth"/>).
+    /// </summary>
+    private bool InTailPosition() => _fn.TailCalls && _tryDepth == 0 && _forOfDepth == 0 && _fn.Finally.TrueForAll(frame => frame.IsFinallyBlock);
+
+    /// <summary>
+    /// An expression in tail position (#1587): a call at its end (through parentheses, the last expression of a comma, both
+    /// branches of a conditional, the right side of a logical operator) is a proper tail call.
+    /// </summary>
+    private E TailExpr(JsExpression expression)
+    {
+        switch (expression)
+        {
+            case ParenthesizedExpression p:
+                return TailExpr(p.Expression);
+            case SequenceExpression sequence:
+                return E.Block(typeof(object), sequence.Expressions.Take(sequence.Expressions.Count - 1).Select(Expr).Append(TailExpr(sequence.Expressions[^1])));
+            case ConditionalExpression conditional:
+                return E.Condition(Test(conditional.Test), TailExpr(conditional.Consequent), TailExpr(conditional.Alternate), typeof(object));
+            case LogicalExpression logical:
+                return Logical(logical.Operator, Expr(logical.Left), () => TailExpr(logical.Right));
+            case CallExpression { Callee: not Super } or TaggedTemplateExpression:
+                return AsTailCall(Expr(expression));
+            default:
+                return Expr(expression);
+        }
+    }
+
+    /// <summary>The compiled call (or the block that ends with it) as a tail call; a call of another kind (super, eval) stays as it is.</summary>
+    private static E AsTailCall(E call) => call switch
+    {
+        MethodCallExpression m when m.Method == Op(nameof(Operations.Call)) => E.Call(Rt(nameof(Runtime.TailCall)), m.Arguments),
+        MethodCallExpression m when m.Method == Op(nameof(Operations.CallMember)) => E.Call(Rt(nameof(Runtime.TailCallMember)), m.Arguments),
+        MethodCallExpression m when m.Method == CacheCall => E.Call(m.Object, CacheTailCall, m.Arguments),
+        MethodCallExpression m when m.Method == Rt(nameof(Runtime.CallEval)) => E.Call(Rt(nameof(Runtime.TailCallEval)), m.Arguments),
+        BlockExpression block => E.Block(block.Type, block.Variables, block.Expressions.Take(block.Expressions.Count - 1).Append(AsTailCall(block.Expressions[^1]))),
+        _ => call,
+    };
 
     /// <summary>
     /// A call's arguments; with a debugger, once they are evaluated the frame's position becomes the call's, so the call stack

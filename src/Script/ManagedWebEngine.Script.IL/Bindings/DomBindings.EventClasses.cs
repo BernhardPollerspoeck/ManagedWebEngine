@@ -103,6 +103,7 @@ internal sealed partial class DomBindings
     {
         PointerEvent => "PointerEvent",
         WheelEvent => "WheelEvent",
+        DragEvent => "DragEvent",
         MouseEvent => "MouseEvent",
         KeyboardEvent => "KeyboardEvent",
         FocusEvent => "FocusEvent",
@@ -166,7 +167,7 @@ internal sealed partial class DomBindings
             return Window;
         }
 
-        return value is HostObject { Target: EventTarget target } wrapper && wrapper.Bindings == this
+        return value is HostObject { Target: EventTarget target } wrapper && Reaches(wrapper)
             ? target
             : throw Operations.TypeError($"Failed to construct '{name}': Failed to read the '{member}' property: The provided value is not of type 'EventTarget'.");
     }
@@ -269,6 +270,22 @@ internal sealed partial class DomBindings
             new AttributeMember("relatedTarget", self => Wrap(This<MouseEvent>(self).RelatedTarget)),
             .. ModifierAttributes<MouseEvent>(mouse => mouse.Modifiers),
             new OperationMember("getModifierState", 1, (self, args) => ModifierState(This<MouseEvent>(self).Modifiers, args)),
+        ]);
+        // DragEvent (HTML 6.11.5), as Jint's (#1424, #1582): dataTransfer is the network bindings' DataTransfer over the drag data store.
+        yield return new InterfaceDefinition("DragEvent", "MouseEvent", 1, args =>
+        {
+            var (type, init, bubbles, cancelable, composed) = EventInit(args, "DragEvent", "DragEventInit");
+            var mouse = MouseInitOf(init, "DragEvent");
+            return new DragEvent(type)
+            {
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = mouse.View, Detail = mouse.Detail, ScreenX = mouse.ScreenX, ScreenY = mouse.ScreenY, ClientX = mouse.ClientX,
+                ClientY = mouse.ClientY, PageX = mouse.PageX, PageY = mouse.PageY, Modifiers = mouse.Modifiers, Button = mouse.Button,
+                Buttons = mouse.Buttons, RelatedTarget = mouse.RelatedTarget,
+                DataTransfer = WebIdl.Member(init, "dataTransfer") is { } data and not Undefined and not null ? DataTransfers?.UnwrapDataTransfer(data) : null,
+            };
+        },
+        [
+            new AttributeMember("dataTransfer", self => DataTransfers?.WrapDataTransfer(This<DragEvent>(self).DataTransfer) ?? null!),
         ]);
         yield return new InterfaceDefinition("PointerEvent", "MouseEvent", 1, args =>
         {

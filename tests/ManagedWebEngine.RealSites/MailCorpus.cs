@@ -315,7 +315,7 @@ internal static partial class MailCorpus
         var released = false;
         var waitingForFrame = false;
         DateTime? settleUntil = null;
-        await using var connection = HeadlessEngine.Start(useSystemFonts: true);
+        await using var connection = HeadlessEngine.Start(useSystemFonts: true, ownScriptEngine: options.OwnScriptEngine);
         await using var messages = connection.ReadMessagesAsync(cancellation).GetAsyncEnumerator(cancellation);
         try
         {

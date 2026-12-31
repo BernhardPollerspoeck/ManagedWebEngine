@@ -6,6 +6,7 @@ using ManagedWebEngine.Soak;
 // of every process sampled, report.md with the growth per process, crashes and hangs.
 // Usage: <site-list or -> <results-folder> [--tabs 8] [--minutes 120] [--interval-seconds 30] [--dwell-seconds 60]
 //        [--load-seconds 60] [--warmup-minutes 15] [--threshold-mb-per-hour 50] [--kill-at-minutes <half the run>] [--no-kill]
+//        [--engine jint|il]   the renderers' script engine (#1583): Jint (the default) or the own engine Script.IL
 //        A site list of "-" runs only the local test pages (no network).
 // Exit code: 0; 1 when a process grew faster than the threshold after the warm-up (a leak suspect); 3 when the crash check
 // failed (the kill of the first page's renderer hit another page too, or the page did not load again); 2 for wrong arguments.
@@ -19,7 +20,7 @@ double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
 int Usage()
 {
     Console.Error.WriteLine("Usage: <site-list or -> <results-folder> [--tabs 8] [--minutes 120] [--interval-seconds 30] [--dwell-seconds 60]");
-    Console.Error.WriteLine("       [--load-seconds 60] [--warmup-minutes 15] [--threshold-mb-per-hour 50] [--kill-at-minutes <half the run>] [--no-kill]");
+    Console.Error.WriteLine("       [--load-seconds 60] [--warmup-minutes 15] [--threshold-mb-per-hour 50] [--kill-at-minutes <half the run>] [--no-kill] [--engine jint|il]");
     Console.Error.WriteLine("       counts and times above 0, warm-up, threshold and kill time at least 0");
     return 2;
 }
@@ -46,7 +47,7 @@ options = options with
 };
 await using var local = new LocalPages();
 IReadOnlyList<Site> sites = [.. local.Sites, .. positional[0] == "-" ? [] : SiteList.Load(positional[0])];
-Console.WriteLine($"Soak: {options.Tabs} pages, {options.Duration.TotalMinutes:0} min, {sites.Count} sites");
+Console.WriteLine($"Soak: {options.Tabs} pages on {options.ScriptEngineLabel}, {options.Duration.TotalMinutes:0} min, {sites.Count} sites");
 using var cancel = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
 {
@@ -91,6 +92,9 @@ void ParseArguments()
                 break;
             case "--kill-at-minutes" when i + 1 < args.Length:
                 killAtMinutes = Number(args[++i]);
+                break;
+            case "--engine" when i + 1 < args.Length:
+                options = options with { OwnScriptEngine = SoakOptions.ParseEngine(args[++i]) };
                 break;
             case "--no-kill":
                 noKill = true;

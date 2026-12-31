@@ -29,12 +29,16 @@ public sealed class ParserConformanceTests
     }
 
     [Fact]
-    public void Flags_choose_the_goal_and_newer_syntax_is_skipped()
+    public void Flags_choose_the_goal_and_newer_syntax_parses()
     {
         Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("flags: [module]", "export const a = await 1;")).Result);
         Assert.Equal(TestResult.Fail, ParserConformance.Run(Test("flags: [onlyStrict]", "var let;")).Result);
         Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("flags: [raw]", "var let;")).Result);
-        Assert.Equal(TestResult.SkipFeature, ParserConformance.Run(Test("features: [import-defer]", "import defer * as ns from './x.js';")).Result);
+
+        // Import defer and the source phase imports parse since #1586, in modules only.
+        Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("features: [import-defer]\nflags: [module]", "import defer * as ns from './x.js';")).Result);
+        Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("features: [source-phase-imports]\nflags: [module]", "import source s from './x.js';")).Result);
+        Assert.Equal(TestResult.Fail, ParserConformance.Run(Test("features: [import-defer]", "import defer * as ns from './x.js';")).Result);
 
         // Decorators and explicit resource management parse since #1470.
         Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("features: [decorators]", "@dec class A {}")).Result);
