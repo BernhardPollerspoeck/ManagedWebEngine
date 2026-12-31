@@ -68,6 +68,7 @@ internal static class RealSiteRun
             SiteTimeoutSeconds = options.SiteTimeout.TotalSeconds,
             SettleSeconds = options.Settle.TotalSeconds,
             options.FirefoxMask,
+            ScriptEngine = options.ScriptEngineLabel,
             DurationSeconds = Math.Round(total.Elapsed.TotalSeconds, 1),
             Chromium = new { Version = chromiumVersion, NotAvailable = chromiumError },
             Sites = results.Select(result => new

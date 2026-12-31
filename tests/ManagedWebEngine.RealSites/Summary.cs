@@ -19,7 +19,8 @@ internal static class Summary
     public static string Build(IReadOnlyList<SiteResult> results, string? chromiumVersion, string? chromiumError, RunOptions options,
         string date, TimeSpan duration, string imagePrefix = "")
     {
-        var text = new StringBuilder("## Real sites\n\n");
+        // The run on the own JavaScript engine (#1583) has a heading of its own, so report.md can hold both runs.
+        var text = new StringBuilder(options.OwnScriptEngine ? "## Real sites (Script.IL)\n\n" : "## Real sites\n\n");
         var engineLoaded = results.Count(r => r.Engine.Status == PageStatus.Loaded);
         var chromiumLoaded = results.Count(r => r.Chromium.Status == PageStatus.Loaded);
         var unreachable = results.Count(NotReachable);
