@@ -206,7 +206,7 @@ internal static class IntlTables
         ["en"] = "en-Latn-US", ["de"] = "de-Latn-DE", ["fr"] = "fr-Latn-FR", ["es"] = "es-Latn-ES", ["it"] = "it-Latn-IT", ["ja"] = "ja-Jpan-JP",
         ["zh"] = "zh-Hans-CN", ["ko"] = "ko-Kore-KR", ["ru"] = "ru-Cyrl-RU", ["ar"] = "ar-Arab-EG", ["pt"] = "pt-Latn-BR", ["nl"] = "nl-Latn-NL",
         ["pl"] = "pl-Latn-PL", ["sv"] = "sv-Latn-SE", ["tr"] = "tr-Latn-TR", ["he"] = "he-Hebr-IL", ["hi"] = "hi-Deva-IN", ["und"] = "en-Latn-US",
-        ["sr"] = "sr-Cyrl-RS", ["uk"] = "uk-Cyrl-UA", ["cs"] = "cs-Latn-CZ", ["el"] = "el-Grek-GR", ["th"] = "th-Thai-TH", ["fa"] = "fa-Arab-IR",
+        ["sr"] = "sr-Cyrl-RS", ["uk"] = "uk-Cyrl-UA", ["cs"] = "cs-Latn-CZ", ["el"] = "el-Grek-GR", ["th"] = "th-Thai-TH", ["fa"] = "fa-Arab-IR", ["bn"] = "bn-Beng-BD",
         ["zh-TW"] = "zh-Hant-TW", ["zh-HK"] = "zh-Hant-HK", ["zh-Hant"] = "zh-Hant-TW",
     };
 
@@ -243,6 +243,63 @@ internal static class IntlTables
 
         return max;
     }
+
+    // ----- Regional preferences of Intl Locale Info (a small part of CLDR's supplemental data, #1588) -----
+
+    /// <summary>The calendars a region uses, the preferred first (CLDR calendarPreferenceData).</summary>
+    public static string[] RegionCalendars(string region) => region switch
+    {
+        "TH" => ["buddhist", "gregory"],
+        "JP" => ["gregory", "japanese"],
+        "IN" => ["gregory", "indian"],
+        "TW" => ["gregory", "roc", "chinese"],
+        "IL" => ["gregory", "hebrew", "islamic", "islamic-civil", "islamic-tbla"],
+        "IR" or "AF" => ["persian", "gregory", "islamic", "islamic-civil", "islamic-tbla"],
+        "SA" => ["islamic-umalqura", "gregory", "islamic", "islamic-rgsa"],
+        _ => ["gregory"],
+    };
+
+    /// <summary>The hour cycle a language uses in a region (CLDR timeData's preferred hour format).</summary>
+    public static string HourCycle(string language, string region) => (language, region) switch
+    {
+        ("fr", "CA") => "h23",
+        (_, "US" or "CA" or "AU" or "NZ" or "IN" or "PH" or "EG" or "SA" or "PK" or "BD" or "CO" or "MY") => "h12",
+        _ => "h23",
+    };
+
+    /// <summary>The first day of the week and the weekend days of a region, 1 Monday to 7 Sunday (CLDR weekData).</summary>
+    public static (int FirstDay, int[] Weekend) WeekData(string region)
+    {
+        var firstDay = region switch
+        {
+            "AE" or "AF" or "BH" or "DJ" or "DZ" or "EG" or "IQ" or "IR" or "JO" or "KW" or "LY" or "OM" or "QA" or "SD" or "SY" => 6,
+            "MV" => 5,
+            "AG" or "AS" or "BD" or "BR" or "BS" or "BT" or "BW" or "BZ" or "CA" or "CO" or "DM" or "DO" or "ET" or "GT" or "GU" or "HK" or "HN"
+                or "ID" or "IL" or "IN" or "JM" or "JP" or "KE" or "KH" or "KR" or "LA" or "MH" or "MM" or "MO" or "MT" or "MX" or "MZ" or "NI"
+                or "NP" or "PA" or "PE" or "PH" or "PK" or "PR" or "PT" or "PY" or "SA" or "SG" or "SV" or "TH" or "TT" or "TW" or "UM" or "US"
+                or "VE" or "VI" or "WS" or "YE" or "ZA" or "ZW" => 7,
+            _ => 1,
+        };
+        int[] weekend = region switch
+        {
+            "AE" or "BH" or "DZ" or "EG" or "IL" or "IQ" or "JO" or "KW" or "LY" or "OM" or "QA" or "SA" or "SD" or "SY" or "YE" => [5, 6],
+            "AF" => [4, 5],
+            "IR" => [5],
+            "IN" or "UG" => [7],
+            _ => [6, 7],
+        };
+        return (firstDay, weekend);
+    }
+
+    /// <summary>The writing direction of a script (Unicode's script metadata), null for a script this table does not know.</summary>
+    public static string? ScriptDirection(string script) => script switch
+    {
+        "Adlm" or "Arab" or "Aran" or "Hebr" or "Mand" or "Mend" or "Nkoo" or "Rohg" or "Samr" or "Syrc" or "Thaa" or "Yezi" => "rtl",
+        "Latn" or "Cyrl" or "Grek" or "Armn" or "Geor" or "Hani" or "Hans" or "Hant" or "Jpan" or "Kore" or "Hang" or "Hira" or "Kana"
+            or "Deva" or "Beng" or "Guru" or "Gujr" or "Orya" or "Taml" or "Telu" or "Knda" or "Mlym" or "Sinh" or "Thai" or "Laoo"
+            or "Tibt" or "Mymr" or "Khmr" or "Ethi" or "Mong" or "Cher" => "ltr",
+        _ => null,
+    };
 
     public static string? ScriptName(string code) => code switch
     {

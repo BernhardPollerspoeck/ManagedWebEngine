@@ -167,7 +167,7 @@ public sealed class ClassTests
             console.log(first, '|', e.stack.split('\n')[0], '|', plain.stack.split('\n')[0], '|', thrown.stack.split('\n')[0].slice(0, 9),
               '|', Object.getOwnPropertyNames(new Error('m')).join());
             """);
-        Assert.Equal("MyError: changed | MyError: changed | TypeError: t | TypeError | stack,message", output);
+        Assert.Equal("MyError: changed | MyError: changed | TypeError: t | TypeError | message", output);
     }
 
     [Fact]

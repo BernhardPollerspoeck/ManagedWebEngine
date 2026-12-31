@@ -51,10 +51,18 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
     private readonly Stopwatch _clock = new();
     private long _nextRequest = 1;
 
+    /// <summary>The options of the renderers: the headless host's user agent, a heartbeat every second, the script engine (#1583).</summary>
+    internal static RendererProcessOptions RendererOptions(SoakOptions options) => new()
+    {
+        UserAgent = HeadlessEngine.UserAgent,
+        HeartbeatInterval = TimeSpan.FromSeconds(1),
+        OwnScriptEngine = options.OwnScriptEngine,
+    };
+
     public async Task<SoakResult> RunAsync(CancellationToken cancellationToken = default)
     {
         await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink", "--system-fonts"],
-            new RendererProcessOptions { UserAgent = HeadlessEngine.UserAgent, HeartbeatInterval = TimeSpan.FromSeconds(1) });
+            RendererOptions(options));
         var messages = Channel.CreateUnbounded<EngineMessage>();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var reading = Task.Run(async () =>

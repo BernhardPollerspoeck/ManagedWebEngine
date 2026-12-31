@@ -13,6 +13,9 @@
 # measurable", not failed) and a short soak run (criterion B, 45 minutes, 4 pages, the memory curve in soak/memory.svg).
 # By default a failed check does not make the run red (exit code 3 stays the gate's); with the input checks_fail_run (by hand)
 # or the repository variable NIGHTLY_CHECKS_FAIL_RUN set to true it does (exit code 4, no bisect: it is no regression).
+# Both script engines (#1583, --both-engines): the real sites, the bot checks (tests/bot-checks.txt with the Firefox mask), the
+# acceptance check, the soak run, Speedometer and every WPT testharness.js page run on Jint and once more on Script.IL, side by
+# side in the section "Jint and Script.IL" of report.md; the checks on Script.IL never make the run red.
 name: Nightly conformance
 
 on:
@@ -93,14 +96,14 @@ jobs:
               break
             fi
           done
-      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer, the real sites, the acceptance check, the soak run and the gate
+      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer, the real sites, the bot checks, the acceptance check, the soak run (both script engines) and the gate
         id: autotest
         env:
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
           CHECKS_FAIL_RUN: ${{ inputs.checks_fail_run || vars.NIGHTLY_CHECKS_FAIL_RUN }}
         run: |
           set +e
-          args=(--test262 --wpt-all --wpt-testharness-all --speedometer --real-sites --acceptance --checks-history artifacts/previous/nightly-checks.tsv --gate)
+          args=(--test262 --wpt-all --wpt-testharness-all --speedometer --real-sites --bot-checks --acceptance --both-engines --checks-history artifacts/previous/nightly-checks.tsv --gate)
           # Scheduled runs have no inputs: 45 minutes; by hand 0 leaves the soak run out.
           SOAK_MINUTES=${SOAK_MINUTES:-45}
           if [ "$SOAK_MINUTES" != 0 ]; then args+=(--soak-minutes "$SOAK_MINUTES"); fi

@@ -5,6 +5,7 @@ using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
@@ -30,18 +31,10 @@ internal sealed partial class JintRealm
     /// <summary>What each proxy of any realm stands for: its target, or the frame window it forwards to.</summary>
     private static readonly ConditionalWeakTable<ObjectInstance, ForwardTarget> ProxyTargets = new();
 
-    // Chrome's own list of what a cross-origin window still answers without a SecurityError (HTML CrossOriginProperties).
-    private static readonly HashSet<string> CrossOriginKeys = new(StringComparer.Ordinal)
-    {
-        "window", "self", "location", "close", "closed", "focus", "blur", "frames", "length", "top", "opener", "parent", "postMessage",
-    };
-
-    // What a same-origin window still takes from the restricted window: the windows (so each stays one object in this realm) and
-    // postMessage, which must send as this realm (its origin and event.source), not as the frame itself.
-    private static readonly HashSet<string> RestrictedKeys = new(StringComparer.Ordinal)
-    {
-        "window", "self", "frames", "top", "opener", "parent", "postMessage",
-    };
+    // What a cross-origin window still answers, and what a same-origin window takes from the restricted window (shared with
+    // the own engine's forwarder).
+    private static readonly HashSet<string> CrossOriginKeys = new(WindowProxyKeys.CrossOrigin, StringComparer.Ordinal);
+    private static readonly HashSet<string> RestrictedKeys = new(WindowProxyKeys.FromRestricted, StringComparer.Ordinal);
 
     private const string ProxyFactorySource = """
         (function (native) {

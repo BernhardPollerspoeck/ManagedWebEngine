@@ -26,6 +26,7 @@ internal static class EngineSteps
         start.ArgumentList.Add(Path.GetFullPath(Path.Combine(resultsFolder, site.Name)));
         start.ArgumentList.Add(options.SiteTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add(options.Settle.TotalSeconds.ToString(CultureInfo.InvariantCulture));
+        start.ArgumentList.Add(options.ScriptEngineArgument);
         foreach (var step in site.Steps)
         {
             start.ArgumentList.Add(step.Kind.ToString());
@@ -105,8 +106,10 @@ internal static class EngineSteps
     /// <summary>
     /// The child side: loads the site and does its steps, writing "error", "load", one "step" per state (after the load and after
     /// every step: problem, screenshot file, long tasks and their ms) and "done", or "crash" or "hang" when it cannot go on.
+    /// <paramref name="ownScriptEngine"/> (#1583): the pages run on the own JavaScript engine (Script.IL) instead of Jint.
     /// </summary>
-    public static async Task<int> RunWorkerAsync(string url, string folder, TimeSpan timeout, TimeSpan settle, IReadOnlyList<Step> steps)
+    public static async Task<int> RunWorkerAsync(string url, string folder, TimeSpan timeout, TimeSpan settle, IReadOnlyList<Step> steps,
+        bool ownScriptEngine = false)
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
@@ -127,7 +130,7 @@ internal static class EngineSteps
 
         try
         {
-            await new Worker(url, folder, timeout, settle, steps, Send).RunAsync();
+            await new Worker(url, folder, timeout, settle, steps, ownScriptEngine, Send).RunAsync();
         }
         catch (GoneException exception)
         {
@@ -148,7 +151,7 @@ internal static class EngineSteps
     }
 
     private sealed class Worker(string url, string folder, TimeSpan timeout, TimeSpan settle, IReadOnlyList<Step> steps,
-        Func<string[], Task> send)
+        bool ownScriptEngine, Func<string[], Task> send)
     {
         /// <summary>The longest wait for the answer to a script or the performance figures; a hung engine answers neither.</summary>
         private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(15);
@@ -171,7 +174,7 @@ internal static class EngineSteps
 
         public async Task RunAsync()
         {
-            await using var connection = HeadlessEngine.Start(useSystemFonts: true);
+            await using var connection = HeadlessEngine.Start(useSystemFonts: true, ownScriptEngine: ownScriptEngine);
             _connection = connection;
             await connection.SendAsync(new CreatePage(_page, RunOptions.Width, RunOptions.Height, 1f));
             await connection.SendAsync(new SetNetworkEnabled(_page, true));

@@ -83,8 +83,9 @@ internal static class Report
 
     public static string Markdown(SoakOptions options, SoakResult result, IReadOnlyList<Growth> growth)
     {
-        var md = new StringBuilder("# Soak run\n\n");
-        md.Append(Invariant, $"{options.Tabs} pages out of process, {result.Elapsed.TotalMinutes:0.0} min of {options.Duration.TotalMinutes:0} min, ")
+        // The run on the own JavaScript engine (#1583) has a heading of its own, so report.md can hold both runs.
+        var md = new StringBuilder(options.OwnScriptEngine ? "# Soak run (Script.IL)\n\n" : "# Soak run\n\n");
+        md.Append(Invariant, $"{options.Tabs} pages out of process on {options.ScriptEngineLabel}, {result.Elapsed.TotalMinutes:0.0} min of {options.Duration.TotalMinutes:0} min, ")
             .Append(Invariant, $"a sample every {options.Interval.TotalSeconds:0} s, {options.Dwell.TotalSeconds:0} s per site, ")
             .Append(Invariant, $"warm-up {options.Warmup.TotalMinutes:0.#} min per process, threshold {options.ThresholdMbPerHour:0.#} MB/h.\n\n");
 

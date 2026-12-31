@@ -203,8 +203,20 @@ public sealed record StaticBlock(IReadOnlyList<Statement> Body, ScopeInfo Scope)
 
 // ----- Modules -----
 
+/// <summary>
+/// The phase of an import (import defer and source phase imports, ES2026 proposals): evaluation for the plain forms,
+/// defer for <c>import defer * as ns</c> and <c>import.defer()</c>, source for <c>import source x</c> and <c>import.source()</c>.
+/// </summary>
+public enum ImportPhase
+{
+    Evaluation,
+    Defer,
+    Source,
+}
+
 public sealed record ImportDeclaration(
-    IReadOnlyList<Node> Specifiers, Literal Source, IReadOnlyList<ImportAttribute> Attributes) : Statement;
+    IReadOnlyList<Node> Specifiers, Literal Source, IReadOnlyList<ImportAttribute> Attributes,
+    ImportPhase Phase = ImportPhase.Evaluation) : Statement;
 
 /// <summary><c>import { imported as local }</c>; <paramref name="Imported"/> is an Identifier or a string Literal.</summary>
 public sealed record ImportSpecifier(Expression Imported, Identifier Local) : Node;
@@ -319,8 +331,8 @@ public sealed record SpreadElement(Expression Argument) : Expression;
 /// <summary><c>new.target</c> and <c>import.meta</c>.</summary>
 public sealed record MetaProperty(Identifier Meta, Identifier Property) : Expression;
 
-/// <summary>Dynamic <c>import(source, options)</c>.</summary>
-public sealed record ImportExpression(Expression Source, Expression? Options) : Expression;
+/// <summary>Dynamic <c>import(source, options)</c>, <c>import.defer(source, options)</c> and <c>import.source(source, options)</c>.</summary>
+public sealed record ImportExpression(Expression Source, Expression? Options, ImportPhase Phase = ImportPhase.Evaluation) : Expression;
 
 // ----- Patterns -----
 

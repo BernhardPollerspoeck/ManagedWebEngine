@@ -22,15 +22,22 @@ internal enum ModuleStatus
     Evaluated,
 }
 
-/// <summary>A module request: the specifier and the <c>type</c> import attribute (null for JavaScript).</summary>
-internal sealed record ModuleRequest(string Specifier, string? Type);
+/// <summary>
+/// A module request: the specifier, the <c>type</c> import attribute (null for JavaScript) and the phase of the import
+/// (#1586: <c>import defer</c> links the module but evaluates it on first use, <c>import source</c> wants its source object).
+/// </summary>
+internal sealed record ModuleRequest(string Specifier, string? Type, ImportPhase Phase = ImportPhase.Evaluation);
 
 internal sealed record ImportEntry(ModuleRequest Request, string? ImportName, string LocalName);
 
 internal sealed record IndirectExport(string ExportName, ModuleRequest Request, string? ImportName);
 
-/// <summary>A resolved export: the module and its local binding, or null for the module's namespace (export * as ns).</summary>
-internal sealed record ResolvedBinding(ModuleRecord Module, string? BindingName);
+/// <summary>
+/// A resolved export: the module and its local binding, or null for the module's namespace (export * as ns; its deferred
+/// namespace when <paramref name="Deferred"/>, a re-exported <c>import defer * as ns</c>), or
+/// <see cref="ModuleRecord.SourceImport"/> for a re-exported source phase import.
+/// </summary>
+internal sealed record ResolvedBinding(ModuleRecord Module, string? BindingName, bool Deferred = false);
 
 /// <summary>
 /// A Cyclic Module Record (ECMAScript 2025, 16.2.1.6) of the own engine, or a JSON module (a synthetic module with one
@@ -39,6 +46,9 @@ internal sealed record ResolvedBinding(ModuleRecord Module, string? BindingName)
 internal sealed class ModuleRecord(Realm realm, string url)
 {
     public static readonly ResolvedBinding Ambiguous = new(null!, "*ambiguous*");
+
+    /// <summary>The import name of a source phase import (<c>import source x</c>, #1586).</summary>
+    public const string SourceImport = "*source*";
 
     public Realm Realm { get; } = realm;
 
@@ -96,6 +106,8 @@ internal sealed class ModuleRecord(Realm realm, string url)
         return _meta;
     }
 
+    private ModuleNamespace? _deferredNamespace;
+
     public ModuleNamespace GetNamespace()
     {
         if (_namespace is null)
@@ -105,11 +117,18 @@ internal sealed class ModuleRecord(Realm realm, string url)
                 .Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal)
                 .ToList();
-            _namespace = new ModuleNamespace(this, names);
+            _namespace = new ModuleNamespace(this, names, deferred: false);
         }
 
         return _namespace;
     }
+
+    /// <summary>
+    /// The deferred namespace object of <c>import defer * as ns</c> (#1586): an object of its own, whose string keys
+    /// (but <c>then</c>) evaluate the module on first use.
+    /// </summary>
+    public ModuleNamespace GetDeferredNamespace() =>
+        _deferredNamespace ??= new ModuleNamespace(this, GetNamespace().Exports.Where(name => name != "then").ToList(), deferred: true);
 
     /// <summary>GetExportedNames (16.2.1.6.2).</summary>
     public List<string> GetExportedNames(HashSet<ModuleRecord> exportStarSet)
@@ -161,7 +180,12 @@ internal sealed class ModuleRecord(Realm realm, string url)
             if (indirect.ExportName == exportName)
             {
                 var imported = Loaded[indirect.Request];
-                return indirect.ImportName is null ? new ResolvedBinding(imported, null) : imported.ResolveExport(indirect.ImportName, resolveSet);
+                return indirect.ImportName switch
+                {
+                    null => new ResolvedBinding(imported, null, indirect.Request.Phase == ImportPhase.Defer),
+                    SourceImport => new ResolvedBinding(imported, SourceImport),
+                    _ => imported.ResolveExport(indirect.ImportName, resolveSet),
+                };
             }
         }
 
@@ -197,12 +221,21 @@ internal sealed class ModuleRecord(Realm realm, string url)
         return star;
     }
 
+    /// <summary>The error of a source phase import of a JavaScript module: it has no module source object (16.2.1.7).</summary>
+    public static string SourceUnavailable(string specifier) =>
+        $"Source phase import object is not available for requested module '{specifier}'";
+
     /// <summary>The current value of a resolved binding (for the namespace object).</summary>
     public static object ValueOf(ResolvedBinding binding, string name)
     {
         if (binding.BindingName is null)
         {
-            return binding.Module.GetNamespace();
+            return binding.Deferred ? binding.Module.GetDeferredNamespace() : binding.Module.GetNamespace();
+        }
+
+        if (binding.BindingName == SourceImport)
+        {
+            throw Operations.SyntaxError(SourceUnavailable(binding.Module.Url));
         }
 
         var module = binding.Module;
@@ -210,7 +243,11 @@ internal sealed class ModuleRecord(Realm realm, string url)
     }
 }
 
-/// <summary>A module namespace exotic object (10.4.6): the module's exports, sorted, read live; null prototype, not extensible.</summary>
+/// <summary>
+/// A module namespace exotic object (10.4.6): the module's exports, sorted, read live; null prototype, not extensible.
+/// A deferred one (import defer, #1586) evaluates its module before any internal method on a string key other than
+/// <c>then</c> (EnsureDeferredNamespaceEvaluation), and leaves <c>then</c> out, so awaiting it does not evaluate.
+/// </summary>
 internal sealed class ModuleNamespace : JsObject
 {
     protected override bool IsExoticStorage => true;
@@ -219,35 +256,65 @@ internal sealed class ModuleNamespace : JsObject
     private readonly List<string> _exports;
     private readonly HashSet<string> _set;
 
-    public ModuleNamespace(ModuleRecord module, List<string> exports) : base(null)
+    private readonly bool _deferred;
+
+    public ModuleNamespace(ModuleRecord module, List<string> exports, bool deferred) : base(null)
     {
         _module = module;
+        _deferred = deferred;
         _exports = exports;
         _set = new HashSet<string>(exports, StringComparer.Ordinal);
         Extensible = false;
         // An exotic object: Operations' fast paths hand over to the internal methods below, as at a proxy.
         IsProxy = true;
-        SymbolProperties[JsSymbol.ToStringTag] = new PropertySlot("Module", PropertyFlags.None);
+        SymbolProperties[JsSymbol.ToStringTag] = new PropertySlot(deferred ? "Deferred Module" : "Module", PropertyFlags.None);
     }
+
+    /// <summary>The exported names, sorted.</summary>
+    public IReadOnlyList<string> Exports => _exports;
 
     private object Value(string name) => ModuleRecord.ValueOf(_module.ResolveExport(name, [])!, name);
 
-    public override PropertySlot? GetOwn(string key) =>
-        _set.Contains(key) ? new PropertySlot(Value(key), PropertyFlags.Writable | PropertyFlags.Enumerable) : null;
+    /// <summary>A deferred namespace's module is evaluated before an internal method on a string key but <c>then</c>.</summary>
+    private void Trigger(object key)
+    {
+        if (_deferred && key is string name && name != "then")
+        {
+            _module.Realm.EnsureDeferredEvaluation(_module);
+        }
+    }
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        Trigger(key);
+        return _set.Contains(key) ? new PropertySlot(Value(key), PropertyFlags.Writable | PropertyFlags.Enumerable) : null;
+    }
 
     public override PropertySlot? GetOwnKey(object key) => key is string name ? GetOwn(name) : OrdinaryGetOwnKey(key);
 
-    public override IEnumerable<string> OwnKeys() => _exports;
+    public override IEnumerable<string> OwnKeys()
+    {
+        Trigger(string.Empty);
+        return _exports;
+    }
 
-    public override List<object> OwnPropertyKeys() => [.. _exports, .. SymbolProperties.Keys];
+    public override List<object> OwnPropertyKeys()
+    {
+        Trigger(string.Empty);
+        return [.. _exports, .. SymbolProperties.Keys];
+    }
 
     public override void DefineOwn(string key, PropertySlot slot) => throw Operations.TypeError($"Cannot redefine property: {key}");
 
     public override void DefineOwnKey(object key, PropertySlot slot) => throw Operations.TypeError("Cannot redefine property of a module namespace");
 
-    public override bool DeleteOwn(string key) => !_set.Contains(key);
+    public override bool DeleteOwn(string key)
+    {
+        Trigger(key);
+        return !_set.Contains(key);
+    }
 
-    public override bool DeleteOwnKey(object key) => key is string name ? !_set.Contains(name) : !SymbolProperties.ContainsKey((JsSymbol)key);
+    public override bool DeleteOwnKey(object key) => key is string name ? DeleteOwn(name) : !SymbolProperties.ContainsKey((JsSymbol)key);
 
     public override bool Delete(object key) => DeleteOwnKey(key);
 
@@ -261,6 +328,7 @@ internal sealed class ModuleNamespace : JsObject
 
     public override bool DefineOwnProperty(object key, PropertyDescriptor descriptor)
     {
+        Trigger(key);
         if (key is not string name)
         {
             var current = OrdinaryGetOwnKey(key);
@@ -283,11 +351,19 @@ internal sealed class ModuleNamespace : JsObject
             && (!descriptor.HasValue || Operations.SameValue(descriptor.Value, value));
     }
 
-    public override bool HasProperty(object key) => key is string name ? _set.Contains(name) : SymbolProperties.ContainsKey((JsSymbol)key);
+    public override bool HasProperty(object key)
+    {
+        Trigger(key);
+        return key is string name ? _set.Contains(name) : SymbolProperties.ContainsKey((JsSymbol)key);
+    }
 
-    public override object Get(object key, object receiver) => key is string name
-        ? _set.Contains(name) ? Value(name) : Undefined.Value
-        : OrdinaryGetOwnKey(key)?.Value ?? Undefined.Value;
+    public override object Get(object key, object receiver)
+    {
+        Trigger(key);
+        return key is string name
+            ? _set.Contains(name) ? Value(name) : Undefined.Value
+            : OrdinaryGetOwnKey(key)?.Value ?? Undefined.Value;
+    }
 
     public override bool Set(object key, object value, object receiver) => false;
 }

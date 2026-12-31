@@ -875,16 +875,14 @@ internal sealed class JsStringObject : JsObject
 }
 
 /// <summary>
-/// An error object ([[ErrorData]]) with V8's own <c>stack</c>: as in V8, its text is made when it is first read, so a
-/// subclass's constructor can still set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the
-/// error's name and message; the frames follow, taken when the error is made (Realm.Frames.cs; one anonymous frame when no
-/// script code runs).
+/// An error object ([[ErrorData]]) with V8's own stack text, which Error.prototype's <c>stack</c> accessor returns (the error
+/// has no own <c>stack</c> property). As in V8, its text is made when it is first read, so a subclass's constructor can still
+/// set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the error's name and message; the frames
+/// follow, taken when the error is made (Realm.Frames.cs; one anonymous frame when no script code runs).
 /// </summary>
 internal sealed class JsError : JsObject
 {
-    protected override bool IsExoticStorage => true;
-
-    private static readonly object Pending = new();
+    private string? _stack;
 
     public JsError(JsObject? prototype) : base(prototype)
     {
@@ -892,7 +890,6 @@ internal sealed class JsError : JsObject
         var stack = Operations.CurrentRealm?.CaptureStack();
         Frames = stack?.Frames ?? Realm.AnonymousFrame;
         Location = stack is { Url: { } url } s ? (url, s.Line, s.Column) : null;
-        DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
 
     /// <summary>The frames of its stack as V8 writes them, each line "\n    at ...".</summary>
@@ -901,17 +898,11 @@ internal sealed class JsError : JsObject
     /// <summary>Where the error was made (<see cref="Realm.CaptureStack"/>): the innermost frame of a script; null without one.</summary>
     public (string Url, int Line, int Column)? Location { get; }
 
-    public override PropertySlot? GetOwn(string key)
-    {
-        var slot = base.GetOwn(key);
-        if (slot is not null && ReferenceEquals(slot.Value, Pending))
-        {
-            slot.Value = string.Empty;
-            slot.Value = StackText();
-        }
+    /// <summary>The stack text, made on the first read and the same on every later one.</summary>
+    public string Stack => _stack ??= StackText();
 
-        return slot;
-    }
+    /// <summary>The stack text of an error whose name and message are known when it is made (the realm's own errors).</summary>
+    public void SetStack(string text) => _stack = text;
 
     private string StackText()
     {

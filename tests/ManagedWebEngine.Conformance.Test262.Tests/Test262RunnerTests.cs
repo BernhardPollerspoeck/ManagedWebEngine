@@ -176,7 +176,7 @@ public sealed class Test262RunnerTests : IDisposable
         [
             "/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2); assert.throws(TypeError, function () { null.x; });",
             "/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');",
-            "/*---\nfeatures: [Intl.DurationFormat]\n---*/\nnew Intl.DurationFormat();",
+            "/*---\nfeatures: [iterator-chunking]\n---*/\n[1, 2].values().chunks(1);",
         ];
         var outcomes = sources.Select(source =>
         {
@@ -194,6 +194,9 @@ public sealed class Test262RunnerTests : IDisposable
         Assert.DoesNotContain("class", FeatureSkipList.For("il").Keys);
         Assert.DoesNotContain("generators", FeatureSkipList.For("il").Keys);
         Assert.DoesNotContain("async-iteration", FeatureSkipList.For("il").Keys);
+        // Intl.DurationFormat and the Intl.Locale info methods run since #1588.
+        Assert.DoesNotContain("Intl.DurationFormat", FeatureSkipList.For("il").Keys);
+        Assert.DoesNotContain("Intl.Locale-info", FeatureSkipList.For("il").Keys);
     }
 
     private TestOutcome Run(string source)

@@ -247,6 +247,7 @@ internal static class Acceptance
             Height = RunOptions.Height,
             SiteTimeoutSeconds = options.SiteTimeout.TotalSeconds,
             SettleSeconds = options.Settle.TotalSeconds,
+            ScriptEngine = options.ScriptEngineLabel,
             DurationSeconds = Math.Round(total.Elapsed.TotalSeconds, 1),
             Chromium = new { Version = chromiumVersion, NotAvailable = chromiumError },
             Passed = results.Count(result => result.Passed),
@@ -303,7 +304,7 @@ internal static class Acceptance
     public static string Report(IReadOnlyList<AcceptanceResult> results, string? chromiumVersion, string? chromiumError, RunOptions options,
         string date, TimeSpan duration)
     {
-        var text = new StringBuilder("# Acceptance check of real sites\n\n");
+        var text = new StringBuilder(options.OwnScriptEngine ? "# Acceptance check of real sites (Script.IL)\n\n" : "# Acceptance check of real sites\n\n");
         var passed = results.Count(result => result.Passed);
         var unmeasured = results.Count(result => result.NotMeasurable);
         text.Append(CultureInfo.InvariantCulture, $"{results.Count} sites: **{passed} passed**, **{results.Count(result => result.Failed)} failed**")

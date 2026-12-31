@@ -80,11 +80,12 @@ internal static partial class Runtime
         new ScriptFunctionObject(R, template, closure) { ScriptUrl = creator is null ? R.RunningScriptUrl : creator.ScriptUrl };
 
     /// <summary>
-    /// import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null), in the code of
-    /// <paramref name="callee"/> (null: top-level code).
+    /// import(specifier, options), import.defer() and import.source() (<paramref name="phase"/>) of a module
+    /// (<paramref name="referrer"/>) or a script (null), in the code of <paramref name="callee"/> (null: top-level code).
     /// </summary>
-    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer, ScriptFunctionObject? callee) =>
-        R.DynamicImport(specifier, options, referrer, callee?.ScriptUrl);
+    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer, ScriptFunctionObject? callee,
+        ImportPhase phase) =>
+        R.DynamicImport(specifier, options, referrer, callee?.ScriptUrl, phase);
 
     /// <summary>A variable's value as code reads it: a lazily concatenated string (#1419) flattened.</summary>
     public static object Flat(object value) => value is JsRope rope ? rope.ToString() : value;
@@ -235,6 +236,23 @@ internal static partial class Runtime
     }
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
+
+    // ----- Proper tail calls (#1587): compiled into the calls in tail position of strict code -----
+
+    /// <summary>
+    /// A call in tail position. When the callee allows a proper tail call (<see cref="ScriptFunctionObject.CanTailCall"/>), the
+    /// call is not made here: it returns a <see cref="PendingTailCall"/>, which the running function returns as its result, and
+    /// <see cref="ScriptFunctionObject.Call"/> makes the call in that function's frame. Any other callee (a built-in, a bound
+    /// function, a proxy, an async function, a generator, a class) is called at once.
+    /// </summary>
+    public static object TailCall(object callee, object thisValue, object[] arguments, string description) =>
+        callee is ScriptFunctionObject { CanTailCall: true } function
+            ? new PendingTailCall(function, thisValue, arguments)
+            : Operations.Call(callee, thisValue, arguments, description);
+
+    /// <summary><see cref="Operations.CallMember"/> in tail position.</summary>
+    public static object TailCallMember(object target, object key, object[] arguments, string description) =>
+        TailCall(Operations.GetIndexed(target, key), target, arguments, description);
 
     // ----- The frames of Error.prototype.stack (Realm.Frames.cs): compiled into every call and construct -----
 
