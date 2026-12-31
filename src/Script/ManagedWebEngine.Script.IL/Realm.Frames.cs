@@ -62,6 +62,16 @@ internal sealed partial class Realm
         }
     }
 
+    /// <summary>
+    /// A proper tail call (#1587): <paramref name="function"/> takes over the current frame, at the same depth, so neither the
+    /// stack nor the depth grows; the statement and time limits still count it as a call.
+    /// </summary>
+    public void ReplaceCall(ScriptFunctionObject function)
+    {
+        PushFrame(function, null);
+        Tick();
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void GrowFrames() => Array.Resize(ref _frames, Math.Max(_frames.Length * 2, _depth + 1));
 

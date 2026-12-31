@@ -52,10 +52,6 @@ internal static class FeatureSkipList
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
                 && feature.Key is not ("import-attributes" or "json-modules"))
-            .Concat(new[]
-            {
-                "tail-call-optimization",
-            }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
             .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
                 .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),

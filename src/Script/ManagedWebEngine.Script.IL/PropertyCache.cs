@@ -216,16 +216,20 @@ internal sealed class PropertyCache(string key)
     /// <summary>A method call <c>o.key(...arguments)</c>.</summary>
     public object Call(object target, object[] arguments, string description)
     {
-        if (target is null or Undefined)
-        {
-            throw Operations.TypeError($"Cannot read properties of {Operations.ToString(target)} (reading '{Key}')");
-        }
-
-        if (Get(target) is not JsFunction function)
+        if (Method(target) is not JsFunction function)
         {
             throw Operations.TypeError($"{description} is not a function");
         }
 
         return function.Call(target, arguments);
     }
+
+    /// <summary><see cref="Call"/> in tail position of strict code (#1587): a proper tail call where the method allows one.</summary>
+    public object TailCall(object target, object[] arguments, string description) =>
+        Runtime.TailCall(Method(target), target, arguments, description);
+
+    /// <summary>The method a call reads from <paramref name="target"/>; a TypeError on null and undefined.</summary>
+    private object Method(object target) => target is null or Undefined
+        ? throw Operations.TypeError($"Cannot read properties of {Operations.ToString(target)} (reading '{Key}')")
+        : Get(target);
 }
