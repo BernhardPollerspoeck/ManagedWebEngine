@@ -54,7 +54,6 @@ internal static class FeatureSkipList
             .Concat(new[]
             {
                 "tail-call-optimization",
-                "error-stack-accessor",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
