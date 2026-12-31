@@ -196,6 +196,26 @@ public abstract class CaptureBackendContract
         Assert.Throws<ArgumentException>(() => backend.OpenScreen(new TestScreenSource(320, 240, 30), new ScreenCaptureSettings(1920, 1080, 1000, false), new Frames()));
     }
 
+    // The system's sound of a screen share (#1516): the test tone in place of what the system plays, in the wanted format.
+    [Fact]
+    public async Task The_test_system_sound_delivers_its_tone_in_the_wanted_format_until_it_stops()
+    {
+        var (backend, _) = CreateBackend();
+        var samples = new Samples();
+
+        using (var sound = backend.OpenSystemAudio(new TestSystemAudioSource(880), new AudioCaptureSettings(48000, 2), samples))
+        {
+            Assert.Equal("test-system-audio", sound.DeviceId);
+            await samples.AtLeast(3).WaitAsync(Generous, TestContext.Current.CancellationToken);
+            sound.Stop();
+        }
+
+        var received = samples.Received.ToArray();
+        Assert.All(received, block => Assert.Equal((48000, 2), (block.SampleRate, block.Channels)));
+        Assert.Contains(received, block => block.Samples.ToArray().Any(value => Math.Abs(value) > 0.01f));
+        Assert.Throws<ArgumentException>(() => backend.OpenSystemAudio(new TestSystemAudioSource(880), new AudioCaptureSettings(0, 2), new Samples()));
+    }
+
     private static double Median(IEnumerable<double> values)
     {
         var sorted = values.Order().ToArray();

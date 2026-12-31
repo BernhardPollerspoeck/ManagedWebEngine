@@ -430,6 +430,19 @@ public sealed class IpcEngineConnection : IEngineConnection
         // itself, and the renderer's answer goes without it (its media client opens the handed-over one).
         if (message is DisplayCaptureAnswered { Source: { } screen } display)
         {
+            // The system's sound the person allowed with it (#1516), granted the same way for one open.
+            if (screen is { SystemAudio: true, Kind: not DisplayCaptureSourceKind.Test } && _media is not null && !OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    await _media.GrantSystemAudioAsync(_captureToken, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                {
+                    // Not granted: the renderer's open is refused, the page gets the screen without sound.
+                }
+            }
+
             if (screen.Kind == DisplayCaptureSourceKind.X11 && _media is not null && !OperatingSystem.IsWindows())
             {
                 // A monitor (window 0) only as its area of the screen, the source the renderer's engine opens.

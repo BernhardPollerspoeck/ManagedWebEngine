@@ -77,6 +77,28 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
         await GrantScreenRemoteAsync(endpoint, token, node, descriptor, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The renderer of <paramref name="token"/> may open the system's sound once (#1516: the person allowed it with the screen
+    /// share), granted as <see cref="GrantScreenAsync(string, string, CancellationToken)"/> grants a screen.
+    /// </summary>
+    public async Task GrantSystemAudioAsync(string token, CancellationToken cancellationToken)
+    {
+        var endpoint = await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        lock (_lock)
+        {
+            _screenTokens.Add(token);
+        }
+
+        await GrantSystemAudioAsync(endpoint, token, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static Task GrantSystemAudioAsync(string endpoint, string token, CancellationToken cancellationToken) =>
+        SendGrantAsync(endpoint, w =>
+        {
+            w.Write(token);
+            w.Write((byte)ScreenSourceKind.SystemAudio);
+        }, -1, cancellationToken);
+
     // The grants themselves, to the media server at endpoint (Linux): an X11 screen's id, or a PipeWire remote.
     internal static Task GrantScreenAsync(string endpoint, string token, string sourceId, CancellationToken cancellationToken) =>
         SendGrantAsync(endpoint, w =>

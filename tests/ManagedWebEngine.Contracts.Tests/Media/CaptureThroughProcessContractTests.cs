@@ -188,6 +188,38 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
             Assert.Throws<IOException>(() => renderer.OpenScreen(new PipeWireScreenSource(-1, 7), settings, new Frames())).Message);
     }
 
+    // getDisplayMedia with the system's sound out of process (#1516): the host grants it to one renderer's token, which opens it
+    // once; another renderer cannot, and the test tone needs no grant.
+    [Fact]
+    public async Task The_host_grants_the_system_sound_to_one_renderer_which_opens_it_once()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The host's grants go over Unix domain sockets on Linux only.");
+        var grants = new CaptureGrants();
+        var fake = new FakeCaptureBackend();
+        var endpoint = IpcTransport.NewEndpoint(_folder, $"media-{_served.Count}.sock");
+        var renderer = Serve(fake, grants, token: "renderer-1");
+        var other = Serve(fake, grants, token: "renderer-2");
+        var settings = new AudioCaptureSettings(48000, 2);
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => renderer.OpenSystemAudio(new OutputSystemAudioSource(), settings, new Samples())).Message);
+
+        await MediaProcess.GrantSystemAudioAsync(endpoint, "renderer-1", TestContext.Current.CancellationToken);
+
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => other.OpenSystemAudio(new OutputSystemAudioSource(), settings, new Samples())).Message);
+        var samples = new Samples();
+        using (var sound = renderer.OpenSystemAudio(new OutputSystemAudioSource(), settings, samples))
+        {
+            Assert.Equal("system-audio", sound.DeviceId);
+            await samples.AtLeast(2).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => renderer.OpenSystemAudio(new OutputSystemAudioSource(), settings, new Samples())).Message);
+        using var tone = other.OpenSystemAudio(new TestSystemAudioSource(880), settings, new Samples());
+        Assert.Equal("test-system-audio", tone.DeviceId);
+    }
+
     // A media server with only a capture backend, and the renderer's proxy connected to it; with a token the connection starts
     // with the host's Identify, as the process broker writes it.
     private MediaClient Serve(ICaptureBackend? capture, CaptureGrants? grants = null, string? token = null)
@@ -281,6 +313,29 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
                 samples.Write(new AudioSamples(settings.SampleRate, settings.Channels, block, index * 0.01));
                 return null;
             });
+
+        // The system's sound (#1516): 10 ms blocks of a tone of the test source's frequency, 440 Hz for what the system plays.
+        public ICaptureStream OpenSystemAudio(SystemAudioSource source, AudioCaptureSettings settings, IAudioSampleSink samples)
+        {
+            if (settings.SampleRate is <= 0 or > 384_000 || settings.Channels is <= 0 or > 8)
+            {
+                throw new ArgumentException("Sound settings out of range.", nameof(settings));
+            }
+
+            var frequency = source is TestSystemAudioSource test ? (float)test.Frequency : 440f;
+            return new Stream(source.Id, index =>
+            {
+                var frames = settings.SampleRate / 100;
+                var block = new float[frames * settings.Channels];
+                for (var i = 0; i < block.Length; i++)
+                {
+                    block[i] = 0.2f * MathF.Sin(2 * MathF.PI * frequency * (index * frames + i / settings.Channels) / settings.SampleRate);
+                }
+
+                samples.Write(new AudioSamples(settings.SampleRate, settings.Channels, block, index * 0.01));
+                return null;
+            }, _ => { });
+        }
 
         /// <summary>The last X11 screen asked for, as it reached this (the media) process.</summary>
         public X11ScreenSource? X11 { get; private set; }

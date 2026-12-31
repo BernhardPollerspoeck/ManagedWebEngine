@@ -206,7 +206,21 @@ public static class MediaServer
                     // The host's own connection (#1515), only as its first message and with grants: an X11 screen's id, or a
                     // PipeWire remote whose descriptor follows.
                     var grantToken = reader.ReadString();
-                    if ((ScreenSourceKind)reader.ReadByte() == ScreenSourceKind.X11)
+                    var grantKind = (ScreenSourceKind)reader.ReadByte();
+                    if (grantKind == ScreenSourceKind.SystemAudio)
+                    {
+                        // The system's sound the person allowed with the screen (#1516), for one open.
+                        if (!first || _grants is null)
+                        {
+                            throw new InvalidDataException("A system sound grant only from the host, first on its connection.");
+                        }
+
+                        _grants.GrantSystemAudio(grantToken);
+                        Send(MediaMessageKind.Reply, id, w => w.Write(true));
+                        return true;
+                    }
+
+                    if (grantKind == ScreenSourceKind.X11)
                     {
                         var screenId = reader.ReadString();
                         if (!first || _grants is null)
@@ -571,6 +585,24 @@ public static class MediaServer
                     break;
                 case MediaMessageKind.OpenScreen:
                     OpenScreen(id, reader);
+                    break;
+                case MediaMessageKind.OpenSystemAudio:
+                    var systemStream = reader.ReadInt32();
+                    var (systemKind, frequency) = (reader.ReadByte(), reader.ReadDouble());
+                    var systemSettings = new AudioCaptureSettings(reader.ReadInt32(), reader.ReadInt32());
+                    SystemAudioSource systemSource = systemKind switch
+                    {
+                        1 => new OutputSystemAudioSource(),
+                        2 => new TestSystemAudioSource(frequency),
+                        _ => throw new InvalidDataException($"Unknown system sound source {systemKind}."),
+                    };
+                    // What the system plays only by the host's grant to the renderer, used up by this open (#1516); the test
+                    // tone for every renderer.
+                    var systemGranted = _grants is null || systemSource is TestSystemAudioSource
+                        || (_token is not null && _grants.TakeSystemAudio(_token));
+                    OpenCapture(id, systemStream, systemSource.Id, capture => !systemGranted
+                        ? throw new IOException(NotGranted)
+                        : capture.OpenSystemAudio(systemSource, systemSettings, new ServedSamples(this, systemStream)));
                     break;
                 case MediaMessageKind.OpenAudio:
                     var (audioStream, microphone) = (reader.ReadInt32(), reader.ReadString());
