@@ -162,4 +162,25 @@ public sealed class EvalAndWithTests
             """);
         Assert.Equal("outer,outer,2\nobject,outer\nset,object\nReferenceError", output);
     }
+
+    [Fact]
+    public void A_binding_scripts_outer_function_is_interpreted_and_the_functions_it_defines_are_compiled()
+    {
+        // #1590: the outer function of a binding script runs once per realm, so it is interpreted (RunsOnce) rather than
+        // compiled to machine code; what it defines, its loops and closures included, runs as usual.
+        var realm = (Realm)_realm;
+        var outer = (ScriptFunctionObject)realm.RunBindingScript("""
+            (function setUp(base) {
+              let total = 0;
+              for (let i = 0; i < 4; i++) { total += i; }
+              globalThis.helper = function (n) { let sum = base + total; for (let i = 0; i < n; i++) { sum += i; } return sum; };
+              try { throw new TypeError('caught'); } catch (e) { globalThis.caught = e.message; } finally { total++; }
+              return setUp;
+            })
+            """, "managedwebengine:test-bindings", [100.0]);
+
+        Assert.Equal("113 caught", Run("console.log(helper(4), caught);"));
+        Assert.True(outer.Template.RunsOnce);
+        Assert.False(((ScriptFunctionObject)realm.GlobalObject.GetOwn("helper")!.Value).Template.RunsOnce);
+    }
 }

@@ -70,6 +70,17 @@ dom/events/Event-dispatch-bubbles-true.html	In DOMImplementation.createHTMLDocum
 dom/events/Event-dispatch-bubbles-true.html	In window.document with click event
 dom/events/Event-dispatch-bubbles-true.html	In window.document with load event
 dom/events/Event-dispatch-bubbles-true.html	In window.document.cloneNode(true)
+dom/events/Event-dispatch-click.html	basic with wrong event class
+dom/events/Event-dispatch-click.html	disabled checkbox should fire onclick
+dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled checkbox still has activation behavior
+dom/events/Event-dispatch-click.html	disabled radio should fire onclick
+dom/events/Event-dispatch-click.html	disabled radio should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled submit button should not activate
+dom/events/Event-dispatch-click.html	disconnected form should not submit
+dom/events/Event-dispatch-click.html	look at parents only when event bubbles
+dom/events/Event-dispatch-click.html	submit button should not activate if the event listener disables it
+dom/events/Event-dispatch-click.html	submit button that morphed from checkbox should not activate
 dom/events/Event-dispatch-detached-click.html	Click event can be dispatched to an element that is not in the document.
 dom/events/Event-dispatch-detached-click.html	Click event on an element not in the document
 dom/events/Event-dispatch-detached-input-and-change.html	detached checkbox should not emit input or change events on click().
