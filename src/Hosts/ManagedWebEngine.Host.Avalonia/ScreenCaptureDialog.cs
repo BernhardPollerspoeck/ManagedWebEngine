@@ -151,14 +151,18 @@ public sealed class ScreenCaptureDialog : Window
             dialog = new ScreenCaptureDialog(candidates, options.Requester, options.SystemAudio);
             return dialog.ShowDialog<ScreenCaptureCandidate?>(owner);
         });
-        if (!options.SystemAudio || selection.Status != ScreenCaptureStatus.Selected)
-        {
-            return selection;
-        }
-
-        // The own dialog's option under X11; the portal's dialog (Wayland) has none, so the host asks right after it.
-        return selection with { SystemAudio = dialog?.ShareSystemAudio ?? await AskSystemAudioAsync(owner, options.Requester) };
+        return await WithSystemAudioAsync(selection, options.SystemAudio, dialog, () => AskSystemAudioAsync(owner, options.Requester));
     }
+
+    /// <summary>
+    /// The person's answer on the system's sound in <paramref name="selection"/> (#1516), where it was
+    /// <paramref name="offered"/> and a source was chosen: the option of the own <paramref name="dialog"/> (X11), else, after
+    /// the portal's dialog (Wayland), which has none, the answer of <paramref name="ask"/>.
+    /// </summary>
+    internal static async Task<ScreenCaptureSelection> WithSystemAudioAsync(ScreenCaptureSelection selection, bool offered,
+        ScreenCaptureDialog? dialog, Func<Task<bool>> ask) =>
+        !offered || selection.Status != ScreenCaptureStatus.Selected ? selection
+            : selection with { SystemAudio = dialog?.ShareSystemAudio ?? await ask() };
 
     /// <summary>
     /// The host's question after the portal's dialog (#1516, Wayland): "Systemton teilen?" with "Ton teilen" and "Ohne Ton"
@@ -167,52 +171,7 @@ public sealed class ScreenCaptureDialog : Window
     public static async Task<bool> AskSystemAudioAsync(Window owner, string? requester)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        var question = SystemAudioQuestion(requester);
-        return await question.ShowDialog<bool?>(owner) == true;
-    }
-
-    /// <summary>The window of <see cref="AskSystemAudioAsync"/>: answers true for "Ton teilen", false for "Ohne Ton".</summary>
-    internal static Window SystemAudioQuestion(string? requester)
-    {
-        var window = new Window
-        {
-            Title = "Systemton teilen?",
-            SizeToContent = SizeToContent.WidthAndHeight,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
-        var share = new Button { Content = "Ton teilen", MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "accent" } };
-        var without = new Button { Content = "Ohne Ton", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
-        share.Click += (_, _) => window.Close(true);
-        without.Click += (_, _) => window.Close(false);
-        window.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                window.Close(false);
-            }
-        };
-        var keys = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        keys.Children.AddRange([share, without]);
-        var layout = new StackPanel { Margin = new Thickness(16), MaxWidth = 420 };
-        layout.Children.AddRange([
-            new TextBlock
-            {
-                Text = requester is null ? "Auch den Systemton teilen?" : $"Auch den Systemton mit {requester} teilen?",
-                TextWrapping = TextWrapping.Wrap,
-                FontWeight = FontWeight.SemiBold,
-            },
-            new TextBlock
-            {
-                Text = "Geteilt wird der Ton, den das System ausgibt, ohne den Ton dieses Browsers.",
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 6, 0, 0),
-            },
-            keys,
-        ]);
-        window.Content = layout;
-        return window;
+        return await new SystemAudioQuestion(requester).ShowDialog<bool?>(owner) == true;
     }
 
     private ScreenCaptureCandidate? Selected =>

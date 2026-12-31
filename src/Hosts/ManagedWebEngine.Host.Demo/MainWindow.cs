@@ -182,8 +182,12 @@ internal sealed class MainWindow : Window
         _sharing.Flyout = new MenuFlyout { Items = { endSharing } };
         // getDisplayMedia (#1515): the page's request opens the same choice, every time.
         // The system's sound (#1516) is offered where the page asked for sound and the system can leave the engine's own out.
-        DisplayCaptureChooser = (origin, showCursor, audio) => ScreenCaptureDialog.SelectAsync(this,
-            new ScreenCaptureOptions { ShowCursor = showCursor, Requester = origin, SystemAudio = audio && ScreenCaptureSelector.SystemAudioAvailable });
+        // The check runs pw-dump, so off the UI thread.
+        DisplayCaptureChooser = async (origin, showCursor, audio) => await ScreenCaptureDialog.SelectAsync(this, new ScreenCaptureOptions
+        {
+            ShowCursor = showCursor, Requester = origin,
+            SystemAudio = audio && await Task.Run(ScreenCaptureSelector.IsSystemAudioAvailable),
+        });
         // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();

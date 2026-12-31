@@ -309,14 +309,20 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
     public bool Ended { get; private set; }
 
     /// <summary>The track's state for the realm: id, kind, label, settings, capabilities and constraints.</summary>
-    public JsonObject Describe() => Source.Screen is { } screen ? IsVideo ? DescribeScreen(screen) : DescribeSystemAudio() : new()
+    public JsonObject Describe() => Source.Screen switch
     {
-        ["id"] = Id,
-        ["kind"] = IsVideo ? "video" : "audio",
-        ["label"] = Source.Device.Name,
-        ["settings"] = MediaConstraints.Settings(Source.Selection, IdScope),
-        ["capabilities"] = MediaConstraints.Capabilities(Source.Device, IdScope),
-        ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
+        // A screen's video track and its system sound (#1515, #1516).
+        { } screen when IsVideo => DescribeScreen(screen),
+        not null => DescribeSystemAudio(),
+        _ => new JsonObject
+        {
+            ["id"] = Id,
+            ["kind"] = IsVideo ? "video" : "audio",
+            ["label"] = Source.Device.Name,
+            ["settings"] = MediaConstraints.Settings(Source.Selection, IdScope),
+            ["capabilities"] = MediaConstraints.Capabilities(Source.Device, IdScope),
+            ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
+        },
     };
 
     // A screen's track (#1515): the size of its frames (the limits before the first), displaySurface, cursor and logicalSurface.

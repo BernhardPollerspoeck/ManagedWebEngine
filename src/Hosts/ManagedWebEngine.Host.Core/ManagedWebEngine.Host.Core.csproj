@@ -35,6 +35,10 @@
     <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Fido2\ManagedWebEngine.Auth.Fido2.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Whether the system's sound can be shared without the engine's own (#1516): the GStreamer backend's check, shared as source. -->
+    <Compile Include="..\..\Media\ManagedWebEngine.Media.GStreamer\PipeWireSystemAudio.cs" Link="ScreenCapture\PipeWireSystemAudio.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The Linux print dialog (#1304): xdg-desktop-portal's Print interface over D-Bus (MIT; the version Avalonia brings). -->
     <PackageReference Include="Tmds.DBus.Protocol" />
   </ItemGroup>

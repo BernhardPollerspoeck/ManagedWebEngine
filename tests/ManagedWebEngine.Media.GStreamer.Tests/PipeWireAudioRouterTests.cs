@@ -45,6 +45,23 @@ public sealed class PipeWireAudioRouterTests
         Assert.Equal([(51, 41), (71, 41), (71, 42)], links);
     }
 
+    // PipeWire handles the sound only with an output device or virtual sink in its graph; for screen sharing only (PulseAudio
+    // plays the sound, Ubuntu 22.04) it has none, and the system's sound is not offered.
+    [Fact]
+    public void PipeWire_handles_the_sound_only_with_an_audio_sink_in_its_graph()
+    {
+        using var graph = JsonDocument.Parse(Graph);
+        using var screenOnly = JsonDocument.Parse("""
+            [
+              { "id": 30, "type": "PipeWire:Interface:Node", "info": { "props": { "node.name": "xdg-desktop-portal-gnome", "media.class": "Video/Source" } } },
+              { "id": 31, "type": "PipeWire:Interface:Node", "info": { "props": { "node.name": "Music", "media.class": "Stream/Output/Audio" } } }
+            ]
+            """);
+
+        Assert.True(PipeWireSystemAudio.HandlesSound(graph.RootElement));
+        Assert.False(PipeWireSystemAudio.HandlesSound(screenOnly.RootElement));
+    }
+
     [Fact]
     public void Nothing_is_linked_before_the_capture_node_is_in_the_graph()
     {

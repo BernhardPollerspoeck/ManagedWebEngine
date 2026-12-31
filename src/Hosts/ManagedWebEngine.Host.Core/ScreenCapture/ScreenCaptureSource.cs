@@ -45,7 +45,7 @@ public sealed record ScreenCaptureOptions
 
     /// <summary>
     /// Whether the system's sound is offered with the source (#1516: the page asked for sound and
-    /// <see cref="ScreenCaptureSelector.SystemAudioAvailable"/>): under X11 the option "Systemton teilen" of the host's own
+    /// <see cref="ScreenCaptureSelector.IsSystemAudioAvailable"/>): under X11 the option "Systemton teilen" of the host's own
     /// dialog, under Wayland a question of the host after the portal's dialog, which offers no sound. The person's answer is
     /// <see cref="ScreenCaptureSelection.SystemAudio"/>.
     /// </summary>

@@ -52,28 +52,14 @@ public static class ScreenCaptureSelector
     }
 
     /// <summary>
-    /// Whether the system's sound can be shared without the engine's own (#1516): on Linux under PipeWire (its socket, or the
-    /// remote PIPEWIRE_REMOTE names) with its tools pw-dump and pw-link, which link every other program's playback to the
-    /// share. Elsewhere (PulseAudio without PipeWire, other systems) the engine's own sound cannot be left out, so the option
-    /// is not offered, not even with a warning (decided for #1516: an echo in a meeting is worse than no system sound).
+    /// Whether the system's sound can be shared without the engine's own (#1516): on Linux under PipeWire, which handles the
+    /// sound itself (an Audio/Sink in its graph), with its tools pw-dump and pw-link, which link every other program's playback
+    /// to the share; the same check as the GStreamer backend's (PipeWireSystemAudio, shared as source). Elsewhere (PulseAudio,
+    /// also beside a PipeWire for screen sharing only; other systems) the engine's own sound cannot be left out, so the option
+    /// is not offered, not even with a warning (decided for #1516: an echo in a meeting is worse than no system sound). Runs
+    /// pw-dump once, so call it off the UI thread.
     /// </summary>
-    public static bool SystemAudioAvailable
-    {
-        get
-        {
-            if (!OperatingSystem.IsLinux())
-            {
-                return false;
-            }
-
-            var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
-            var remote = Environment.GetEnvironmentVariable("PIPEWIRE_REMOTE") is { Length: > 0 } named ? named : "pipewire-0";
-            var socket = Path.IsPathRooted(remote) ? remote : runtime is { Length: > 0 } ? Path.Combine(runtime, remote) : null;
-            var path = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-            return socket is not null && File.Exists(socket)
-                && new[] { "pw-dump", "pw-link" }.All(tool => path.Any(folder => File.Exists(Path.Combine(folder, tool))));
-        }
-    }
+    public static bool IsSystemAudioAvailable() => Media.GStreamer.PipeWireSystemAudio.IsAvailable();
 
     /// <summary>The own dialog's answer as a selection: the chosen candidate's source, or cancelled.</summary>
     internal static async Task<ScreenCaptureSelection> PickAsync(IReadOnlyList<ScreenCaptureCandidate> candidates,

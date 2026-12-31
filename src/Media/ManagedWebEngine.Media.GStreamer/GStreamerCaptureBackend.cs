@@ -259,8 +259,8 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
     /// place of the system's sound), else only what the system plays, under PipeWire: a pipewiresrc stream that connects to
     /// nothing by itself, to whose input ports <see cref="PipeWireAudioRouter"/> links the output ports of every other
     /// program's playback stream, never those of this process (the engine's media elements, Web Audio and PCM outputs play
-    /// here). Without PipeWire the engine's own sound cannot be left out (a monitor of the output device mixes it in), so it
-    /// does not open.
+    /// here). Without PipeWire handling the sound (<see cref="PipeWireSystemAudio.IsAvailable"/>) the engine's own sound cannot
+    /// be left out (a monitor of the output device mixes it in), so it does not open.
     /// </summary>
     public ICaptureStream OpenSystemAudio(SystemAudioSource source, AudioCaptureSettings settings, IAudioSampleSink samples)
     {
@@ -299,9 +299,9 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
                 description = FormattableString.Invariant($"audiotestsrc is-live=true wave=sine freq={test.Frequency} volume=0.2");
                 break;
             case OutputSystemAudioSource:
-                if (!PipeWireAudioRouter.IsRunning())
+                if (!PipeWireSystemAudio.IsAvailable())
                 {
-                    throw new IOException("The system sound without the engine's own needs PipeWire, which does not run.");
+                    throw new IOException("The system sound without the engine's own needs PipeWire handling the sound, with pw-dump and pw-link.");
                 }
 
                 if (!HasElement("pipewiresrc"))

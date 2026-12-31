@@ -468,7 +468,7 @@ public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor,
 
     /// <summary>
     /// The page asked for sound too (#1516): the host may offer the system's sound with the choice
-    /// (<see cref="ScreenCapture.ScreenCaptureOptions.SystemAudio"/>, where <see cref="ScreenCapture.ScreenCaptureSelector.SystemAudioAvailable"/>).
+    /// (<see cref="ScreenCapture.ScreenCaptureOptions.SystemAudio"/>, where <see cref="ScreenCapture.ScreenCaptureSelector.IsSystemAudioAvailable"/>).
     /// </summary>
     public bool Audio { get; } = audio;
 

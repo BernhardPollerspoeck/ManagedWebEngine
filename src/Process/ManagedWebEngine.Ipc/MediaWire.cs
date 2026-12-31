@@ -237,7 +237,10 @@ internal static class MediaWire
     }
 }
 
-/// <summary>The kinds of screen sources on the wire (#1514).</summary>
+/// <summary>
+/// The kinds of screen sources on the wire (#1514), of OpenScreen and of the host's GrantScreen; SystemAudio (#1516) is no
+/// screen source but the kind of a GrantScreen that allows the system's sound (OpenSystemAudio) once.
+/// </summary>
 internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3, PipeWireGranted = 4, SystemAudio = 5 }
 
 /// <summary>The codec parts of the wire (#1512).</summary>

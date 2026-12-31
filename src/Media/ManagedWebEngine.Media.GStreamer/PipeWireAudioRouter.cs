@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 
 namespace ManagedWebEngine.Media.GStreamer;
@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Media.GStreamer;
 /// channel; a stream that starts later is linked on the next pass. The engine's own streams (media elements, Web Audio, PCM
 /// outputs) play in this process and are never linked, so they are not in the shared sound. The capture node connects to
 /// nothing by itself (pipewiresrc autoconnect=false); its links go with it when the stream stops. Needs PipeWire's tools
-/// pw-dump and pw-link (pipewire-bin).
+/// pw-dump and pw-link (pipewire-bin) and PipeWire handling the sound (<see cref="PipeWireSystemAudio.IsAvailable"/>).
 /// </summary>
 internal sealed class PipeWireAudioRouter(string node, int ownProcess) : IDisposable
 {
@@ -19,15 +19,6 @@ internal sealed class PipeWireAudioRouter(string node, int ownProcess) : IDispos
 
     private readonly CancellationTokenSource _stop = new();
     private Thread? _thread;
-
-    /// <summary>Whether PipeWire runs for this user (its socket, or the remote PIPEWIRE_REMOTE names) and its tools are there.</summary>
-    public static bool IsRunning()
-    {
-        var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
-        var remote = Environment.GetEnvironmentVariable("PIPEWIRE_REMOTE") is { Length: > 0 } named ? named : "pipewire-0";
-        var socket = Path.IsPathRooted(remote) ? remote : runtime is { Length: > 0 } ? Path.Combine(runtime, remote) : null;
-        return socket is not null && File.Exists(socket) && HasTool("pw-dump") && HasTool("pw-link");
-    }
 
     /// <summary>Starts linking, on a thread of its own, until <see cref="Dispose"/>.</summary>
     public void Start()
@@ -88,7 +79,7 @@ internal sealed class PipeWireAudioRouter(string node, int ownProcess) : IDispos
             return [];
         }
 
-        var own = ownProcess.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var own = ownProcess.ToString(CultureInfo.InvariantCulture);
         var links = new List<(int, int)>();
         foreach (var (streamId, stream) in nodes.OrderBy(pair => pair.Key))
         {
@@ -132,39 +123,19 @@ internal sealed class PipeWireAudioRouter(string node, int ownProcess) : IDispos
         {
             try
             {
-                using var dump = JsonDocument.Parse(Tool("pw-dump", []));
+                using var dump = JsonDocument.Parse(PipeWireSystemAudio.Run("pw-dump", [], _stop.Token));
                 foreach (var (output, input) in Plan(dump.RootElement, node, ownProcess))
                 {
-                    Tool("pw-link", [output.ToString(System.Globalization.CultureInfo.InvariantCulture), input.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                    PipeWireSystemAudio.Run("pw-link", [output.ToString(CultureInfo.InvariantCulture), input.ToString(CultureInfo.InvariantCulture)], _stop.Token);
                 }
             }
-            catch (Exception e) when (e is JsonException or IOException or Win32Exception or InvalidOperationException)
+            catch (Exception e) when (e is JsonException or IOException or Win32Exception or InvalidOperationException or OperationCanceledException)
             {
-                // A graph read while it changed, or a port gone before its link: the next pass tries again.
+                // A graph read while it changed, a port gone before its link, a tool that hung, or the stop: the next pass
+                // tries again, or the loop ends.
             }
 
             _stop.Token.WaitHandle.WaitOne(Interval);
         }
     }
-
-    // Runs a PipeWire tool and returns what it wrote; the arguments are numbers of the graph, never parsed by a shell.
-    private string Tool(string name, string[] arguments)
-    {
-        var start = new ProcessStartInfo(name) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        using var process = Process.Start(start) ?? throw new IOException($"{name} did not start.");
-        var errors = process.StandardError.ReadToEndAsync(_stop.Token);
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        _ = errors;
-        return output;
-    }
-
-    private static bool HasTool(string name) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Any(folder => File.Exists(Path.Combine(folder, name)));
 }
