@@ -43,7 +43,7 @@ internal static class FeatureSkipList
     /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
     /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
     /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes;
-    /// #1418: the iterator helpers; #1467: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy-regexp and
+    /// #1418: the iterator helpers; #1584: iterator-chunking, iterator-includes and Iterator.prototype.join; #1467: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy-regexp and
     /// json-superset; #1468: RegExp.escape, Math.sumPrecise, uint8array-base64, Error.isError, upsert,
     /// json-parse-with-source, iterator-sequencing and joint-iteration; #1469: SharedArrayBuffer, Atomics and Atomics.waitAsync;
     /// #1470: explicit-resource-management and decorators; #1471 and #1472: Temporal and canonical-tz).
@@ -55,8 +55,7 @@ internal static class FeatureSkipList
             {
                 "tail-call-optimization",
                 "error-stack-accessor",
-                "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
-                "iterator-includes", "Iterator.prototype.join",
+                "import-defer", "source-phase-imports", "source-phase-imports-module-source",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
             .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
