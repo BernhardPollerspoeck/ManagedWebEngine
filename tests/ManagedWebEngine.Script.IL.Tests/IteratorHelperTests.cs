@@ -210,7 +210,7 @@ public sealed class IteratorHelperTests
             [Hello there. ][It is 3.5 m tall, e.g. here! ][Really?]
             Welt 6 true undefined {"locale":"de-AT","granularity":"grapheme"}
             true true true
-            gregory,iso8601 0 true
+            gregory,iso8601 2 true
             RangeError
             """, output);
     }

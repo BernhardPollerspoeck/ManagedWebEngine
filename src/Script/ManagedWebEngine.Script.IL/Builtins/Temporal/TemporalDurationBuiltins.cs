@@ -354,7 +354,13 @@ internal sealed partial class Realm
             var rounded = FromInternal(internalDuration with { Time = time }, Larger(largest, TemporalUnit.Second));
             return DurationString(rounded, precision.Precision);
         });
-        ToLocaleStringAndJson(this, p, t => DurationString(Self(t, "toJSON"), null));
+        Method(p, "toLocaleString", 0, (t, a) =>
+        {
+            Self(t, "toLocaleString");
+            var format = (DurationFormatState)CreateDurationFormat(A(a, 0), A(a, 1), _durationFormatPrototype).State;
+            return string.Concat(DurationParts(format, t).Select(x => x.Value));
+        });
+        Method(p, "toJSON", 0, (t, _) => DurationString(Self(t, "toJSON"), null));
     }
 
     private static JsObject StringOptions(string key, string value)

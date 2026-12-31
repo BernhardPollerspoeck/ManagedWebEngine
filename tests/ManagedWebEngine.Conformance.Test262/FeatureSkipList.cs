@@ -47,13 +47,10 @@ internal static class FeatureSkipList
     /// json-superset; #1468: RegExp.escape, Math.sumPrecise, uint8array-base64, Error.isError, upsert,
     /// json-parse-with-source, iterator-sequencing and joint-iteration; #1469: SharedArrayBuffer, Atomics and Atomics.waitAsync;
     /// #1470: explicit-resource-management and decorators; #1471 and #1472: Temporal and canonical-tz; #1586: import-defer,
-    /// source-phase-imports and source-phase-imports-module-source).
+    /// source-phase-imports and source-phase-imports-module-source; #1588: Intl.DurationFormat and Intl.Locale-info).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
-                && feature.Key is not ("import-attributes" or "json-modules"))
-            // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
-            .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
-                .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),
+                && feature.Key is not ("import-attributes" or "json-modules")),
         StringComparer.Ordinal);
 }
