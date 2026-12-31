@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
@@ -50,7 +51,7 @@ internal sealed partial class DomBindings
         {
             var target = This<EventTarget>(self);
             WebIdl.Require(args, 1, "EventTarget", "dispatchEvent");
-            if (args[0] is not HostObject { Target: Event @event } wrapper || wrapper.Bindings != this)
+            if (args[0] is not HostObject { Target: Event @event } wrapper || !Reaches(wrapper))
             {
                 throw Operations.TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
             }
@@ -70,7 +71,7 @@ internal sealed partial class DomBindings
     private AbortSignal? SignalOf(object value) => value switch
     {
         Undefined => null,
-        HostObject { Target: AbortSignal signal } wrapper when wrapper.Bindings == this => signal,
+        HostObject { Target: AbortSignal signal } wrapper when Reaches(wrapper) => signal,
         _ => throw Operations.TypeError("Failed to read the 'signal' property: it is not of type 'AbortSignal'."),
     };
 
@@ -148,6 +149,25 @@ internal sealed partial class DomBindings
         new ConstantMember("AT_TARGET", 2),
         new ConstantMember("BUBBLING_PHASE", 3),
     ]);
+
+    /// <summary>
+    /// document.createEvent (DOM standard 4.5): an uninitialized event of the interface the legacy name stands for
+    /// (<see cref="LegacyEventNames"/>, shared with Jint); any other name throws NotSupportedError. initEvent initializes it.
+    /// </summary>
+    private static Event CreateEvent(string name) => LegacyEventNames.InterfaceOf(name) switch
+    {
+        "Event" => new Event(string.Empty) { Initialized = false },
+        "CustomEvent" => new CustomEvent(string.Empty) { Initialized = false },
+        "UIEvent" => new UIEvent(string.Empty) { Initialized = false },
+        "MouseEvent" => new MouseEvent(string.Empty) { Initialized = false },
+        "KeyboardEvent" => new KeyboardEvent(string.Empty) { Initialized = false },
+        "FocusEvent" => new FocusEvent(string.Empty) { Initialized = false },
+        "CompositionEvent" => new CompositionEvent(string.Empty) { Initialized = false },
+        "DragEvent" => new DragEvent(string.Empty) { Initialized = false },
+        "HashChangeEvent" => new HashChangeEvent(string.Empty) { Initialized = false },
+        "BeforeUnloadEvent" => new BeforeUnloadEvent(string.Empty) { Initialized = false },
+        _ => throw new DomException("NotSupportedError", LegacyEventNames.Unknown(name)),
+    };
 
     private ScriptListener ListenerOf(JsObject callback) => _listeners.GetValue(callback, key => new ScriptListener(this, key));
 

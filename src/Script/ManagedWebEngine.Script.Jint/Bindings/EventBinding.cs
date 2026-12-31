@@ -476,21 +476,9 @@ internal sealed partial class DomBindings
     /// </summary>
     private EventWrapper CreateEvent(string name)
     {
-        var @interface = new string([.. name.Select(c => char.IsAsciiLetterUpper(c) ? (char)(c | 0x20) : c)]) switch
-        {
-            "event" or "events" or "htmlevents" or "svgevents" => "Event",
-            "customevent" => "CustomEvent",
-            "uievent" or "uievents" => "UIEvent",
-            "mouseevent" or "mouseevents" => "MouseEvent",
-            "keyboardevent" => "KeyboardEvent",
-            "focusevent" => "FocusEvent",
-            "compositionevent" => "CompositionEvent",
-            "dragevent" => "DragEvent",
-            "hashchangeevent" => "HashChangeEvent",
-            "beforeunloadevent" when _prototypes.ContainsKey("BeforeUnloadEvent") => "BeforeUnloadEvent",
-            _ => throw DomError("NotSupportedError",
-                $"Failed to execute 'createEvent' on 'Document': The provided event type ('{name}') is invalid."),
-        };
+        var @interface = LegacyEventNames.InterfaceOf(name) is { } known && (known != "BeforeUnloadEvent" || _prototypes.ContainsKey(known))
+            ? known
+            : throw DomError("NotSupportedError", LegacyEventNames.Unknown(name));
         Event @event = @interface switch
         {
             "CustomEvent" => new CustomEvent(string.Empty) { Initialized = false, Detail = JsValue.Null },
