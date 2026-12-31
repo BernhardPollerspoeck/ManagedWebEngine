@@ -1,0 +1,206 @@
+# Engine comparison (#1498): the evidence for the switch to the own JavaScript engine Script.IL, by hand only. Every WPT
+# testharness.js page, the real sites, the bot checks (with the Firefox mask), the acceptance check of real sites, a soak
+# run and Speedometer 3 (with the step parts both engines finished) run on Jint and on Script.IL, each check and engine
+# in a job of its own, in parallel, so every job stays well within GitHub's 6 hours (the nightly run with --both-engines
+# does not: every testharness.js page alone takes about 105 minutes per engine). The last job writes report.md
+# (tests/engine-comparison-report.sh): both engines side by side, the WPT directories where Script.IL passes fewer
+# subtests, Speedometer per step and each check's own summary; the artifact engine-comparison-<run number> holds it and
+# every result folder. No secrets, nothing is published.
+name: Engine comparison
+
+on:
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: 'Minutes of the soak run per engine'
+        required: false
+        default: '45'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  wpt:
+    name: WPT testharness.js, every page (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [jint, il]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Run every testharness.js page
+        run: |
+          mkdir -p results
+          dotnet build tests/ManagedWebEngine.Conformance.Wpt -c Release
+          dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+            --engine ${{ matrix.engine }} --testharness tests/data/wpt results/wpt-${{ matrix.engine }} - \
+            2>&1 | tee results/wpt-${{ matrix.engine }}.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engines-wpt-${{ matrix.engine }}
+          path: results/
+          if-no-files-found: warn
+
+  sites:
+    name: Real sites, bot checks and acceptance (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [jint, il]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      # Playwright's Chromium, the comparison browser, as in the nightly workflow.
+      - name: Install Playwright's Chromium
+        run: |
+          dotnet build tests/ManagedWebEngine.Benchmarks.Speedometer -c Release
+          pwsh tests/ManagedWebEngine.Benchmarks.Speedometer/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
+      # Each check goes on when another failed (exit code 1 for a failed site): the report shows them all.
+      - name: Run the real sites, the bot checks and the acceptance check
+        run: |
+          mkdir -p results
+          e=${{ matrix.engine }}
+          dotnet build tests/ManagedWebEngine.RealSites -c Release
+          dotnet run --project tests/ManagedWebEngine.RealSites -c Release --no-build -- \
+            tests/real-sites.txt results/real-sites-$e --engine $e 2>&1 | tee results/real-sites-$e.log || true
+          dotnet run --project tests/ManagedWebEngine.RealSites -c Release --no-build -- \
+            tests/bot-checks.txt results/bot-checks-$e --firefox-mask --settle-seconds 8 --engine $e 2>&1 | tee results/bot-checks-$e.log || true
+          dotnet run --project tests/ManagedWebEngine.RealSites -c Release --no-build -- \
+            tests/acceptance-sites.txt results/acceptance-$e --acceptance --engine $e 2>&1 | tee results/acceptance-$e.log || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engines-sites-${{ matrix.engine }}
+          path: results/
+          if-no-files-found: warn
+
+  soak:
+    name: Soak run (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [jint, il]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      # As tests/run-autotest.sh --soak-minutes: 4 pages, the warm-up a third of the run, at most 10 minutes.
+      - name: Run the soak run
+        env:
+          SOAK_MINUTES: ${{ inputs.soak_minutes }}
+        run: |
+          mkdir -p results
+          minutes=${SOAK_MINUTES:-45}
+          warmup=$(awk -v m="$minutes" 'BEGIN { w = m / 3; if (w > 10) w = 10; print w }')
+          dotnet build tests/ManagedWebEngine.Soak -c Release
+          dotnet run --project tests/ManagedWebEngine.Soak -c Release --no-build -- \
+            tests/real-sites.txt results/soak-${{ matrix.engine }} --tabs 4 --minutes "$minutes" --warmup-minutes "$warmup" \
+            --engine ${{ matrix.engine }} 2>&1 | tee results/soak-${{ matrix.engine }}.log || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engines-soak-${{ matrix.engine }}
+          path: results/
+          if-no-files-found: warn
+
+  speedometer:
+    name: Speedometer 3 (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [jint, il]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Install Playwright's Chromium
+        run: |
+          dotnet build tests/ManagedWebEngine.Benchmarks.Speedometer -c Release
+          pwsh tests/ManagedWebEngine.Benchmarks.Speedometer/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
+      # --steps keeps the step parts each workload finished, for the comparison per step (#1583).
+      - name: Run Speedometer 3
+        run: |
+          mkdir -p results
+          dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release --no-build -- \
+            tests/data/speedometer results/speedometer-${{ matrix.engine }} --engine ${{ matrix.engine }} --steps \
+            2>&1 | tee results/speedometer-${{ matrix.engine }}.log || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engines-speedometer-${{ matrix.engine }}
+          path: results/
+          if-no-files-found: warn
+
+  report:
+    name: Report
+    needs: [wpt, sites, soak, speedometer]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: engines-*
+          path: results
+          merge-multiple: true
+      - name: Write report.md
+        run: |
+          dotnet build tests/ManagedWebEngine.Benchmarks.Speedometer -c Release
+          dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release --no-build -- \
+            --compare-engines results/speedometer-jint results/speedometer-il results/speedometer-jint/engines.md || true
+          tests/engine-comparison-report.sh results
+          cat results/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engine-comparison-${{ github.run_number }}
+          path: results/
+          if-no-files-found: warn
