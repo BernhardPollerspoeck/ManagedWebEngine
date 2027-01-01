@@ -56,3 +56,49 @@ then on Script.IL right after, so every finished chunk compares both engines und
 | c6 | css |
 
 The results of each chunk follow here as they finish.
+
+### c1 (01.01.2027, `142a06513`)
+
+Jint: WPT testharness: 11679 of 16948 subtests passed, 1224 pages, 156 timed out, 21 harness errors, 0 not reached within the budget, 858 s
+
+Script.IL: WPT testharness (own engine): 9406 of 13925 subtests passed, 1224 pages, 65 timed out, 63 harness errors, 0 not reached within the budget, 1102 s
+
+| Directory | Pages | Jint passed | Script.IL passed | Script.IL − Jint |
+|---|---:|---:|---:|---:|
+| IndexedDB | 229 | 318 of 1373 | 990 of 1374 | 672 |
+| custom-elements | 46 | 464 of 1008 | 485 of 983 | 21 |
+| custom-elements/form-associated | 22 | 55 of 129 | 47 of 129 | -8 **worse** |
+| custom-elements/htmlconstructor | 2 | 0 of 20 | 4 of 20 | 4 |
+| custom-elements/parser | 17 | 8 of 31 | 8 of 32 | 0 |
+| custom-elements/reactions | 56 | 194 of 489 | 189 of 489 | -5 **worse** |
+| custom-elements/registries | 37 | 2177 of 2729 | 2160 of 2662 | -17 **worse** |
+| custom-elements/state | 5 | 8 of 28 | 8 of 28 | 0 |
+| custom-elements/upgrading | 7 | 4 of 30 | 16 of 30 | 12 |
+| shadow-dom | 67 | 497 of 743 | 500 of 743 | 3 |
+| shadow-dom/declarative | 20 | 3724 of 3760 | 786 of 831 | -2938 **worse** |
+| shadow-dom/focus | 38 | 11 of 87 | 11 of 80 | 0 |
+| shadow-dom/focus-navigation | 55 | 0 of 105 | 0 of 106 | 0 |
+| shadow-dom/leaktests | 4 | 0 of 4 | 0 of 4 | 0 |
+| shadow-dom/untriaged | 54 | 225 of 251 | 215 of 251 | -10 **worse** |
+| webaudio | 1 | 7 of 7 | 7 of 7 | 0 |
+| webaudio/the-audio-api | 296 | 3978 of 4324 | 3971 of 4326 | -7 **worse** |
+| webrtc | 197 | 9 of 1599 | 9 of 1599 | 0 |
+| webrtc/legacy | 5 | 0 of 29 | 0 of 29 | 0 |
+| webrtc/protocol | 52 | 0 of 154 | 0 of 154 | 0 |
+| webrtc/simulcast | 14 | 0 of 48 | 0 of 48 | 0 |
+| **Total** | 1224 | 11679 of 16948 | 9406 of 13925 | -2273 **worse** |
+
+Script.IL is worse in 7 directories, so the criterion "in no directory worse than Jint" is not met. The pages behind it
+(subtests Jint passes more):
+
+| Page | Jint | Script.IL | What Script.IL lacks |
+|---|---|---|---|
+| shadow-dom/declarative/gethtml.html | 2930 of 2930 | timeout (no result within 10 s) | too slow for the runner's 10 s: the page's 2930 `getHTML` subtests |
+| custom-elements/registries/define.html | 17 of 70 | error | `customElements` of another window (an iframe's) is undefined |
+| custom-elements/pseudo-class-defined(-customized-builtins).html | 22 of 24, 14 of 16 | error after 12, 4 | `defaultView` of a document without a browsing context |
+| shadow-dom/declarative/declarative-shadow-dom-basic.html | 21 of 22 | 13 of 22 | feature detection and reflection of `shadowRootMode` (`HTMLTemplateElement`) |
+| custom-elements/reactions/*, ElementContentEditable, customized-builtins/HTMLLabelElement | | | attributeChanged reactions of reflected attributes (`translate`, `contentEditable`, `htmlFor`) |
+| custom-elements/builtin-coverage.html, parser-custom-element-in-foreign-content.html | | | `Illegal constructor` for some built-in elements; `SVGElement` is not defined |
+| custom-elements/form-associated/* | | | `ElementInternals.setFormValue(null)`: Illegal invocation; form association by the parser |
+| shadow-dom/untriaged/* | | | `Selection.addRange` rejects a Range; `label.for`; a shadow tree's document accessors; `assert_equals is not defined` in the pages' frames |
+| webaudio/the-audio-api (3 pages) | | timeouts | too slow for the 10 s |
