@@ -198,6 +198,28 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## After the walks over the whole page (#1620)
+
+Measured on 2027-01-01 in the agent container, `main` at `09ea03281` against the ticket branch of #1620 (Release, one run
+each with the short job, nothing else running): `tests/run-benchmarks.sh <folder> --filter '*DomChange*Typing*'`.
+
+| Change | main: mean | main: allocated | #1620: mean | #1620: allocated |
+|---|---:|---:|---:|---:|
+| Typing (style and layout) | 24.35 ms | 870 KB | 1.62 ms | 203 KB |
+
+What #1620 takes out after a small layout: the placement of the out-of-flow boxes walks only the subtrees that hold one (a
+bit per fragment, found once, as fragments are immutable and unchanged subtrees keep theirs) and takes a box placed for the
+same placeholder in the same containing block as it was; the document's size takes the cached extent of every subtree
+without out-of-flow and transformed boxes; the scroll containers and the query containers' sizes are collected only in the
+subtrees that hold one (the scroll containers a second time only where clamping changed an offset). `getComputedStyle`
+styles the page without a layout; it lays out only when a value that depends on layout is read (width and height other than a
+length, the percentage and calc() insets of a positioned box, as Chrome), or the page has query containers.
+
+The per-change figures of the sample page (`IncrementalLayoutSample.html`, the table of #1479) were not measured again: the
+headless host's `render` writes its frame before the page's `?start=N` changes have run (no
+`incremental-layout-sample: done` in the console), so the difference of two runs says nothing. The micro-benchmark above is
+the same change (one character more in the text field) on the same kind of page.
+
 ## Measure again
 
 ```
