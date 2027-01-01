@@ -53,9 +53,10 @@ public enum NodeFlags : ushort
     ChildLayoutDirty = 1 << 6,
 
     /// <summary>
-    /// The rules that can match this element changed (a style sheet appended or one rule inserted or deleted, #1616): its
-    /// style is recomputed (its subtree too, if the style changed), but unlike <see cref="StyleDirty"/> its following
-    /// siblings are not, as the element itself did not change.
+    /// The rules that can match this element changed (a style sheet appended or one rule inserted or deleted, #1616), or a
+    /// style or link element was inserted among its children (which changes none of its own state but :empty): its style is
+    /// recomputed (its subtree too, if the style changed), but unlike <see cref="StyleDirty"/> its following siblings are
+    /// not, as the element itself did not change.
     /// </summary>
     RuleStyleDirty = 1 << 7,
 }

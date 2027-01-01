@@ -228,6 +228,122 @@ public sealed class IncrementalSheetTests
         AssertShadowSameAsFull(page, [documentSheet], withRule, middle);
     }
 
+    // Structural rules that a style element inserted among the elements changes (#1616): a preceding sibling's
+    // :last-child and :nth-last-child, the following siblings' + and ~, :nth-child, and :empty of its parent.
+    private const string StructuralCss = """
+        p:last-child { color: rgb(1, 1, 1) }
+        p:nth-last-child(3) { color: rgb(2, 2, 2) }
+        style + div { color: rgb(3, 3, 3) }
+        style ~ div span { color: rgb(4, 4, 4) }
+        #e:empty + p { color: rgb(5, 5, 5) }
+        div:nth-child(4) { background-color: rgb(6, 6, 6) }
+        """;
+
+    // <p first> <div #e (empty)> <p after> <div mid><span></div> <p last>, below root; returns #e and the mid div.
+    private static (Element Empty, Element Mid) BuildStructure(Document document, Node root)
+    {
+        Element Add(Node parent, string name, string? id = null)
+        {
+            var element = document.CreateElement(name);
+            if (id is not null)
+            {
+                element.SetAttribute("id", id);
+            }
+
+            parent.AppendChild(element);
+            return element;
+        }
+
+        Add(root, "p");
+        var empty = Add(root, "div", "e");
+        Add(root, "p");
+        var mid = Add(root, "div");
+        Add(mid, "span");
+        Add(root, "p");
+        return (empty, mid);
+    }
+
+    // The three insertions of the test: 1 a style element before the mid div, 2 into #e, 3 at the end.
+    private static void Insert(Document document, Node root, Element empty, Element mid, int step)
+    {
+        var style = document.CreateElement("style");
+        switch (step)
+        {
+            case 1:
+                root.InsertBefore(style, mid);
+                break;
+            case 2:
+                empty.AppendChild(style);
+                break;
+            default:
+                root.AppendChild(style);
+                break;
+        }
+    }
+
+    private static List<Element> ElementsBelow(Node root)
+    {
+        var result = new List<Element>();
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                result.Add(element);
+                result.AddRange(ElementsBelow(element));
+            }
+        }
+
+        return result;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Style_elements_inserted_among_elements_keep_the_structural_rules_as_a_full_recomputation(bool inShadowRoot)
+    {
+        var sheet = Sheet(StructuralCss);
+        (AngleSharpStyleEngine Engine, Document Document, Node Root, Element Empty, Element Mid) Open()
+        {
+            var styled = new StyledDocument();
+            var engine = new AngleSharpStyleEngine(Parser);
+            Node root = styled.Body;
+            if (inShadowRoot)
+            {
+                var host = styled.Document.CreateElement("div");
+                styled.Body.AppendChild(host);
+                var shadow = host.AttachShadow(ShadowRootMode.Open);
+                engine.SetShadowStyleSheets(shadow, [sheet]);
+                root = shadow;
+            }
+            else
+            {
+                engine.SetStyleSheets(styled.Document, [sheet]);
+            }
+
+            var (empty, mid) = BuildStructure(styled.Document, root);
+            return (engine, styled.Document, root, empty, mid);
+        }
+
+        var page = Open();
+        page.Engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        for (var step = 1; step <= 3; step++)
+        {
+            Insert(page.Document, page.Root, page.Empty, page.Mid, step);
+            page.Engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+            // The same tree with the same insertions styled once, in a fresh engine.
+            var fresh = Open();
+            for (var done = 1; done <= step; done++)
+            {
+                Insert(fresh.Document, fresh.Root, fresh.Empty, fresh.Mid, done);
+            }
+
+            fresh.Engine.UpdateStyles(fresh.Document, StyledDocument.Environment);
+            Assert.Equal(ElementsBelow(fresh.Root).Select(e => (e.LocalName, StyledDocument.Of(e).Color, StyledDocument.Of(e).BackgroundColor)),
+                ElementsBelow(page.Root).Select(e => (e.LocalName, StyledDocument.Of(e).Color, StyledDocument.Of(e).BackgroundColor)));
+        }
+    }
+
     [Fact]
     public void A_changed_environment_still_restyles_all_with_the_appended_rules()
     {
