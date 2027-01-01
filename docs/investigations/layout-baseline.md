@@ -198,6 +198,216 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## Before the performance epic (#1613)
+
+The "before" numbers of the epic "Performance: Alltagsseiten ohne lange Tasks, Speedometer mit Wert", measured on 2027-01-01 in
+the agent container (2 cores, Linux, .NET 11, Release) on `main` at `142a06513` with the counters of #1613 on top (the ticket
+branch). The host was busy (load average around 17 on the 2 cores during the runs): one run each, read them as a direction.
+
+### What the engine reports now
+
+- **Per long task** (`LongTask`, over 50 ms): besides its kind, `ScriptMs`, `StyleMs` and `LayoutMs` apart, `RestyledElements`
+  (the elements the style engine computed again in the task) and `FullStyleRecalcs` with their `FullStyleRecalcReasons`. The
+  rest of a task is parse, paint, raster and other work. Script time includes the style and layout a script forces
+  (`getComputedStyle`, `offsetHeight`), which then count in style and layout too: in a task of kind `Script` the parts can add up
+  to more than the task.
+- **Full style recalculations** and their reasons (`StyleRecalcReasons`): `Initial` (the document's first style), `StyleSheets`
+  (a sheet inserted, removed or changed through CSSOM), `Viewport` (viewport, device pixel ratio or media type), `Insertion`
+  (nodes inserted or removed directly under the document, its root element or the body: the body's whole subtree is styled
+  again), `Attribute` (an attribute of the root element or the body that its subtree depends on, such as `class`), `Other`.
+  The page reports them per reason over its lifetime (`PerformanceMetricsReported.FullStyleRecalcs`), with the restyled
+  elements (`RestyledElements`).
+- **The longest tasks** (`PerformanceMetricsReported.LongestTasks`): the 20 longest of the page's lifetime, beside the latest 50
+  (`LongTasks`), in process and out of process (the renderer sends them over the IPC as the other figures).
+- `--layout-metrics` of `tests/ManagedWebEngine.RealSites` shows them in `summary.md`: the table "Style and layout" got the
+  columns "Restyled elements" and "Full style recalcs", and the new table "Longest tasks" lists each site's five longest tasks
+  with their split.
+
+### Real sites with Jint (`tests/real-sites.txt`)
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt <folder> --layout-metrics`; the run
+took 6 min. Status: L loaded, T timed out. Style and layout ms over the page's lifetime; longest task: the
+longest of the page's lifetime and its split.
+
+| Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| wikipedia | Jint | L | 28.9 | 11131 | 7689 | 82063 | Initial 1, Insertion 1, Attribute 1 | 12 | 17576 = script 60, style 5791, layout 3831 |
+| github | Jint | T | - | - | - | - | - | - | - |
+| microsoft-learn | Jint | L | 10.8 | 1354 | 616 | 1679 | Initial 1, Insertion 1, Attribute 1 | 8 | 4014 = script 64, style 984, layout 368 |
+| heise | Jint | L | 13.6 | 7051 | 2889 | 18465 | Initial 2, StyleSheets 1, Insertion 1 | 13 | 8023 = script 105, style 4676, layout 990 |
+| orf | Jint | L | 24.3 | 8747 | 2502 | 8255 | Initial 2, StyleSheets 2, Insertion 2, Attribute 1 | 22 | 5628 = script 38, style 816, layout 564 |
+| wordpress-news | Jint | L | 12.6 | 4380 | 1241 | 4788 | Initial 1, Insertion 1, Attribute 1 | 15 | 5162 = script 1367, style 1903, layout 563 |
+| hacker-news | Jint | L | 4.4 | 321 | 400 | 782 | Initial 1 | 6 | 2766 = script 25, style 319, layout 371 |
+| reddit | Jint | L | 1.4 | 147 | 247 | 22 | Initial 1 | 3 | 1536 = script 24, style 0, layout 0 |
+| timelane | Jint | L | 6.0 | 899 | 1032 | 1578 | Initial 1, Attribute 1 | 7 | 3126 = script 39, style 393, layout 638 |
+| proxypass | Jint | L | 5.9 | 1170 | 661 | 3065 | Insertion 2, Initial 1 | 13 | 3028 = script 25, style 338, layout 579 |
+| nodus | Jint | L | 6.8 | 578 | 940 | 1116 | Initial 9, Viewport 4, StyleSheets 2, Insertion 2 | 23 | 2456 = script 83, style 252, layout 455 |
+| qsp | Jint | L | 4.6 | 607 | 845 | 772 | Initial 1, Attribute 1 | 4 | 3290 = script 92, style 603, layout 556 |
+| vandle | Jint | L | 6.4 | 542 | 1151 | 884 | Initial 1 | 15 | 3755 = script 22, style 483, layout 799 |
+| anvil | Jint | L | 5.0 | 438 | 569 | 416 | Initial 1 | 8 | 3709 = script 23, style 415, layout 512 |
+
+What the numbers say:
+
+- Full recalculations are few but expensive: on wikipedia, heise, orf and wordpress-news one `Insertion` under the body or one
+  `Attribute` of the root or body (a script setting a class on `html` or `body`, as most sites do at start-up) styles the whole
+  page again; wikipedia's longest task (17.6 s) holds the first style and such an attribute change: 27354 restyled elements,
+  5.8 s style and 3.8 s layout. The next three long tasks of wikipedia restyle about 13700 elements each without a full
+  recalculation (incremental updates that still reach most of the page).
+- Style usually costs more than layout on the heavy pages (wikipedia 11.1 s against 7.7 s, heise 7.1 against 2.9 s, orf 8.7
+  against 2.5 s); on the small pages layout is ahead.
+- A large part of the longest tasks is neither script nor style nor layout (wikipedia: 7.9 of 17.6 s): parse, paint and raster
+  of the first frames.
+
+### Real sites with Script.IL
+
+The same with `--engine il` (took 5.5 min), measured again after Script.IL reports its script time (#1613: the realm's
+outermost jobs call `IScriptHost.ScriptRan` as Jint's do; before, every Script.IL task showed script 0 ms).
+
+| Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| wikipedia | Script.IL | L | 20.5 | 8852 | 5618 | 82069 | Initial 1, StyleSheets 1, Insertion 1, Attribute 1 | 11 | 12494 = script 35, style 4509, layout 2537 |
+| github | Script.IL | T | - | 6669 | 2142 | 6771 | Initial 1, StyleSheets 1 | 9 | 8472 = script 27, style 5221, layout 1744 |
+| microsoft-learn | Script.IL | L | 9.3 | 1292 | 541 | 1679 | Initial 1, Insertion 1, Attribute 1 | 10 | 3332 = script 70, style 953, layout 356 |
+| heise | Script.IL | L | 21.9 | 9533 | 2647 | 31700 | Initial 2, Insertion 2, StyleSheets 1 | 17 | 7049 = script 130, style 4330, layout 955 |
+| orf | Script.IL | L | 20.0 | 6176 | 1124 | 9388 | Initial 2, StyleSheets 2, Insertion 2, Attribute 1 | 21 | 4177 = script 3902, style 0, layout 0 |
+| wordpress-news | Script.IL | L | 12.3 | 4160 | 1060 | 4110 | Initial 1, Insertion 1, Attribute 1 | 13 | 4486 = script 1324, style 2054, layout 523 |
+| hacker-news | Script.IL | L | 3.2 | 252 | 373 | 782 | Initial 1 | 3 | 1777 = script 27, style 250, layout 355 |
+| reddit | Script.IL | L | 1.4 | 144 | 226 | 22 | Initial 1 | 2 | 838 = script 51, style 0, layout 0 |
+| timelane | Script.IL | L | 5.5 | 868 | 1272 | 1578 | Initial 1, Attribute 1 | 7 | 2446 = script 64, style 432, layout 589 |
+| proxypass | Script.IL | L | 5.8 | 1070 | 617 | 2614 | Initial 1, Insertion 1 | 12 | 2378 = script 38, style 328, layout 535 |
+| nodus | Script.IL | L | 7.8 | 609 | 887 | 1116 | Initial 9, Viewport 4, StyleSheets 2, Insertion 2 | 19 | 1964 = script 32, style 282, layout 430 |
+| qsp | Script.IL | L | 3.7 | 573 | 795 | 772 | Initial 1, Attribute 1 | 3 | 2487 = script 65, style 572, layout 489 |
+| vandle | Script.IL | L | 5.5 | 561 | 1234 | 884 | Initial 1 | 16 | 2918 = script 27, style 502, layout 729 |
+| anvil | Script.IL | L | 4.0 | 327 | 575 | 416 | Initial 1 | 8 | 2732 = script 36, style 298, layout 493 |
+
+Script.IL timed out on github only, as Jint. The restyled elements and full recalculations are the same as with Jint on most
+sites: they come from the pages' markup and sheets, not from the script engine (heise restyles more with Script.IL, 31700
+against 18465, with one more Initial and Insertion: its scripts get further). orf's longest task is script (3.9 s), as Jint's
+second longest (5.0 s).
+
+### Google sign-in, both identities and both engines
+
+The `google-signin` line of `tests/bot-checks.txt` with `--firefox-mask --settle-seconds 8 --layout-metrics`, once with Jint
+and once with `--engine il`: the own identity (lite flow) and the Firefox mask (the full sign-in app).
+
+| Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| google-signin | Jint | L | 6.8 | 357 | 424 | 520 | Initial 4, Insertion 2 | 7 | 3618 = script 220, style 305, layout 330 |
+| google-signin | Jint, Firefox mask | L | 20.8 | 3155 | 4678 | 9996 | Attribute 2, Initial 1, StyleSheets 1 | 24 | 7104 = script 7098, style 808, layout 934 |
+| google-signin | Script.IL | L | 8.0 | 361 | 309 | 350 | Initial 3, Insertion 1 | 6 | 3194 = script 3194, style 0, layout 0 |
+| google-signin | Script.IL, Firefox mask | L | 10.2 | 1094 | 1196 | 1219 | Initial 1, Attribute 1 | 5 | 4318 = script 1083, style 1091, layout 634 |
+
+With the Firefox mask Jint spends 7.1 s of its longest task in script (style 0.8 s and layout 0.9 s of it forced by the
+script), 10000 restyled elements and two full recalculations for an attribute of the root or body. Script.IL's rows are of the
+second measurement, with its script time: its longest task of the own identity is script only (3.2 s), with the mask script,
+style and layout about a third each (1.1, 1.1 and 0.6 s of 4.3 s).
+
+### Speedometer
+
+Per engine all 20 workloads, each in a fresh page with 15 s instead of the nightly's 120 s (the obstacles come in the first
+seconds; with the nightly's budget the run takes 45 min per engine): `dotnet run --project
+tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer <folder> --total-minutes 8
+--workload-seconds 15 --steps`, once more with `--engine il`. Neither engine finishes a workload (score: none, 0 of 20;
+Chromium 7.9 and 7.8 in the same runs). The first obstacle per workload, the first console error of the engine's page:
+
+| Workload | Jint | Script.IL |
+|---|---|---|
+| TodoMVC-JavaScript-ES5 | timed out in 15.4 s: Uncaught TypeError: Property 'replaceChildren' of object is not a function | timed out in 15.4 s: Uncaught TypeError: element.replaceChildren is not a function |
+| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-WebComponents | timed out in 15.5 s: Uncaught TypeError: Property 'importNode' of object is not a function | timed out in 15.4 s: Uncaught TypeError: document.importNode is not a function |
+| TodoMVC-React-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: TypeError: Cannot read properties of undefined (reading 'history') |
+| TodoMVC-React-Redux | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Backbone | timed out in 15.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 15.4 s: Uncaught TypeError: r.document.open is not a function |
+| TodoMVC-Angular-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: no console error |
+| TodoMVC-Vue | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught ReferenceError: SVGElement is not defined |
+| TodoMVC-jQuery | timed out in 15.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 15.5 s: Uncaught TypeError: c.open is not a function |
+| TodoMVC-Preact-Complex-DOM | timed out in 15.4 s: The script ran longer than the time limit and was stopped. | timed out in 15.6 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Svelte-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'initCustomEvent' of object is not a function | timed out in 15.6 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Lit-Complex-DOM | timed out in 15.5 s: Uncaught TypeError: Cannot read properties of null (reading 'shadowRoot') | timed out in 15.5 s: Uncaught (in promise) TypeError: expression.importNode is not a function |
+| NewsSite-Next | timed out in 15.4 s: an error without message in React's framework chunk, at o | timed out in 15.6 s: SyntaxError: Failed to execute 'measure' on 'Performance': The mark 'navigationStart' does not exist. |
+| NewsSite-Nuxt | timed out in 15.4 s: no console error | timed out in 15.4 s: [nuxt] error caught during app initialization ReferenceError: SVGElement is not defined |
+| Editor-CodeMirror | timed out in 15.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: Uncaught TypeError: this.dom.ownerDocument.hasFocus is not a function |
+| Editor-TipTap | timed out in 15.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught TypeError: view.root.elementFromPoint is not a function |
+| Charts-observable-plot | timed out in 15.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| Charts-chartjs | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught TypeError: Cannot read properties of undefined (reading 'getComputedStyle') |
+| React-Stockcharts-SVG | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: TypeError: Cannot read properties of undefined (reading 'length') |
+| Perf-Dashboard | timed out in 15.4 s: no console error | timed out in 15.5 s: no console error |
+
+Jint stops on 10 of the 20 workloads at the same place: "Property 'click' of object is not a function", the runner's click
+on an element of the workload's frame (`benchmark-runner.mjs`). Script.IL gets past those clicks and stops at what the own
+engine still lacks: `console.assert` in the runner's `didFinishLastIteration` (five workloads), `SVGElement`,
+`document.importNode`, `document.open`, `replaceChildren`, `hasFocus`, `elementFromPoint`, a `performance.measure` with the
+navigationStart mark. Both share `replaceChildren` (TodoMVC-JavaScript-ES5), `importNode` (WebComponents) and `open`
+(Backbone, jQuery).
+
+### New benchmarks
+
+`tests/run-benchmarks.sh <folder> --filter '*DesignToken*' '*RealmBenchmarks*' '*HtmlFragment*' '*StyleGc*'`, short job, only
+generated pages. With nothing else of ours running, but the busy host: the error columns are wide.
+
+| Benchmark | Mean | Allocated |
+|---|---:|---:|
+| DesignTokenBenchmarks FullStyle (full cascade of 1000 custom properties, var() everywhere, style attributes, :has, :nth-child, 300 cards) | 134 ms | 101 MB |
+| DesignTokenBenchmarks SheetInsert (a small sheet added or removed, then style and layout) | 104 ms | 104 MB |
+| DesignTokenBenchmarks BodyAppend (`body.appendChild` of a card or its removal, then style and layout) | 235 ms | 104 MB |
+| HtmlFragmentBenchmarks DOMParser (100 cards parsed as a document) | 6.0 ms | 0.7 MB |
+| HtmlFragmentBenchmarks innerHTML (100 cards parsed as a fragment, replacing a div's children) | 2.5 ms | 0.7 MB |
+| RealmBenchmarks Jint (a window realm over a small document, one evaluation, disposed) | 73 ms | 7.3 MB |
+| RealmBenchmarks Script.IL | 41 ms | 7.4 MB |
+
+A sheet inserted and an element appended to the body cost about as much as the full cascade: both style the whole document
+again (`StyleSheets`, `Insertion`), and about 100 MB are allocated per update on a page of 300 cards.
+
+### The 50 ms of the style phase with the layout cache
+
+`StyleGcBenchmarks` styles the page of `DomChangeBenchmarks` (2000 list items, 200 paragraphs) after a switched class, once on a
+document that was never laid out and once on one that was (its nodes hold the box tree and the layout caches of #1478 and
+#1479, 22 MB more heap after the last collection: 58 against 36 MB). Measured alone, the style update takes the same time and
+allocates the same in both (20.3 against 19.1 ms, 27.8 MB each): the cascade itself does not get slower.
+
+The trace with the runtime's GC events shows where the time goes when layout runs between the style updates, as in the
+engine. `dotnet run --project tests/ManagedWebEngine.Benchmarks -c Release -- --style-gc-trace` switches the class 60 times
+(after 10 warm-up switches) and listens to the GC events of its own process (an `EventListener` on the GC keyword of
+`Microsoft-Windows-DotNETRuntime`: `GCStart` with its generation, the threads' suspension and restart); each collection and
+its pause is assigned to the phase it falls in. Three runs:
+
+| Run | Style ms per switch | Layout ms per switch | GCs in style (gen0/1/2) | GC pause in style, ms per switch | GCs in layout (gen0/1/2) | GC pause in layout, ms per switch | Heap after, MB |
+|---|---:|---:|---|---:|---|---:|---:|
+| styled only | 15.5 | 0.0 | 103/0/0 | 0.50 | 0/0/0 | 0.00 | 12 |
+| styled and laid out | 22.1 | 8.2 | 99/4/0 | 5.63 | 4/0/0 | 0.21 | 38 |
+| styled only | 15.8 | 0.0 | 103/0/0 | 0.52 | 0/0/0 | 0.00 | 12 |
+| styled and laid out | 21.8 | 8.4 | 99/4/0 | 5.79 | 4/0/0 | 0.22 | 38 |
+| styled only | 16.8 | 0.0 | 103/0/0 | 0.55 | 0/0/0 | 0.00 | 12 |
+| styled and laid out | 21.0 | 8.3 | 97/5/0 | 5.68 | 6/0/0 | 0.31 | 37 |
+
+**Cause:** with a laid-out document the style phase takes 4 to 7 ms more per switch, and 5.1 to 5.3 ms of it are GC pause in
+the style phase: gen1 collections (4 to 5 in 60 switches, none without layout) at about 75 ms each, against 0.5 ms of gen0
+pause per switch without layout. The style update allocates most (28 MB per switch, about 1.7 gen0 collections), so the
+collections that the layout's allocations bring due fall into the next style phase, and a gen1 collection has to mark the live
+box tree and layout caches (26 MB more heap). The style phase pays for the layout's heap, not for its own work; that is why
+server GC and a larger gen0 budget did not change it, and why the difference on the sample page (about 50 ms per switched
+class, one gen1 collection in most of its style phases) is a multiple of the per-switch figure here. What helps is allocating
+less in the style update (28 MB for 2000 restyled elements) and keeping the layout's long-lived data small; both are work of
+the epic's other tickets.
+
+### What the counting costs
+
+The ticket's open point: the counters are on without an option if they cost at most 2 %. `DomChangeBenchmarks` on `main`
+at `09ea03281` (a worktree of origin/main, the base of the branch) and on the branch, twice each in turn, short job:
+
+| Change | main, run 1 | main, run 2 | branch, run 1 | branch, run 2 | allocated |
+|---|---:|---:|---:|---:|---:|
+| Typing | 4.7 ms | 3.3 ms | 4.5 ms | 3.9 ms | 0.5 MB |
+| ListInsert | 135.5 ms | 139.3 ms | 163.2 ms | 140.5 ms | 163 MB |
+| ClassToggle | 104.6 ms | 155.9 ms | 154.6 ms | 153.3 ms | 29.5 MB |
+
+The runs of one side spread by up to 50 % on the busy host, far more than 2 %; the branch is within the spread of `main` in
+every case, and the allocations are the same (ClassToggle 30249.63 KB in all four runs; the other two differ only in one run on
+`main`): the counting allocates nothing. What the counting adds is fixed
+and small against a style update: per update a few additions and the struct `StyleUpdateStats`, per subtree mark of a node two
+type checks, per long task one entry in a priority queue of 20. So the counters stay on without an option; a machine without
+other load can measure the 2 % with the same commands.
+
 ## Measure again
 
 ```
@@ -205,6 +415,15 @@ dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-s
 grep '^google-signin' tests/bot-checks.txt > artifacts/google.txt
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-1 --firefox-mask --settle-seconds 8 --layout-metrics
 tests/run-benchmarks.sh artifacts/benchmarks-1 --filter '*DomChange*'
+```
+
+The numbers of #1613 per engine: the real sites and Google with `--engine il` once more, and the new benchmarks:
+
+```
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/rs-il --layout-metrics --engine il
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-il --firefox-mask --settle-seconds 8 --layout-metrics --engine il
+tests/run-benchmarks.sh artifacts/benchmarks-1613 --filter '*DesignToken*' '*RealmBenchmarks*' '*HtmlFragment*' '*StyleGc*'
+dotnet run --project tests/ManagedWebEngine.Benchmarks -c Release -- --style-gc-trace
 ```
 
 Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`

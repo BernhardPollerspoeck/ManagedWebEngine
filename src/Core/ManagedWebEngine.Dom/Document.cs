@@ -627,6 +627,17 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>The causes of a full style recalculation noted since the last <see cref="TakeFullStyleCauses"/> (#1613).</summary>
+    internal FullStyleCause FullStyleCauses { get; set; }
+
+    /// <summary>The causes of a full style recalculation noted since the last call (the style engine takes them when it styles).</summary>
+    public FullStyleCause TakeFullStyleCauses()
+    {
+        var causes = FullStyleCauses;
+        FullStyleCauses = FullStyleCause.None;
+        return causes;
+    }
+
     /// <summary>True once if the document tree's sheets changed since the last call.</summary>
     public bool TakeDocumentStyleSheetsDirty()
     {

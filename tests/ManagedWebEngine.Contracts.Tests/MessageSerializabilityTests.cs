@@ -281,6 +281,37 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Performance_metrics_carry_the_split_of_long_tasks_the_longest_tasks_and_the_full_style_recalculations_over_the_wire()
+    {
+        var task = new LongTask(7, 2000, 180, LongTaskKind.StyleLayout, "http://example.test/app.js")
+        {
+            ScriptMs = 40.5f,
+            StyleMs = 90.25f,
+            LayoutMs = 45,
+            RestyledElements = 12_000,
+            FullStyleRecalcs = 3,
+            FullStyleRecalcReasons = StyleRecalcReasons.Insertion | StyleRecalcReasons.StyleSheets,
+        };
+        var answer = new PerformanceMetricsReported(new PageId(3), 4, new PerformanceCounters(1234, 60, 12, 61, 7.25f, 60, 9.5f, 11, 13.75f, 250.5f, 300),
+            new FramePhaseTimings(0.5f, 1.25f, 2, 3.5f), [task], new PageContentCounts(2, 150, 7, 1, 3, 120_000, 1, null),
+            new EngineProcessMemory(100_000_000, 120_000_000, 40_000_000, 900_000_000, 12, 3, 1, 0.4f))
+        {
+            LongestTasks = [task, new LongTask(2, 100, 90, LongTaskKind.Script, "")],
+            RestyledElements = 50_000,
+            FullStyleRecalcs = [new(StyleRecalcReasons.Initial, 1), new(StyleRecalcReasons.Insertion, 17)],
+        };
+
+        var back = Assert.IsType<PerformanceMetricsReported>(IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(answer)));
+        Assert.Equal(answer, back);
+        Assert.Equal(task, back.LongestTasks[0]);
+        Assert.Equal(StyleRecalcReasons.Insertion | StyleRecalcReasons.StyleSheets, back.LongTasks[0].FullStyleRecalcReasons);
+        Assert.NotEqual(answer, answer with { LongestTasks = [task] });
+        Assert.NotEqual(answer, answer with { RestyledElements = 1 });
+        Assert.NotEqual(answer, answer with { FullStyleRecalcs = [new(StyleRecalcReasons.Initial, 1)] });
+        Assert.NotEqual(task, task with { StyleMs = 1 });
+    }
+
+    [Fact]
     public void Select_options_compares_its_choices_by_content_and_travels_over_the_wire()
     {
         SelectOptions Request(params string[] choices) => new(new PageId(1), 5, 9, [.. choices.Select(c => new OptionChoice(c))]);

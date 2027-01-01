@@ -149,10 +149,19 @@ public abstract partial class Node : EventTarget
         MarkAncestorsChildStyleDirty();
     }
 
-    /// <summary>Sets SubtreeStyleDirty on this node and ChildStyleDirty on its ancestors.</summary>
-    public void MarkSubtreeStyleDirty()
+    /// <summary>
+    /// Sets SubtreeStyleDirty on this node and ChildStyleDirty on its ancestors. On the document, its root element or the body
+    /// (whose subtree is the whole page) the document notes <paramref name="cause"/> as a cause of a full style recalculation
+    /// (<see cref="Document.TakeFullStyleCauses"/>, #1613).
+    /// </summary>
+    public void MarkSubtreeStyleDirty(FullStyleCause cause = FullStyleCause.Other)
     {
         _flags |= NodeFlags.SubtreeStyleDirty;
+        if (this is Document || _parent is Document || (_parent?._parent is Document && this is Element { IsHtml: true, LocalName: "body" }))
+        {
+            _document.FullStyleCauses |= cause;
+        }
+
         MarkAncestorsChildStyleDirty();
     }
 
@@ -782,7 +791,7 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        MarkSubtreeStyleDirty();
+        MarkSubtreeStyleDirty(FullStyleCause.Insertion);
         // The parent's boxes are built again; the inserted node's too, as its place, inherited style and counters are new.
         node.MarkSelfLayoutDirty();
         MarkSelfLayoutDirty();
@@ -898,7 +907,7 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        MarkSubtreeStyleDirty();
+        MarkSubtreeStyleDirty(FullStyleCause.Insertion);
         MarkSelfLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
         if (child is Element { IsHtml: true, LocalName: "link" } removedLink)

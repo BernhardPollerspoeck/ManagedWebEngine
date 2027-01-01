@@ -414,7 +414,7 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return RunReported(source.Url, () =>
+        return RunReported(source.Url, scriptUrl: source.Url, body: () =>
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
@@ -580,15 +580,15 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
-    private ScriptResult Run(string url, Func<object> body) => new(Execute(url, body, out _, out _));
+    private ScriptResult Run(string url, Func<object> body) => new(Execute(url, body, out _, out _, scriptUrl: url));
 
     /// <summary>
     /// Runs a script or a callback of the host as a job; a JavaScript exception it did not catch goes to the bindings' "report
     /// an exception" (the error event at the window) before the result goes back to the host.
     /// </summary>
-    private ScriptResult RunReported(string url, Func<object> body)
+    private ScriptResult RunReported(string url, Func<object> body, string? scriptUrl = null)
     {
-        var error = Execute(url, body, out _, out var thrown);
+        var error = Execute(url, body, out _, out var thrown, scriptUrl);
         if (error is not null && thrown is not null && Bindings is { } bindings && !_disposed)
         {
             bindings.ReportUncaught(thrown, error);
@@ -599,9 +599,11 @@ internal sealed partial class Realm : IScriptRealm
 
     /// <summary>
     /// Runs <paramref name="body"/> as a job of the realm under its limits: its value, or the error it ended with and, for a
-    /// thrown JavaScript value, that value.
+    /// thrown JavaScript value, that value. An outermost job reports its time to the host (<see cref="IScriptHost.ScriptRan"/>,
+    /// the page's script time, #1613) with <paramref name="scriptUrl"/>, the URL of the script it runs (null for a callback),
+    /// as Jint does; the realm's set-up is not the page's script.
     /// </summary>
-    private ScriptError? Execute(string url, Func<object> body, out object? value, out object? thrown)
+    private ScriptError? Execute(string url, Func<object> body, out object? value, out object? thrown, string? scriptUrl = null)
     {
         value = null;
         thrown = null;
@@ -614,6 +616,12 @@ internal sealed partial class Realm : IScriptRealm
         // its own under fresh limits, as an outermost one; the paused job's limits come back afterwards.
         var inPause = !outermost && DebugState?.IsPaused == true;
         var pausedLimits = inPause ? SaveLimits() : default;
+        var started = outermost && !_settingUp ? Stopwatch.GetTimestamp() : 0;
+        if (started != 0 && scriptUrl is null)
+        {
+            ForgetFirstCall(depth);
+        }
+
         if (outermost || inPause)
         {
             _deadline = _options.Limits.Timeout is { } timeout && !_settingUp
@@ -683,6 +691,10 @@ internal sealed partial class Realm : IScriptRealm
             }
 
             Operations.CurrentRealm = previous;
+            if (started != 0)
+            {
+                Host.ScriptRan(started, Stopwatch.GetTimestamp(), scriptUrl ?? FirstCallUrl(depth));
+            }
         }
     }
 
