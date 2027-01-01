@@ -136,31 +136,31 @@ internal sealed partial class DomBindings
                 WebIdl.Require(args, 1, "DOMTokenList", "contains");
                 return list.Tokens.Contains(WebIdl.DomString(args[0]));
             }),
-            new OperationMember("add", 0, (self, args) => Guard(() =>
+            new OperationMember("add", 0, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 DomTokenListOperations.Add(list.Owner, list.AttributeName, [.. args.Select(WebIdl.DomString)]);
                 return Undefined.Value;
-            })),
-            new OperationMember("remove", 0, (self, args) => Guard(() =>
+            }),
+            new OperationMember("remove", 0, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 DomTokenListOperations.Remove(list.Owner, list.AttributeName, [.. args.Select(WebIdl.DomString)]);
                 return Undefined.Value;
-            })),
-            new OperationMember("toggle", 1, (self, args) => Guard(() =>
+            }),
+            new OperationMember("toggle", 1, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 WebIdl.Require(args, 1, "DOMTokenList", "toggle");
                 return DomTokenListOperations.Toggle(list.Owner, list.AttributeName, WebIdl.DomString(args[0]),
                     WebIdl.Arg(args, 1) is Undefined ? null : WebIdl.Boolean(args[1]));
-            })),
-            new OperationMember("replace", 2, (self, args) => Guard(() =>
+            }),
+            new OperationMember("replace", 2, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 WebIdl.Require(args, 2, "DOMTokenList", "replace");
                 return DomTokenListOperations.Replace(list.Owner, list.AttributeName, WebIdl.DomString(args[0]), WebIdl.DomString(args[1]));
-            })),
+            }),
             .. ArrayIteration(withForEach: true),
         ]),
     ];
@@ -367,23 +367,15 @@ internal sealed partial class DomBindings
         new AttributeMember("innerHTML", self => Realm.Host.SerializeNode(This<Element>(self), includeNode: false), (self, value) =>
         {
             var target = This<Element>(self);
-            Guard(() =>
-            {
-                MarkupOperations.ReplaceChildren(target, Realm.Host.ParseFragment(NullToEmpty(value), target));
-                return Undefined.Value;
-            });
+            MarkupOperations.ReplaceChildren(target, Realm.Host.ParseFragment(NullToEmpty(value), target));
         }),
         new AttributeMember("outerHTML", self => Realm.Host.SerializeNode(This<Element>(self), includeNode: true), (self, value) =>
         {
             var target = This<Element>(self);
             var markup = NullToEmpty(value);
-            Guard(() =>
-            {
-                MarkupOperations.ReplaceWithMarkup(target, context => Realm.Host.ParseFragment(markup, context));
-                return Undefined.Value;
-            });
+            MarkupOperations.ReplaceWithMarkup(target, context => Realm.Host.ParseFragment(markup, context));
         }),
-        new OperationMember("insertAdjacentHTML", 2, (self, args) => Guard(() =>
+        new OperationMember("insertAdjacentHTML", 2, (self, args) =>
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentHTML");
@@ -393,8 +385,8 @@ internal sealed partial class DomBindings
                 ?? throw new DomException("NoModificationAllowedError", "Failed to execute 'insertAdjacentHTML': the element has no parent element.");
             MarkupOperations.InsertAdjacent(target, where, Realm.Host.ParseFragment(markup, context));
             return Undefined.Value;
-        })),
-        new OperationMember("insertAdjacentElement", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("insertAdjacentElement", 2, (self, args) =>
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentElement");
@@ -408,15 +400,15 @@ internal sealed partial class DomBindings
             var where = Position(whereText, "insertAdjacentElement");
 
             return Wrap(MarkupOperations.InsertAdjacent(target, where, inserted));
-        })),
-        new OperationMember("insertAdjacentText", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("insertAdjacentText", 2, (self, args) =>
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentText");
             var where = Position(WebIdl.DomString(args[0]), "insertAdjacentText");
             MarkupOperations.InsertAdjacent(target, where, target.NodeDocument.CreateTextNode(WebIdl.DomString(args[1])));
             return Undefined.Value;
-        })),
+        }),
     ];
 
     private static string Position(string where, string method) =>

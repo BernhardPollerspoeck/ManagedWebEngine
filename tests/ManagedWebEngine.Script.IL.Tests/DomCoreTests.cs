@@ -216,4 +216,35 @@ public sealed class DomCoreTests
             try { child.classList.add(''); } catch (e) { console.log(e.name); }
             """));
     }
+
+    [Fact]
+    public void Members_answer_the_same_through_the_accessor_and_through_their_function_with_the_same_errors()
+    {
+        // #1622: a getter and a setter of the bindings answer a property access directly, without an argument array; the
+        // accessor's function called with call(), and its errors, are the same as before.
+        Assert.Equal(
+            "DIV|DIV|function get nodeName() { [native code] }|0|a|b|TypeError:Illegal invocation|TypeError:Illegal invocation"
+            + "|NoModificationAllowedError:true|NoModificationAllowedError:true|HierarchyRequestError:true|connected:x-e|after", Run("""
+            const div = document.createElement('div');
+            const nodeName = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get;
+            const id = Object.getOwnPropertyDescriptor(Element.prototype, 'id');
+            const outerText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'outerText');
+            console.log(div.nodeName);
+            console.log(nodeName.call(div, 'ignored'));
+            console.log(nodeName.toString());
+            console.log(nodeName.length);
+            div.id = 'a';
+            console.log(div.id);
+            id.set.call(div, 'b', 'ignored');
+            console.log(id.get.call(div));
+            try { nodeName.call({}); } catch (e) { console.log(e.name + ':' + e.message); }
+            try { Reflect.get(Node.prototype, 'nodeName', {}); } catch (e) { console.log(e.name + ':' + e.message); }
+            try { div.outerText = 'x'; } catch (e) { console.log(e.name + ':' + (e instanceof DOMException)); }
+            try { outerText.set.call(div, 'x'); } catch (e) { console.log(e.name + ':' + (e instanceof DOMException)); }
+            try { document.body.appendChild(document.documentElement); } catch (e) { console.log(e.name + ':' + (e instanceof DOMException)); }
+            customElements.define('x-e', class extends HTMLElement { connectedCallback() { console.log('connected:' + this.localName); } });
+            document.body.append(document.createElement('x-e'));
+            console.log('after');
+            """));
+    }
 }

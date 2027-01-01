@@ -134,7 +134,8 @@ internal sealed partial class DomBindings
     /// <summary>
     /// Defines the members of a table on <paramref name="target"/> (an interface's prototype, or the global object for the
     /// window's, WebIDL [Global]): operations as native functions, attributes as accessors, constants also on the interface object.
-    /// Every member runs in <see cref="Guard"/>, so a DOMException or a rule's error of the engine-neutral code reaches script.
+    /// Every member is a <see cref="MemberFunction"/>, which runs it once through the error handling of <see cref="Guard"/>, so
+    /// a DOMException or a rule's error of the engine-neutral code reaches script; its body does not guard itself again.
     /// </summary>
     private void DefineMembers(JsObject target, IEnumerable<InterfaceMember> members, JsObject? interfaceObject)
     {
@@ -147,28 +148,12 @@ internal sealed partial class DomBindings
             {
                 case OperationMember operation:
                     target.DefineOwn(operation.Name, new PropertySlot(
-                        new NativeFunction(Realm, operation.Name, operation.Length, (self, args) => Guard(() =>
-                        {
-                            EnsureLiveWindow(window);
-                            return operation.Call(self, args);
-                        })), PropertyFlags.All));
+                        new MemberFunction(this, operation.Name, operation.Length, window, operation.Call, null, null), PropertyFlags.All));
                     break;
                 case AttributeMember attribute:
-                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => Guard(() =>
-                    {
-                        EnsureLiveWindow(window);
-                        return attribute.Get(self);
-                    }));
+                    var getter = new MemberFunction(this, "get " + attribute.Name, 0, window, null, attribute.Get, null);
                     object setter = attribute.Set is { } set
-                        ? new NativeFunction(Realm, "set " + attribute.Name, 1, (self, args) =>
-                        {
-                            return Guard(() =>
-                            {
-                                EnsureLiveWindow(window);
-                                set(self, WebIdl.Arg(args, 0));
-                                return Undefined.Value;
-                            });
-                        })
+                        ? new MemberFunction(this, "set " + attribute.Name, 1, window, null, null, set)
                         : Undefined.Value;
                     target.DefineOwn(attribute.Name, new PropertySlot(Undefined.Value,
                         PropertyFlags.Accessor | PropertyFlags.Enumerable | PropertyFlags.Configurable) { Getter = getter, Setter = setter });
@@ -369,10 +354,14 @@ internal sealed partial class DomBindings
     /// message (contracts.md 9.102 "exceptions"); a <see cref="Script.Bindings.BindingError"/> of the engine-neutral rules becomes
     /// the TypeError or RangeError it names.
     /// </summary>
-    public object Guard(Func<object> body) => _definitionsByName.Count == 0 ? GuardCore(body) : WithReactions(() => GuardCore(body));
-
-    private object GuardCore(Func<object> body)
+    public object Guard(Func<object> body)
     {
+        var reactions = _definitionsByName.Count > 0;
+        if (reactions)
+        {
+            EnterReactions();
+        }
+
         try
         {
             return body();
@@ -385,8 +374,92 @@ internal sealed partial class DomBindings
         {
             throw new JsThrow(Realm.MakeError(error.ErrorName, error.Message));
         }
+        finally
+        {
+            if (reactions)
+            {
+                LeaveReactions();
+            }
+        }
     }
 
     /// <summary>A JavaScript DOMException of this realm, ready to throw.</summary>
     public JsThrow DomError(string name, string message) => new(Wrap(new DomExceptionData(name, message)));
+
+    /// <summary>
+    /// An operation, getter or setter of an interface table (#1622): what <see cref="Guard"/> does, without a closure per call.
+    /// The reactions of the custom elements are entered only once one is defined, a window member checks that its realm is
+    /// live (<see cref="EnsureLiveWindow"/>), a <see cref="DomException"/> or a <see cref="Script.Bindings.BindingError"/>
+    /// becomes the JavaScript error it names. A getter and a setter also answer an accessor's access directly
+    /// (<see cref="CallGetter"/>, <see cref="CallSetter"/>), without an argument array.
+    /// </summary>
+    private sealed class MemberFunction : NativeFunction
+    {
+        private readonly DomBindings _bindings;
+        private readonly bool _window;
+        private readonly Func<object, object[], object>? _operation;
+        private readonly Func<object, object>? _get;
+        private readonly Action<object, object>? _set;
+
+        public MemberFunction(DomBindings bindings, string name, int length, bool window,
+            Func<object, object[], object>? operation, Func<object, object>? get, Action<object, object>? set)
+            : base(bindings.Realm, name, length)
+        {
+            _bindings = bindings;
+            _window = window;
+            _operation = operation;
+            _get = get;
+            _set = set;
+        }
+
+        public override object Call(object thisValue, object[] arguments) =>
+            Invoke(thisValue, arguments, arguments.Length > 0 ? arguments[0] : Undefined.Value);
+
+        public override object CallGetter(object thisValue) => Invoke(thisValue, [], Undefined.Value);
+
+        public override void CallSetter(object thisValue, object value) => Invoke(thisValue, [], value);
+
+        /// <summary>The member's body; <paramref name="value"/> is a setter's value (its first argument).</summary>
+        private object Invoke(object thisValue, object[] arguments, object value)
+        {
+            var bindings = _bindings;
+            var reactions = bindings._definitionsByName.Count > 0;
+            if (reactions)
+            {
+                bindings.EnterReactions();
+            }
+
+            try
+            {
+                bindings.EnsureLiveWindow(_window);
+                if (_get is { } get)
+                {
+                    return get(thisValue);
+                }
+
+                if (_set is { } set)
+                {
+                    set(thisValue, value);
+                    return Undefined.Value;
+                }
+
+                return _operation!(thisValue, arguments);
+            }
+            catch (DomException exception)
+            {
+                throw bindings.DomError(exception.Name, exception.Message);
+            }
+            catch (Script.Bindings.BindingError error)
+            {
+                throw new JsThrow(bindings.Realm.MakeError(error.ErrorName, error.Message));
+            }
+            finally
+            {
+                if (reactions)
+                {
+                    bindings.LeaveReactions();
+                }
+            }
+        }
+    }
 }

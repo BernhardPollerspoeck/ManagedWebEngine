@@ -139,7 +139,7 @@ internal static partial class Runtime
         }
 
         var slot = Operations.Find(realm.GlobalObject, name) ?? throw Operations.ReferenceError($"{name} is not defined");
-        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(realm.GlobalObject, []) : Undefined.Value : slot.Value;
+        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.CallGetter(realm.GlobalObject) : Undefined.Value : slot.Value;
     }
 
     public static string TypeOfGlobal(string name)
