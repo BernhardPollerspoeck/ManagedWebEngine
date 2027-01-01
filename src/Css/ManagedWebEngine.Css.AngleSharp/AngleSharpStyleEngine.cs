@@ -32,7 +32,21 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(sheets);
         var state = _documents.GetOrCreateValue(document);
-        state.Sheets = [_userAgentSheet, .. sheets];
+        IReadOnlyList<StyleSheet> all = [_userAgentSheet, .. sheets];
+        var old = state.Sheets;
+        state.Sheets = all;
+        if (state.Updated && state.Rules is { } rules && old is not null)
+        {
+            var reason = ApplySheetChange(old, all, rules, state.Environment, document, state.ContainerSizes, out var rebuilt);
+            if (reason is null)
+            {
+                state.Rules = rebuilt ?? rules;
+                return;
+            }
+
+            LastFullRestyleReason = reason;
+        }
+
         state.Rules = null;
         document.MarkSubtreeStyleDirty();
     }
@@ -42,9 +56,205 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(sheets);
         var state = _shadowRoots.GetOrCreateValue(root);
-        state.Sheets = [.. sheets];
+        IReadOnlyList<StyleSheet> all = [.. sheets];
+        var old = state.Sheets;
+        state.Sheets = all;
+        if (state.Rules is { } rules && old is not null)
+        {
+            var reason = ApplySheetChange(old, all, rules, state.Environment, root, _documents.GetOrCreateValue(root.NodeDocument).ContainerSizes,
+                out var rebuilt);
+            if (reason is null)
+            {
+                state.Rules = rebuilt ?? rules;
+                return;
+            }
+
+            LastFullRestyleReason = reason;
+        }
+
         state.Rules = null;
         root.Host.MarkSubtreeStyleDirty();
+    }
+
+    /// <summary>
+    /// Why the last change of a tree's sheets restyled the whole tree (#1616), null before any: a sheet inserted in the middle
+    /// of the order, removed or disabled, an @import, @layer or @keyframes rule, a universal rule, ... For tests and measurements.
+    /// </summary>
+    internal string? LastFullRestyleReason { get; private set; }
+
+    /// <summary>
+    /// Applies a change of a tree's sheets without restyling the whole tree where it can (#1616): sheets appended after the
+    /// others, or rules appended to the last sheet, extend the rule set; one rule inserted into or removed from a sheet
+    /// builds the rule set again (the other rules keep their relative order). Either way only the elements in the buckets
+    /// of the new or removed rules (id, class, tag) are marked dirty. Returns null when applied (<paramref name="rebuilt"/>
+    /// is the new rule set, or null when <paramref name="rules"/> was extended), else the reason the tree is restyled whole.
+    /// </summary>
+    private static string? ApplySheetChange(IReadOnlyList<StyleSheet> old, IReadOnlyList<StyleSheet> now, RuleSet rules,
+        StyleEnvironment environment, Node tree, Dictionary<Element, Size> containerSizes, out RuleSet? rebuilt)
+    {
+        rebuilt = null;
+        var prefix = 0;
+        while (prefix < old.Count && prefix < now.Count && ReferenceEquals(old[prefix], now[prefix]))
+        {
+            prefix++;
+        }
+
+        List<(StyleSheet Sheet, IReadOnlyList<CssRule> Rules)> changed = [];
+        var append = false;
+        if (prefix == old.Count)
+        {
+            // Nothing changed, or sheets appended at the end of the order.
+            for (var i = prefix; i < now.Count; i++)
+            {
+                changed.Add((now[i], now[i].Rules));
+            }
+
+            append = true;
+        }
+        else if (old.Count != now.Count)
+        {
+            return now.Count < old.Count ? "a sheet was removed or disabled" : "a sheet was inserted before others";
+        }
+        else
+        {
+            for (var i = prefix + 1; i < now.Count; i++)
+            {
+                if (!ReferenceEquals(old[i], now[i]))
+                {
+                    return "more than one sheet changed";
+                }
+            }
+
+            var before = old[prefix].Rules;
+            var after = now[prefix].Rules;
+            var longer = after.Count > before.Count ? after : before;
+            var shorter = after.Count > before.Count ? before : after;
+            if (longer.Count != shorter.Count + 1)
+            {
+                return "a sheet changed in more than one rule";
+            }
+
+            var index = 0;
+            while (index < shorter.Count && ReferenceEquals(shorter[index], longer[index]))
+            {
+                index++;
+            }
+
+            for (var i = index; i < shorter.Count; i++)
+            {
+                if (!ReferenceEquals(shorter[i], longer[i + 1]))
+                {
+                    return "a sheet changed in more than one rule";
+                }
+            }
+
+            changed.Add((now[prefix], [longer[index]]));
+            // A rule appended to the last sheet extends the rule set like an appended sheet.
+            append = longer == after && index == after.Count - 1 && prefix == now.Count - 1;
+            if (!append && rules.HasCompounds.Count > 0)
+            {
+                // A new rule set forgets which :has() compounds the elements matched.
+                return "the sheets have :has() rules";
+            }
+        }
+
+        if (changed.Count == 0)
+        {
+            return null;
+        }
+
+        // The changed rules alone, as a set of their own: its buckets name the elements they can match.
+        var probe = new RuleSet([.. changed.Select(c => new StyleSheet(c.Rules, c.Sheet.BaseUrl, c.Sheet.Origin))], environment);
+        foreach (var (_, changedRules) in changed)
+        {
+            if (UnsupportedRule(changedRules, environment) is { } unsupported)
+            {
+                return unsupported;
+            }
+        }
+
+        if (probe.HasCompounds.Count > 0)
+        {
+            return "a new or removed rule has :has()";
+        }
+
+        if (probe.HasShadowRules)
+        {
+            return "a new or removed rule has :host, ::slotted() or ::part()";
+        }
+
+        if (probe.HasUniversalRules)
+        {
+            return "a new or removed rule is universal";
+        }
+
+        if (append)
+        {
+            foreach (var (sheet, changedRules) in changed)
+            {
+                rules.Append(sheet, changedRules);
+            }
+        }
+        else
+        {
+            rebuilt = new RuleSet(now, environment) { ContainerSizes = containerSizes };
+        }
+
+        MarkCandidates(tree, probe);
+        return null;
+    }
+
+    // Why rules cannot be added or removed alone: an @import, @layer or @keyframes rule, or another at-rule with an effect
+    // beyond the elements its selectors match. Null if they can. A @media rule that does not match has no effect.
+    private static string? UnsupportedRule(IReadOnlyList<CssRule> rules, StyleEnvironment environment)
+    {
+        foreach (var rule in rules)
+        {
+            var reason = rule switch
+            {
+                StyleRule => null,
+                MediaRule media => MediaEvaluator.Matches(media.Media, environment) ? UnsupportedRule(media.Rules, environment) : null,
+                SupportsRule supports => supports.Supported ? UnsupportedRule(supports.Rules, environment) : null,
+                ContainerRule container => UnsupportedRule(container.Rules, environment),
+                ImportRule => "a new or removed rule is @import",
+                LayerBlockRule or LayerStatementRule => "a new or removed rule is @layer",
+                KeyframesRule => "a new or removed rule is @keyframes",
+                _ => "a new or removed rule is " + rule.GetType().Name,
+            };
+            if (reason is not null)
+            {
+                return reason;
+            }
+        }
+
+        return null;
+    }
+
+    // Marks the elements of the tree (the document's or a shadow tree's, not the shadow trees in it) that sit in a bucket of
+    // the changed rules; a changed style restyles their descendants too.
+    private static void MarkCandidates(Node tree, RuleSet probe)
+    {
+        var node = tree.FirstChild;
+        while (node is not null)
+        {
+            if (node is Element element && probe.InBuckets(element))
+            {
+                element.MarkStyleDirty();
+            }
+
+            if (node.FirstChild is { } child)
+            {
+                node = child;
+                continue;
+            }
+
+            while (node != tree && node.NextSibling is null)
+            {
+                node = node.ParentNode!;
+            }
+
+            node = node == tree ? null : node.NextSibling;
+        }
     }
 
     public void SetStyleAttributeFilter(Document document, Func<Element, string, bool>? allow)
