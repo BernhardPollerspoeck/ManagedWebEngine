@@ -846,6 +846,17 @@ public sealed record ComputedStyle
                 return true;
             }
 
+            // A style engine's own map may compare faster than by its values (the AngleSharp engine's chained maps, #1617).
+            if (Items is IEquatable<IReadOnlyDictionary<string, string>> equatable)
+            {
+                return equatable.Equals(other.Items);
+            }
+
+            if (other.Items is IEquatable<IReadOnlyDictionary<string, string>> otherEquatable)
+            {
+                return otherEquatable.Equals(Items);
+            }
+
             if (Items.Count != other.Items.Count)
             {
                 return false;
@@ -885,6 +896,17 @@ public sealed record ComputedStyle
             if (ReferenceEquals(Items, other.Items))
             {
                 return true;
+            }
+
+            // A style engine's own map may compare faster than by its values (the AngleSharp engine's chained maps, #1617).
+            if (Items is IEquatable<IReadOnlyDictionary<string, string>> equatable)
+            {
+                return equatable.Equals(other.Items);
+            }
+
+            if (other.Items is IEquatable<IReadOnlyDictionary<string, string>> otherEquatable)
+            {
+                return otherEquatable.Equals(Items);
             }
 
             if (Items.Count != other.Items.Count)
