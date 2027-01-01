@@ -3463,8 +3463,8 @@ there is (a zone that abolished daylight saving time ends its transitions with t
 files exist. `TimeZoneInfo` covers the years 1 to 9999, after them a zone keeps its edge offset. `timeZoneId` keeps the
 name as given (in the data's spelling, no canonicalisation); `equals` treats UTC's aliases as one zone and, with
 `tzdata.zi`, a link as its zone; without it (Windows) only the name decides, since `TimeZoneInfo` maps different IANA
-zones to one Windows zone. Intl keeps its own canonicalising lookup otherwise (`Intl.DateTimeFormat` still turns UTC's
-aliases into `UTC`, which three canonical-tz tests of intl402 reject). The ISO 8601 calendar only: test262's
+zones to one Windows zone. Intl keeps its own canonicalising lookup otherwise (`Intl.DateTimeFormat` keeps UTC's
+aliases as given since #1605, 9.153). The ISO 8601 calendar only: test262's
 `built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own engine.
 test262: `Temporal` and `canonical-tz` are off the own engine's skip list (`RunsAnyway` is gone); `built-ins/Temporal`
 passes 4626 of 4626, the own engine's run 46039 of 46784, intl402 1094 of 3207 (its Temporal tests fail on the
@@ -4452,3 +4452,32 @@ document, instead of a search through all buckets per class of every element.
 | 4.9 Script.IL | its script time reached no host | the realm's outermost jobs (`Realm.Execute`: scripts, modules, callbacks, listeners) call `IScriptHost.ScriptRan` with the script's URL (a callback's: the script of its first function), as Jint's `Entered`/`Left`; not during the realm's set-up | the page's and the long tasks' script ms with the own engine |
 | 5 Ipc | — | `RendererProcessManager.MetricsGathered` adds the frame renderers' `RestyledElements` and `FullStyleRecalcs` per reason to the page's, as the other style counters; the long tasks (latest and longest) stay the top-level renderer's | the same figures in and out of process with site isolation |
 | tests | — | `RealSites --layout-metrics`: restyled elements, full recalcs and the five longest tasks' split in `summary.md`; benchmarks `DesignTokenBenchmarks`, `HtmlFragmentBenchmarks`, `RealmBenchmarks`, `StyleGcBenchmarks`; the before numbers in `docs/investigations/layout-baseline.md` | the epic's baseline |
+
+### 9.153 Script.IL: Intl.DateTimeFormat in test262 intl402 (#1605)
+
+test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **176 of 245** passed (was 153), cross-realm skipped; all of
+intl402 **1386 of 3395** (1361 with #1604's NumberFormat, 9.150), no test that passed before fails. The failures before the ticket by cause, and what became of them:
+
+| Group | Tests | Now |
+|---|---|---|
+| Time zone ids: UTC's links (`Etc/UCT`, `Etc/GMT`, any case) turned into `UTC` | 3 | pass: `resolvedOptions().timeZone` is the available name as given, in the data's case (`DateTimeFormatter.UtcNames`); only offsets are normalised |
+| Offset zones beyond ±14:00 (`+1412`, `+23`, `-2100`), which .NET's `TimeZoneInfo` refuses | 3 | pass: `DateTimeFormatter.ParseOffset` and `OffsetMinutes`, the format's own fixed offset (hours below 24) |
+| The legacy constructor (ChainDateTimeFormat; UnwrapDateTimeFormat in the `format` getter and `resolvedOptions` only, as the specification has it; the realm's `%Intl%.[[FallbackSymbol]]` "IntlLegacyConstructedSymbol", shared with NumberFormat, 9.150) | 3 | pass |
+| `Symbol.toStringTag` "Intl.DateTimeFormat" | 2 | pass |
+| hc keyword with `hour12`: the tag's `hc` is dropped from `locale`; without `hour12` it stays, also without an hour | 1 | pass |
+| dateStyle `short` of en-US and de with a two-digit year (CLDR `M/d/yy`, `dd.MM.yy`; en-GB and en-CA keep four digits) | 1 | pass |
+| The year of an era before year 1 (`1 BC`, not `0 BC`) | 1 | pass |
+| fractionalSecondDigits: the decimal separator of `arab`/`arabext` (`٫`) | (1) | fixed; `numbering-system.js` still fails on `hanidec`'s AM/PM (ICU's data, below) |
+| Temporal objects in `format`, `formatRange`, `formatToParts` and `formatRangeToParts` (`temporal-*`, `to-datetime-formattable-*`, `compare-to-temporal*`) | 55 | limit: Temporal formatting is not in this ticket |
+| Non-ISO calendars (buddhist, chinese, dangi, islamic-civil; `relatedYear`, `yearName`, calendar canonicalisation, the calendar's own patterns) | 13 | limit: the own engine has the ISO 8601 and Gregorian calendars only |
+| Locale data .NET does not have (CLDR), decided in the ticket's thread on 01.01.2027: a small own table for en and de only (`IntlTables`, "Date format data of en and de"), other languages keep .NET's output | 9 | pass: the flexible day periods (`dayPeriod`, "in the morning", "noon", "at night"; de "morgens", "vorm.", "mittags", "nachm.", "abends", "nachts"; ICU's rules, no midnight, noon at 12:00 sharp, after a plain space; 6 tests), the shared fields of `formatRange`/`formatRangeToParts` ("Jan 3 – 5, 2019", "3:00 – 3:30 AM", de "27.–29. Oktober 2024" and "03:00–03:30", without spaces where only the day or the time differs; a differing time repeats from the hour on; a numeric date, a differing date with a time, a time with seconds, the era or the zone name repeat the whole format; 2 tests), the German abbreviated weekday "Sa." (.NET: "Sa"; 1 test) |
+| hanidec's AM/PM in `numbering-system.js` (the test expects ICU's output for it) | 1 | limit: no own data for it |
+
+Also: ja and zh with a textual month show "3月" once (was "3月月", .NET's month name before the pattern's 月).
+
+Unit tests: `DateIntlTests.DateTimeFormatAcrossTheDaylightSavingChangesInVienna` (de-AT, en-US, ja-JP in Europe/Vienna over
+both changes of 2024; offset zones beyond ±14:00 and their names, long ones as the offset "GMT+01:00"; UTC's links, hc, the
+era, the legacy constructor, the day periods of en and de, "Sa.", the ranges of en-US, de-AT and ja-JP: only the minutes
+different, day ranges with and without a weekday, different months; en-GB's four-digit short year) and
+`DateTimeFormatNamesTheLocalUtcZone` (a local zone Etc/UTC, its own TimeZoneInfo object, is named "UTC"). The legacy
+constructor of NumberFormat and DateTimeFormat is one pair of helpers (`ChainIntl`, `UnwrapIntl` in `IntlBuiltins.cs`).
