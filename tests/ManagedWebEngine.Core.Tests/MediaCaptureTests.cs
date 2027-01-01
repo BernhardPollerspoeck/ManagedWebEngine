@@ -192,6 +192,90 @@ public sealed class MediaCaptureTests
         Assert.Equal(new DisplayCaptureEnded(Page, monitor.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
     }
 
+    // The system's sound of a screen share (#1516), with the test source (the capture backend's test tone in place of what the
+    // system plays): an audio track only where the person allowed it, ended with the share.
+    [Fact]
+    public async Task Screen_sharing_with_the_system_sound_has_an_audio_track_only_when_allowed_and_it_ends_with_the_share()
+    {
+        var capture = new TestCaptureBackend();
+        await using var session = await MediaTests.Session.OpenAsync(
+            "<script>window.out = [];"
+            + " window.share = (options) => { window.got = undefined; navigator.mediaDevices.getDisplayMedia(options).then(s => {"
+            + "   window.stream = s; s.getTracks().forEach(t => t.onended = () => out.push(t.kind + ' ended'));"
+            + "   const a = s.getAudioTracks()[0]; const g = a ? a.getSettings() : null;"
+            + "   window.got = [s.getVideoTracks().length, s.getAudioTracks().length, a ? a.label : '', g ? [g.sampleRate, g.channelCount,"
+            + "     g.echoCancellation, g.suppressLocalAudioPlayback].join('/') : ''].join('|'); }, e => window.got = e.name); };</script>",
+            capture: capture);
+        var origin = new Primitives.Point(200, 250);
+        var screen = new DisplayCaptureSource(DisplayCaptureSourceKind.Test, DisplaySurface.Monitor, "Bildschirm 1", Width: 640, Height: 480);
+
+        // Asked for sound, but the person did not allow the system's: the screen without an audio track.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share({ video: true, audio: true })");
+        var silent = await session.NextMessageAsync<DisplayCaptureRequested>();
+        Assert.True(silent.Audio);
+        await session.SendAsync(new DisplayCaptureAnswered(Page, silent.RequestId, screen));
+        Assert.Equal("1|0||", await session.WaitForAsync("window.got ?? ''", "1|0||"));
+        Assert.False(capture.SystemAudioOpen);
+        var silentState = await session.NextMessageAsync<MediaCaptureStateChanged>(m => m.Screen);
+        Assert.False(silentState.ScreenAudio);
+        await session.SendAsync(new StopMediaCapture(Page, ScreenOnly: true));
+        Assert.Equal(new DisplayCaptureEnded(Page, silent.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
+
+        // Allowed: an audio track of the system's sound beside the screen's, as Chrome describes it; no microphone.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("out = []; share({ video: true, audio: { suppressLocalAudioPlayback: true } })");
+        var allowed = await session.NextMessageAsync<DisplayCaptureRequested>();
+        Assert.True(allowed.Audio);
+        await session.SendAsync(new DisplayCaptureAnswered(Page, allowed.RequestId, screen with { SystemAudio = true }));
+        Assert.Equal("1|1|System Audio|48000/2/false/false", await session.WaitForAsync("window.got ?? ''", "1|1|System Audio|48000/2/false/false"));
+        Assert.True(capture.SystemAudioOpen);
+        var state = await session.NextMessageAsync<MediaCaptureStateChanged>(m => m.ScreenAudio);
+        Assert.Equal((true, false, false), (state.Screen, state.Camera, state.Microphone));
+
+        // The page stops only the screen: the share runs on with its sound until that stops too, then the host hears its end.
+        await session.EvaluateAsync("stream.getVideoTracks()[0].stop()");
+        Assert.True(capture.SystemAudioOpen);
+        await session.EvaluateAsync("stream.getAudioTracks()[0].stop()");
+        Assert.False(capture.SystemAudioOpen);
+        Assert.Equal(new DisplayCaptureEnded(Page, allowed.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
+
+        // The shared source goes away (the window closed): the sound ends with it, both tracks fire ended.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("out = []; share({ video: true, audio: true })");
+        var closing = await session.NextMessageAsync<DisplayCaptureRequested>();
+        await session.SendAsync(new DisplayCaptureAnswered(Page, closing.RequestId, screen with { SystemAudio = true }));
+        await session.WaitForAsync("window.got ?? ''", "1|1|System Audio|48000/2/false/false");
+        capture.EndScreens();
+        Assert.Equal("audio ended,video ended", await session.WaitForAsync("out.slice().sort().join(',')", "audio ended,video ended"));
+        Assert.False(capture.SystemAudioOpen);
+        Assert.Equal(new DisplayCaptureEnded(Page, closing.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
+
+        // The host's "Beenden" ends the sound with the screen.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("out = []; share({ video: true, audio: true })");
+        var stopped = await session.NextMessageAsync<DisplayCaptureRequested>();
+        await session.SendAsync(new DisplayCaptureAnswered(Page, stopped.RequestId, screen with { SystemAudio = true }));
+        await session.WaitForAsync("window.got ?? ''", "1|1|System Audio|48000/2/false/false");
+        await session.SendAsync(new StopMediaCapture(Page, ScreenOnly: true));
+        Assert.Equal("audio ended,video ended", await session.WaitForAsync("out.slice().sort().join(',')", "audio ended,video ended"));
+        Assert.False(capture.SystemAudioOpen);
+        Assert.Equal(new DisplayCaptureEnded(Page, stopped.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
+
+        // Without audio, or with systemAudio "exclude", the host is not asked to offer the sound; an allowed sound is not opened.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share({ video: true, audio: true, systemAudio: 'exclude' })");
+        var excluded = await session.NextMessageAsync<DisplayCaptureRequested>();
+        Assert.False(excluded.Audio);
+        await session.SendAsync(new DisplayCaptureAnswered(Page, excluded.RequestId, screen with { SystemAudio = true }));
+        Assert.Equal("1|0||", await session.WaitForAsync("window.got ?? ''", "1|0||"));
+        Assert.False(capture.SystemAudioOpen);
+        await session.EvaluateAsync("stream.getVideoTracks()[0].stop()");
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share({ video: true })");
+        Assert.False((await session.NextMessageAsync<DisplayCaptureRequested>()).Audio);
+    }
+
     [Fact]
     public async Task A_permissions_policy_and_an_insecure_context_are_refused_without_asking()
     {

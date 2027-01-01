@@ -103,6 +103,14 @@ internal sealed class FunctionTemplate
     /// </summary>
     public bool IsFieldInitializer { get; init; }
 
+    /// <summary>
+    /// Its body runs once per realm (the outer function of a binding script, <see cref="Realm.RunBindingScript"/>), so it is
+    /// interpreted rather than compiled to machine code (#1590): RyuJIT's optimizing compile of those large bodies cost most of
+    /// a document realm's setup, and they only define the functions and classes that are compiled (on their first call) as usual.
+    /// Set before the first call.
+    /// </summary>
+    public bool RunsOnce { get; set; }
+
     /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
     public bool UsesDynamicLookups { get; set; }
 }

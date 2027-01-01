@@ -45,6 +45,41 @@ public interface ICaptureBackend
     /// for settings out of range or a source kind this backend does not open; <see cref="IOException"/> when it cannot open.
     /// </summary>
     ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames);
+
+    /// <summary>
+    /// Opens the system's sound for a screen share (#1516), as the host's choice allowed it, and starts it: what the system
+    /// plays goes to <paramref name="samples"/> in blocks of PCM (the rate and the channels of <paramref name="settings"/>),
+    /// never the sound the engine plays itself (its media elements, Web Audio, its PCM outputs), so a meeting does not hear
+    /// itself as an echo. Its <see cref="ICaptureStream.DeviceId"/> is the source's <see cref="SystemAudioSource.Id"/>.
+    /// <see cref="ArgumentException"/> for settings out of range or a source this backend does not open;
+    /// <see cref="IOException"/> when the system's sound cannot be had without the engine's own (no PipeWire).
+    /// </summary>
+    ICaptureStream OpenSystemAudio(SystemAudioSource source, AudioCaptureSettings settings, IAudioSampleSink samples);
+}
+
+/// <summary>A source of the system's sound for a screen share (#1516).</summary>
+public abstract record SystemAudioSource
+{
+    /// <summary>An id of the source for the stream's <see cref="ICaptureStream.DeviceId"/>.</summary>
+    public abstract string Id { get; }
+}
+
+/// <summary>
+/// What the system plays (#1516): the sound of every other program's playback stream, without the engine's own streams
+/// (those of this process).
+/// </summary>
+public sealed record OutputSystemAudioSource : SystemAudioSource
+{
+    public override string Id => "system-audio";
+}
+
+/// <summary>
+/// The test source of the system's sound (#1516), for tests without a sound server: a test tone of <paramref name="Frequency"/>
+/// hertz in place of what the system plays.
+/// </summary>
+public sealed record TestSystemAudioSource(double Frequency) : SystemAudioSource
+{
+    public override string Id => "test-system-audio";
 }
 
 /// <summary>A source of screen capture (#1514), as the host chose it.</summary>

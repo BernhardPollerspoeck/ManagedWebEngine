@@ -57,9 +57,10 @@ internal sealed partial class Page
 
     /// <summary>
     /// getDisplayMedia (#1515): asks the host to let the person choose a screen or a window for <paramref name="origin"/>; the
-    /// chosen source, or null when the person cancelled. Asked every time, nothing is stored.
+    /// chosen source, or null when the person cancelled. Asked every time, nothing is stored. With <paramref name="audio"/> the
+    /// host may offer the system's sound with it (#1516).
     /// </summary>
-    internal (long Id, Task<DisplayCaptureSource?> Answer) RequestDisplayCaptureAsync(string origin, string cursor)
+    internal (long Id, Task<DisplayCaptureSource?> Answer) RequestDisplayCaptureAsync(string origin, string cursor, bool audio = false)
     {
         var answer = new TaskCompletionSource<DisplayCaptureSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
         long id;
@@ -69,7 +70,7 @@ internal sealed partial class Page
             _displayCaptureAnswers[id] = answer;
         }
 
-        Publish(new DisplayCaptureRequested(_id, id, origin, cursor));
+        Publish(new DisplayCaptureRequested(_id, id, origin, cursor, audio));
         return (id, answer.Task);
     }
 
@@ -149,10 +150,11 @@ internal sealed partial class Page
     private void CaptureStateChanged()
     {
         var camera = _captureTracks.Any(t => t.IsVideo && !t.IsScreen);
-        var microphone = _captureTracks.Any(t => !t.IsVideo);
+        var microphone = _captureTracks.Any(t => !t.IsVideo && !t.IsScreen);
         var screen = _captureTracks.Any(t => t.IsScreen);
+        var screenAudio = _captureTracks.Any(t => !t.IsVideo && t.IsScreen);
         var origin = _captureTracks.Count > 0 ? _captureTracks[^1].Origin : string.Empty;
-        var state = new MediaCaptureStateChanged(_id, origin, camera, microphone, screen);
+        var state = new MediaCaptureStateChanged(_id, origin, camera, microphone, screen, screenAudio);
         if (state == _captureState || (_captureState is null && !camera && !microphone && !screen))
         {
             return;

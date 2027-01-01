@@ -176,7 +176,8 @@ public sealed class Test262RunnerTests : IDisposable
         [
             "/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2); assert.throws(TypeError, function () { null.x; });",
             "/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');",
-            "/*---\nfeatures: [iterator-chunking]\n---*/\n[1, 2].values().chunks(1);",
+            "/*---\nfeatures: [iterator-chunking]\n---*/\nassert.sameValue([1, 2, 3].values().chunks(2).toArray().length, 2);",
+            "/*---\nfeatures: [IsHTMLDDA]\n---*/\nvar IsHTMLDDA = $262.IsHTMLDDA; assert.sameValue(typeof IsHTMLDDA, 'undefined');",
         ];
         var outcomes = sources.Select(source =>
         {
@@ -187,7 +188,10 @@ public sealed class Test262RunnerTests : IDisposable
         Assert.Equal(TestResult.Pass, outcomes[0].Result);
         Assert.Equal(TestResult.Fail, outcomes[1].Result);
         Assert.Contains("one is not two", outcomes[1].Note, StringComparison.Ordinal);
-        Assert.Equal(TestResult.SkipFeature, outcomes[2].Result);
+        // Iterator.prototype.chunks runs on the own engine since #1584; what no runner of the contract can give stays skipped.
+        Assert.Equal(TestResult.Pass, outcomes[2].Result);
+        Assert.Equal(TestResult.SkipFeature, outcomes[3].Result);
+        Assert.DoesNotContain("iterator-chunking", FeatureSkipList.For("il").Keys);
         // Jint's list is unchanged: it runs generator and class tests; the own engine runs class tests since #1407 and
         // generator and async iteration tests since #1414.
         Assert.DoesNotContain("generators", FeatureSkipList.For("jint").Keys);

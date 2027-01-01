@@ -1099,17 +1099,26 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // when it changed: on while a track runs in any of them, the origin of the newest; off after the last.
     private void CaptureChanged(PageState top)
     {
-        var running = new[] { top }.Concat(FramePagesOf(top)).Select(p => p.Capture)
-            .OfType<MediaCaptureStateChanged>().Where(c => c.Camera || c.Microphone || c.Screen).ToList();
-        var state = new MediaCaptureStateChanged(top.Create.Page, running.Count > 0 ? running[^1].Origin : string.Empty,
-            running.Any(c => c.Camera), running.Any(c => c.Microphone), running.Any(c => c.Screen));
-        if (state == top.CaptureShown || (top.CaptureShown is null && running.Count == 0))
+        var state = Merged(top.Create.Page, new[] { top }.Concat(FramePagesOf(top)).Select(p => p.Capture));
+        if (state == top.CaptureShown || (top.CaptureShown is null && !(state.Camera || state.Microphone || state.Screen)))
         {
             return;
         }
 
         top.CaptureShown = state;
         _toHost.Writer.TryWrite(state);
+    }
+
+    /// <summary>
+    /// The capture state of page <paramref name="page"/> as one, from the states of the page and its cross-site frames'
+    /// renderers: a kind runs where it runs in one of them, also the screen's system sound (#1516); the origin is that of the
+    /// newest running one.
+    /// </summary>
+    internal static MediaCaptureStateChanged Merged(PageId page, IEnumerable<MediaCaptureStateChanged?> states)
+    {
+        var running = states.OfType<MediaCaptureStateChanged>().Where(c => c.Camera || c.Microphone || c.Screen).ToList();
+        return new MediaCaptureStateChanged(page, running.Count > 0 ? running[^1].Origin : string.Empty, running.Any(c => c.Camera),
+            running.Any(c => c.Microphone), running.Any(c => c.Screen), running.Any(c => c.ScreenAudio));
     }
 
     // Called under _lock: the top-level page around a frame page.
