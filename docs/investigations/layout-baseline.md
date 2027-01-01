@@ -198,6 +198,33 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## Faster selector matching (#1619)
+
+Measured on 2027-01-01 in the agent container: the ticket branch of #1619 before its change (`f65b79018~1`, i.e. `main`)
+against its commit `f65b79018` (the ancestor Bloom filter in the style traversal, the index cache of `:nth-child()` and its
+kin per parent, `:default` without a search of the document, `:has()` without allocation per element, its compound's other
+keys tested first and its results cached per style run). One run each, one after the other, nothing else running: read the
+numbers as a direction, not as a median. The design-token page of the measurement ticket was not on `main`, so the page is a
+generated one: 8 sections of 400 list items each under 400 descendant rules of 200 themes (`.theme-N .token-N`,
+`.theme-N > .row .swatch-N`), 300 cards with `:has(img)`, `:has(> .badge)` and `:has(+ .card .note)`, `:nth-child(2n+1)`,
+`:nth-child(3n of .on)`, `:nth-last-child(-n+3)`, `:nth-of-type(5n)` and `form :default` on a button and a checkbox in every
+card; served from localhost and run as a site list of one line. GitHub is the `github` line of `tests/real-sites.txt`.
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <folder> --layout-metrics`
+
+| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| generated page | before | 2 | 1247 | 1 | 988 | 1 | 2792 | 2792 |
+| generated page | #1619 | 2 | 818 | 1 | 981 | 1 | 2277 | 2277 |
+| github | before | 5 | 8569 | 4 | 2469 | 4 | 14270 | 10342 |
+| github | #1619 | 8 | 4099 | 7 | 2241 | 3 | 7593 | 6922 |
+
+- The generated page's style time falls by a third (1247 to 818 ms) with the same recalcs and layouts; its layout is
+  unchanged, as it should be.
+- GitHub loaded in both runs (in #1477 it timed out three times). Its style ms halve (8569 to 4099) although the run after the
+  change made 8 recalcs instead of 5 (the live page loads differently from run to run); the longest style and layout task
+  falls from 10.3 to 6.9 s.
+
 ## Measure again
 
 ```
