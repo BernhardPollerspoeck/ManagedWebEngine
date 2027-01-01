@@ -265,6 +265,10 @@ public sealed class SiteIsolationTests
             Assert.True(metrics.Counters.StyleRecalcs >= 2 && metrics.Counters.Layouts >= 2 && metrics.Counters.StyleMs > 0
                 && metrics.Counters.LayoutMs > 0 && metrics.Counters.PaintMs > 0 && metrics.Counters.RasterMs > 0, metrics.Counters.ToString());
             Assert.True(metrics.LastFrame.PaintMs > 0 && metrics.LastFrame.RasterMs > 0, metrics.LastFrame.ToString());
+            // The first style of both documents (#1613): the frame's renderer counts in too.
+            Assert.True(metrics.FullStyleRecalcs.Single(r => r.Reason == StyleRecalcReasons.Initial).Count >= 2, string.Join(", ", metrics.FullStyleRecalcs));
+            // At least html, head and body of both documents.
+            Assert.True(metrics.RestyledElements >= 6, metrics.RestyledElements.ToString(System.Globalization.CultureInfo.InvariantCulture));
         });
     }
 

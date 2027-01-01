@@ -64,7 +64,7 @@ internal sealed partial class DomBindings
             var target = This<Element>(t);
             var context = target is TemplateElement template ? (Node)template.Content : target;
             var fragment = Host.ParseFragment(Text(args, 0, "setHTMLUnsafe"), target, allowDeclarativeShadowRoots: true);
-            ReplaceAll(context, fragment);
+            context.ReplaceAll(fragment);
             return JsValue.Undefined;
         });
         Method(element, "getHTML", 0, (t, args) => GetHtml(This<Element>(t), args));
@@ -116,45 +116,15 @@ internal sealed partial class DomBindings
         Method(shadowRoot, "setHTMLUnsafe", 1, (t, args) =>
         {
             var root = This<ShadowRoot>(t);
-            ReplaceAll(root, Host.ParseFragment(Text(args, 0, "setHTMLUnsafe"), root.Host, allowDeclarativeShadowRoots: true));
+            root.ReplaceAll(Host.ParseFragment(Text(args, 0, "setHTMLUnsafe"), root.Host, allowDeclarativeShadowRoots: true));
             return JsValue.Undefined;
         });
         Method(shadowRoot, "getHTML", 0, (t, args) => GetHtml(This<ShadowRoot>(t), args));
         Accessor(shadowRoot, "innerHTML", t => Host.SerializeNode(This<ShadowRoot>(t), includeNode: false), (t, value) =>
         {
             var root = This<ShadowRoot>(t);
-            var fragment = Host.ParseFragment(value.IsNull() ? string.Empty : TypeConverter.ToString(value), root.Host);
-            while (root.FirstChild is { } child)
-            {
-                root.RemoveChild(child);
-            }
-
-            root.AppendChild(fragment);
+            root.ReplaceAll(Host.ParseFragment(value.IsNull() ? string.Empty : TypeConverter.ToString(value), root.Host));
         });
-        Accessor(shadowRoot, "adoptedStyleSheets", t =>
-            Engine.Intrinsics.Array.ConstructFast(This<ShadowRoot>(t).AdoptedStyleSheets
-                .Select(sheet => (JsValue)(sheet.ScriptWrapper as StyleSheetWrapper)!).ToArray()),
-            (t, value) =>
-            {
-                var root = This<ShadowRoot>(t);
-                if (value is not ObjectInstance list)
-                {
-                    throw TypeError("Failed to set 'adoptedStyleSheets': the value is not a sequence.");
-                }
-
-                var sheets = new List<CssStyleSheet>();
-                var length = (int)TypeConverter.ToLength(list.Get("length"));
-                for (var i = 0; i < length; i++)
-                {
-                    sheets.Add(list.Get(i) is StyleSheetWrapper wrapper && wrapper.Bindings == this
-                        ? wrapper.Sheet.IsConstructed
-                            ? wrapper.Sheet
-                            : throw DomError("NotAllowedError", "Failed to set the 'adoptedStyleSheets' property on 'ShadowRoot': Can't adopt non-constructed stylesheets.")
-                        : throw TypeError("Failed to set 'adoptedStyleSheets': an item is not a constructed CSSStyleSheet."));
-                }
-
-                root.AdoptedStyleSheets = sheets;
-            });
 
         var slot = HtmlInterface("HTMLSlotElement", "HTMLElement", HtmlNames.Slot);
         Accessor(slot, "name", t => This<SlotElement>(t).SlotName,
@@ -180,16 +150,6 @@ internal sealed partial class DomBindings
             Document.FireSlotChanges();
             return JsValue.Undefined;
         }));
-    }
-
-    private static void ReplaceAll(Node parent, DocumentFragment fragment)
-    {
-        while (parent.FirstChild is { } child)
-        {
-            parent.RemoveChild(child);
-        }
-
-        parent.AppendChild(fragment);
     }
 
     // GetHTMLOptions: serializableShadowRoots (boolean) and shadowRoots (a sequence of ShadowRoot).

@@ -1,5 +1,7 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint;
 using static ManagedWebEngine.Layout.Tests.LayoutHarness;
 
 namespace ManagedWebEngine.Layout.Tests;
@@ -285,6 +287,33 @@ public sealed class SizingLayoutTests
         Assert.Equal(72, texts[1].X);
         Assert.Equal(texts[0].Y, texts[1].Y);
         Assert.Equal(80, texts[1].X + texts[1].Width);
+    }
+
+    [Theory]
+    [InlineData(0, 10)]
+    [InlineData(24, 13)]
+    [InlineData(48, 16)]
+    public void Ellipsis_of_a_scrolled_container_sits_at_the_end_of_its_visible_part(float scrollX, int glyphs)
+    {
+        // #1607: the box scrolls over the whole line; scrolled by 24px the ellipsis comes after "abcdefghijkl", scrolled to
+        // the end there is none (9, 12 or all 16 letters, plus the "…" where it is cut).
+        var page = new LayoutHarness();
+        var div = page.Add(page.Body, "div", BlockStyle with
+        {
+            Width = Px(80),
+            TextWrapMode = TextWrapMode.NoWrap,
+            OverflowX = Overflow.Hidden,
+            OverflowY = Overflow.Hidden,
+            TextOverflow = TextOverflow.Ellipsis,
+        });
+        page.AddText(div, "abcdefghijklmnop");
+        var tree = page.Layout();
+
+        var list = new PaintPhase().BuildDisplayList(tree, new Rect(0, 0, 800, 600), null,
+            new Dictionary<Dom.Node, Point> { [div] = new Point(scrollX, 0) });
+
+        Assert.Equal(new Point(48, 0), ((BoxFragment)tree.BoxOf(div).Fragment).MaxScrollOffset);
+        Assert.Equal(glyphs, list.Items.OfType<DrawGlyphs>().Sum(g => g.GlyphIds.Length));
     }
 
     [Fact]

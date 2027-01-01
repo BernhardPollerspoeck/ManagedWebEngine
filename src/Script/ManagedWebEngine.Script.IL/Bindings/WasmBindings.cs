@@ -477,7 +477,7 @@ internal sealed class WasmBindings : IDisposable
         {
             case WasmHeapKind.Extern:
                 return WasmValue.Reference(type, value);
-            case WasmHeapKind.Exn:
+            case WasmHeapKind.Exn or WasmHeapKind.NoExn:
                 // exnref cannot cross from JavaScript (JS API, ToWebAssemblyValue).
                 throw Operations.TypeError("An exnref value cannot pass between JavaScript and WebAssembly.");
             case WasmHeapKind.Func or WasmHeapKind.Concrete when value is JsObject function && _exported.TryGetValue(function, out var exported):

@@ -1,3 +1,4 @@
+using ManagedWebEngine.Css;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 
@@ -19,7 +20,7 @@ internal static class FormControlPainter
 
     public static void PaintMarks(BoxFragment box, Rect borderBox, List<DisplayItem> items)
     {
-        if (box.Node is not Dom.Element element || !FormControls.HasWidgetLook(box.Style))
+        if (box.Node is not Dom.Element element)
         {
             return;
         }
@@ -30,6 +31,17 @@ internal static class FormControlPainter
             borderBox.Y + box.Border.Top + box.Padding.Top,
             Math.Max(0, borderBox.Width - box.Border.Left - box.Border.Right - box.Padding.Left - box.Padding.Right),
             Math.Max(0, borderBox.Height - box.Border.Top - box.Border.Bottom - box.Padding.Top - box.Padding.Bottom));
+        if (kind == FormControlKind.Meter)
+        {
+            PaintMeter(element, content, FormControls.HasWidgetLook(box.Style), box.Style.Direction == Direction.Rtl, items);
+            return;
+        }
+
+        if (!FormControls.HasWidgetLook(box.Style))
+        {
+            return;
+        }
+
         var color = box.Style.Color;
         switch (kind)
         {
@@ -61,6 +73,91 @@ internal static class FormControlPainter
                 break;
         }
     }
+
+    // The meter's colours: Chrome's widget (appearance: auto) and the bars of its meter pseudo-elements (appearance: none).
+    private static readonly Color MeterTrack = new(239, 239, 239, 255);
+    private static readonly Color MeterBorder = new(118, 118, 118, 255);
+    private static readonly Color[] MeterWidgetValue = [new(16, 124, 16, 255), new(255, 185, 0, 255), new(216, 59, 1, 255)];
+    private static readonly Color MeterPlainBar = new(221, 221, 221, 255);
+    private static readonly Color[] MeterPlainValue = [new(119, 170, 51, 255), new(221, 187, 51, 255), new(221, 68, 68, 255)];
+
+    /// <summary>
+    /// The bar of a meter (HTML 4.10.14, 15.5.13): the track over the content box and the value's part of it from the start,
+    /// coloured by the gauge's region (optimum, suboptimal, even less good); the value fills from the inline start. With appearance: auto the rounded widget, with
+    /// none the flat bars of the meter's pseudo-elements.
+    /// </summary>
+    private static void PaintMeter(Dom.Element element, Rect content, bool widget, bool rtl, List<DisplayItem> items)
+    {
+        if (content.Width <= 0 || content.Height <= 0)
+        {
+            return;
+        }
+
+        var (fraction, region) = MeterGauge(element);
+        // The value fills from the start: from the right in a right-to-left meter.
+        var fill = new Rect(rtl ? content.X + content.Width * (1 - fraction) : content.X, content.Y, content.Width * fraction, content.Height);
+        if (!widget)
+        {
+            items.Add(new FillRect(content, MeterPlainBar));
+            if (fill.Width > 0)
+            {
+                items.Add(new FillRect(fill, MeterPlainValue[region]));
+            }
+
+            return;
+        }
+
+        var r = Math.Min(content.Height / 2, 4f);
+        var radius = new Size(r, r);
+        var radii = new CornerRadii(radius, radius, radius, radius);
+        items.Add(new FillRoundedRect(content, radii, MeterBorder));
+        var inner = new Rect(content.X + 1, content.Y + 1, Math.Max(0, content.Width - 2), Math.Max(0, content.Height - 2));
+        var innerRadius = new Size(Math.Max(0, r - 1), Math.Max(0, r - 1));
+        var innerRadii = new CornerRadii(innerRadius, innerRadius, innerRadius, innerRadius);
+        items.Add(new FillRoundedRect(inner, innerRadii, MeterTrack));
+        if (inner.Width * fraction > 0)
+        {
+            var filled = inner.Width * fraction;
+            items.Add(new FillRoundedRect(new Rect(rtl ? inner.X + inner.Width - filled : inner.X, inner.Y, filled, inner.Height), innerRadii,
+                MeterWidgetValue[region]));
+        }
+    }
+
+    /// <summary>
+    /// The meter's value as a fraction of its range and its region (0 optimum, 1 suboptimal, 2 even less good), by the
+    /// boundary and region rules of HTML 4.10.14.
+    /// </summary>
+    internal static (float Fraction, int Region) MeterGauge(Dom.Element element)
+    {
+        var min = MeterNumber(element, Dom.AttributeNames.Min) ?? 0;
+        var max = MeterNumber(element, Dom.AttributeNames.Max) ?? 1;
+        max = Math.Max(max, min);
+        var value = Math.Clamp(MeterNumber(element, Dom.AttributeNames.Value) ?? 0, min, max);
+        var low = Math.Clamp(MeterNumber(element, Dom.AttributeNames.Low) ?? min, min, max);
+        var high = Math.Clamp(MeterNumber(element, Dom.AttributeNames.High) ?? max, low, max);
+        var optimum = Math.Clamp(MeterNumber(element, Dom.AttributeNames.Optimum) ?? (min + max) / 2, min, max);
+        int region;
+        if (optimum < low)
+        {
+            region = value <= low ? 0 : value <= high ? 1 : 2;
+        }
+        else if (optimum > high)
+        {
+            region = value >= high ? 0 : value >= low ? 1 : 2;
+        }
+        else
+        {
+            region = value >= low && value <= high ? 0 : 1;
+        }
+
+        return (max > min ? (float)((value - min) / (max - min)) : 0, region);
+    }
+
+    // A floating-point attribute by the rules for parsing floating-point number values, which allow no leading plus sign.
+    private static double? MeterNumber(Dom.Element element, string attribute) =>
+        element.GetAttribute(attribute)?.TrimStart() is { } text && !text.StartsWith('+') && Dom.FormValidation.TryNumber(text, out var number)
+            ? number
+            : null;
 
     /// <summary>
     /// The state of a focused text field or textarea as paint needs it (#1179): its text fragments (generated text whose
@@ -210,7 +307,8 @@ internal static class FormControlPainter
         var children = fragment switch
         {
             BoxFragment box => box.Children,
-            LineFragment line => line.Children,
+            // A focused field shows the whole line of a line cut by text-overflow: ellipsis (#1607).
+            LineFragment line => (line.Unellipsized ?? line).Children,
             _ => [],
         };
         foreach (var child in children)

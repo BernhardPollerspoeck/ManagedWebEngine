@@ -4,7 +4,7 @@ using ManagedWebEngine.Dom;
 namespace ManagedWebEngine.Layout;
 
 /// <summary>The kinds of form control widgets and the attributes layout and paint read from them.</summary>
-internal enum FormControlKind : byte { None, TextField, Checkbox, Radio, Button, Hidden, DropDown, ListBox, TextArea, File }
+internal enum FormControlKind : byte { None, TextField, Checkbox, Radio, Button, Hidden, DropDown, ListBox, TextArea, File, Meter }
 
 internal static class FormControls
 {
@@ -35,6 +35,8 @@ internal static class FormControls
                     : FormControlKind.DropDown;
             case HtmlNames.Textarea:
                 return FormControlKind.TextArea;
+            case HtmlNames.Meter:
+                return FormControlKind.Meter;
             default:
                 return FormControlKind.None;
         }

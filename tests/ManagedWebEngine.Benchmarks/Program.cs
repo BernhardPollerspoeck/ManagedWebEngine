@@ -17,4 +17,11 @@ var config = DefaultConfig.Instance
     .AddExporter(MarkdownExporter.GitHub)
     .WithSummaryStyle(SummaryStyle.Default.WithMaxParameterColumnWidth(40))
     .WithOptions(ConfigOptions.JoinSummary);
+if (args is ["--style-gc-trace"])
+{
+    // The GC events of the style phase with and without a laid-out document (#1613), no benchmark.
+    ManagedWebEngine.Benchmarks.StyleGcTrace.Run();
+    return;
+}
+
 BenchmarkSwitcher.FromAssembly(typeof(ManagedWebEngine.Benchmarks.PipelineBenchmarks).Assembly).Run(args, config);
