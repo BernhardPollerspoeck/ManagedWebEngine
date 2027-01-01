@@ -459,6 +459,19 @@ internal sealed partial class JintRealm : IScriptRealm
             }));
         }
 
+        // console.assert (Console Standard, #1614; Speedometer's runner asserts before it reads its result): nothing for a true
+        // condition, otherwise an error line "Assertion failed" with the rest of the arguments.
+        console.FastSetProperty("assert", Method("assert", (_, args) =>
+        {
+            if (args.Length == 0 || !TypeConverter.ToBoolean(args[0]))
+            {
+                var (url, line) = CallerPosition();
+                _host.Console(ScriptConsoleLevel.Error, args.Length > 1 ? "Assertion failed: " + Format(args[1..]) : "Assertion failed", url, line);
+            }
+
+            return JsValue.Undefined;
+        }));
+
         _engine.SetValue("console", console);
 
         _engine.SetValue("setTimeout", Function("setTimeout", (_, args) => SetTimer(args, repeat: false)));

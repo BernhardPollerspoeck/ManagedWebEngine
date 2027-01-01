@@ -333,6 +333,13 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>
+    /// The engine's activation behaviour of the activation target of a script's click() (#1614: a link, a submit or reset
+    /// button, a summary, a file input), after a click no listener canceled; set by the engine. Checkbox, radio and label are
+    /// the bindings' own steps.
+    /// </summary>
+    public Action<Element>? ClickActivation { get; set; }
+
     /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
     public Func<Element?>? FocusedElement { get; set; }
 

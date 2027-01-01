@@ -23,6 +23,87 @@ public sealed class DomBindingTests
         """;
 
     [Fact]
+    public void InnerHTML_and_setHTMLUnsafe_of_elements_and_shadow_roots_make_one_record_each()
+    {
+        // The setters replace all children with the parsed fragment (DOM "replace all", #1614): one childList record each.
+        var log = Run("""
+            const main = document.getElementById('main');
+            main.innerHTML = '<u>0</u>';
+            const observer = new MutationObserver(() => {});
+            observer.observe(main, { childList: true });
+            main.innerHTML = '<b>x</b><i>y</i>';
+            const host = document.createElement('div');
+            main.append(host);
+            const root = host.attachShadow({ mode: 'open' });
+            observer.observe(root, { childList: true });
+            root.innerHTML = '<p>1</p>';
+            root.innerHTML = '<p>2</p><p>3</p>';
+            root.setHTMLUnsafe('');
+            main.setHTMLUnsafe('<s>z</s>');
+            log(observer.takeRecords().map(r => r.target.nodeName + ' +' + r.addedNodes.length + ' -' + r.removedNodes.length).join(', '));
+            """).Log;
+
+        Assert.Equal(["DIV +2 -1, DIV +1 -0, #document-fragment +1 -0, #document-fragment +2 -1, #document-fragment +0 -2, DIV +1 -3"], log);
+    }
+
+    [Fact]
+    public void Console_assert_logs_an_error_only_for_a_false_condition()
+    {
+        // Speedometer's runner asserts before it reads its result (#1614).
+        var log = Run("""
+            console.assert(true, 'no');
+            console.assert(false, 'x', 2);
+            console.assert(0);
+            """).Log;
+
+        Assert.Equal(["Error: Assertion failed: x 2", "Error: Assertion failed"], log);
+    }
+
+    [Fact]
+    public void ReplaceChildren_replaces_all_children_and_checks_the_hierarchy_first()
+    {
+        // ParentNode.replaceChildren (DOM standard, #1614) on an element, a document fragment and a document.
+        var log = Run("""
+            const main = document.getElementById('main');
+            const keep = main.firstElementChild;
+            main.replaceChildren(keep, 'text', document.createElement('i'));
+            log(main.childNodes.length, main.firstChild === keep, main.childNodes[1].data, main.lastChild.tagName);
+            main.replaceChildren();
+            log(main.childNodes.length);
+            const fragment = document.createDocumentFragment();
+            fragment.append('a', 'b');
+            main.replaceChildren(fragment);
+            log(main.childNodes.length, main.textContent, fragment.childNodes.length);
+            const holder = document.createDocumentFragment();
+            holder.append(document.createElement('p'));
+            holder.replaceChildren('only');
+            log(holder.childNodes.length, holder.textContent);
+            try { main.replaceChildren(document.body); } catch (e) { log(e.name, main.childNodes.length); }
+            try { document.replaceChildren(document.createElement('p')); } catch (e) { log(e.name); }
+            document.createElement('div').replaceChildren(document.createTextNode('x'));
+            const doc = document.implementation.createHTMLDocument('t');
+            doc.replaceChildren();
+            log(doc.childNodes.length, doc.documentElement);
+            doc.replaceChildren(doc.createElement('html'));
+            log(doc.childNodes.length, doc.documentElement.tagName, doc.body);
+            log(typeof Document.prototype.replaceChildren, typeof DocumentFragment.prototype.replaceChildren, typeof Element.prototype.replaceChildren);
+            """).Log;
+
+        Assert.Equal(
+        [
+            "3 true text I",
+            "0",
+            "2 ab 0",
+            "1 only",
+            "HierarchyRequestError 2",
+            "HierarchyRequestError",
+            "0 null",
+            "1 HTML null",
+            "function function function",
+        ], log);
+    }
+
+    [Fact]
     public void Document_members_find_the_tree_and_title_reads_and_writes()
     {
         var (log, document) = Run("""

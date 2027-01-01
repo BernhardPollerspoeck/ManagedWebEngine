@@ -13,8 +13,8 @@ internal sealed record StepComparison(string Workload, IReadOnlyList<(string Ste
     IReadOnlyList<string> OnlyJint, IReadOnlyList<string> OnlyIl);
 
 /// <summary>
-/// The comparison of the two script engines on Speedometer (#1583, the decision of #1498): no score, as neither engine
-/// finishes a whole workload yet, but the times of the step parts both finished, read from the <c>results.json</c> of a run
+/// The comparison of the two script engines on Speedometer (#1583, the decision of #1498): no score (each engine's is in
+/// its own section), but the times of the step parts both finished, read from the <c>results.json</c> of a run
 /// with each engine (its workloads' <see cref="WorkloadResult.Steps"/>, written with <c>--steps</c>), and the step parts only
 /// one finished.
 /// </summary>
@@ -71,7 +71,7 @@ internal static class EngineComparison
         var only = comparisons.SelectMany(c => c.OnlyJint.Select(step => (c.Workload, Step: step, Engine: "Jint"))
             .Concat(c.OnlyIl.Select(step => (c.Workload, Step: step, Engine: "Script.IL")))).ToList();
         var text = new StringBuilder("## Speedometer 3: Jint and Script.IL\n\n")
-            .Append("No score: neither engine finishes a whole workload yet. Compared are Speedometer's own times of the step parts ")
+            .Append("No score here (each engine's is in its own section). Compared are Speedometer's own times of the step parts ")
             .Append("both engines finished (from `speedometer/results.json` and `speedometer-il/results.json`, read with every result poll and once more after the result), ")
             .Append("and named the step parts only one of them finished.\n\n");
         if (both.Count == 0)

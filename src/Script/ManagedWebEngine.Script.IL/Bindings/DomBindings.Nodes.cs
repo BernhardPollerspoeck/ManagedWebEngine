@@ -393,6 +393,11 @@ internal sealed partial class DomBindings
             parent.InsertBefore(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)), parent.FirstChild);
             return Undefined.Value;
         })),
+        new OperationMember("replaceChildren", 0, (self, args) => Guard(() =>
+        {
+            NodeOperations.ReplaceChildren(This<Node>(self), NodesOrStrings(args));
+            return Undefined.Value;
+        })),
         new OperationMember("querySelector", 1, (self, args) => Guard(() =>
         {
             var root = This<Node>(self);
