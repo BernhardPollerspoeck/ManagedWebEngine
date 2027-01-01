@@ -37,6 +37,7 @@ gallery=(
   "multicol/article.html|multicol.png|--width 1024 --height 100 --scale 2 --full-page"
   "block-inline/line-clamp-cards.html|line-clamp.png|--width 1024 --height 100 --scale 2 --full-page"
   "writing-modes/sidebar-label.html|writing-modes.png|--width 680 --height 100 --scale 2 --full-page"
+  "backgrounds/canvas-image.html|canvas-background.png|--width 1024 --height 100 --scale 2 --full-page"
 )
 
 failed=0

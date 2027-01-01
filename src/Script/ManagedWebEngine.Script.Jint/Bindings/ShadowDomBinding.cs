@@ -131,30 +131,6 @@ internal sealed partial class DomBindings
 
             root.AppendChild(fragment);
         });
-        Accessor(shadowRoot, "adoptedStyleSheets", t =>
-            Engine.Intrinsics.Array.ConstructFast(This<ShadowRoot>(t).AdoptedStyleSheets
-                .Select(sheet => (JsValue)(sheet.ScriptWrapper as StyleSheetWrapper)!).ToArray()),
-            (t, value) =>
-            {
-                var root = This<ShadowRoot>(t);
-                if (value is not ObjectInstance list)
-                {
-                    throw TypeError("Failed to set 'adoptedStyleSheets': the value is not a sequence.");
-                }
-
-                var sheets = new List<CssStyleSheet>();
-                var length = (int)TypeConverter.ToLength(list.Get("length"));
-                for (var i = 0; i < length; i++)
-                {
-                    sheets.Add(list.Get(i) is StyleSheetWrapper wrapper && wrapper.Bindings == this
-                        ? wrapper.Sheet.IsConstructed
-                            ? wrapper.Sheet
-                            : throw DomError("NotAllowedError", "Failed to set the 'adoptedStyleSheets' property on 'ShadowRoot': Can't adopt non-constructed stylesheets.")
-                        : throw TypeError("Failed to set 'adoptedStyleSheets': an item is not a constructed CSSStyleSheet."));
-                }
-
-                root.AdoptedStyleSheets = sheets;
-            });
 
         var slot = HtmlInterface("HTMLSlotElement", "HTMLElement", HtmlNames.Slot);
         Accessor(slot, "name", t => This<SlotElement>(t).SlotName,

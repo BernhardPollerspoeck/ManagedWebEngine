@@ -119,6 +119,8 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new MediaBindings(this, Bindings);
                 // The Fullscreen API and the Permissions API (#1575): the JavaScript Jint runs, over the host's answers.
                 _ = new FullscreenBindings(this, Bindings);
+                // adoptedStyleSheets as an observable array (#1606), over the CSSOM accessors, as in Jint.
+                RunBindingScript(AdoptedStyleSheetsScript.Source, AdoptedStyleSheetsScript.SourceUrl, []);
                 _ = new PermissionsBindings(this);
                 // Media Capture and Streams (#1506, #1578): the JavaScript Jint runs, over the host's capture devices.
                 var capture = new MediaCaptureBindings(this, Bindings);

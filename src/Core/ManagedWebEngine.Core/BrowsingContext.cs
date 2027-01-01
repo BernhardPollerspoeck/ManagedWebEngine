@@ -139,6 +139,9 @@ internal sealed partial class BrowsingContext : IDisposable
         public readonly List<ShadowRoot> Waiting = [];
     }
 
+    /// <summary>The image URLs the document's load asked for (CollectImageUrls), so each loads once.</summary>
+    private HashSet<Url> _installedImageUrls = [];
+
     /// <summary>
     /// Hands the style engine the sheets that changed, before each style update: the document tree's (collected again in
     /// tree order when a style element or a sheet changed through CSSOM, #1452), and those of every shadow tree whose sheets
@@ -183,6 +186,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
+            var start = sheets.Count;
             if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var text = element.TextContent ?? string.Empty;
@@ -217,6 +221,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 sheets.AddRange(ShadowSheets(document, root, "link " + url!.Href, token => LoadSheetAsync(url, document, element, 0, token)));
             }
 
+            ApplyMedia(element, sheets, start, document.Mode);
             CollectShadowSheets(document, root, element, sheets);
         }
     }
@@ -1437,6 +1442,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
+        var scriptImages = LoadScriptStyleImagesAsync(document, baseUrl, cancellationToken);
 
         // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
         // every event; their loads do not delay the load event (#1202).
@@ -1460,7 +1466,7 @@ internal sealed partial class BrowsingContext : IDisposable
             };
         }
 
-        await Task.WhenAll(images, asyncScripts);
+        await Task.WhenAll(images, scriptImages, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
         await InsertedLoadsAsync(cancellationToken);
         await FramesLoadedAsync(cancellationToken);
@@ -1610,6 +1616,7 @@ internal sealed partial class BrowsingContext : IDisposable
         _page.Autofocus(this, document);
         _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
+        _installedImageUrls = [.. imageUrls.Keys];
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken)))
             .Concat(Elements(document).Where(element => element.LocalName == HtmlNames.Object).ToList()
@@ -2054,6 +2061,9 @@ internal sealed partial class BrowsingContext : IDisposable
         FontFaceRule face => [face],
         LayerBlockRule layer => FontFaces(layer.Rules),
         SupportsRule { Supported: true } supports => FontFaces(supports.Rules),
+        // The media rule around the sheets of a style or link element with a media attribute (ApplyMedia, #1606) and an
+        // author's media rule: their faces load whatever the media, as the element's did before.
+        MediaRule media => FontFaces(media.Rules),
         _ => Enumerable.Empty<FontFaceRule>(),
     });
 
@@ -2827,7 +2837,9 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             var loaded = await task;
             _elementSheets.AddOrUpdate(element, new ElementSheets(text, loaded));
+            var start = sheets.Count;
             sheets.AddRange(loaded);
+            ApplyMedia(element, sheets, start, document.Mode);
         }
 
         return sheets;
@@ -3000,6 +3012,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
+            var start = sheets.Count;
             if (cssom is not null && own.Count > 0)
             {
                 if (!cssom.Disabled)
@@ -3011,6 +3024,17 @@ internal sealed partial class BrowsingContext : IDisposable
             else
             {
                 sheets.AddRange(own);
+            }
+
+            ApplyMedia(element, sheets, start, document.Mode);
+        }
+
+        // The adopted sheets (CSSOM adoptedStyleSheets, #1606) follow the sheets of the document tree.
+        foreach (var adopted in document.AdoptedStyleSheets)
+        {
+            if (!adopted.Disabled)
+            {
+                sheets.Add(CssomSheet(adopted, baseUrl, document.Mode));
             }
         }
 
@@ -3044,6 +3068,33 @@ internal sealed partial class BrowsingContext : IDisposable
         _page.RequestFrame();
     }
 
+    /// <summary>
+    /// The media attribute of a style or link element (#1606): its sheets from <paramref name="start"/> on apply only while its
+    /// media query list matches, as a media rule around their rules; none, empty or <c>all</c> leaves them as they are.
+    /// </summary>
+    private void ApplyMedia(Element element, List<StyleSheet> sheets, int start, DocumentMode mode)
+    {
+        if (start == sheets.Count || element.GetAttribute("media")?.Trim() is not { Length: > 0 } media
+            || media.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // A media query list that does not parse matches nothing (Media Queries 4, §3.2: not all).
+        if ((ParseSheet("@media " + media + " {}", sheets[start].BaseUrl, mode).Rules is [MediaRule { Media: var parsed }]
+                ? parsed
+                : ParseSheet("@media not all {}", sheets[start].BaseUrl, mode).Rules is [MediaRule { Media: var none }] ? none : null)
+            is not { } queries)
+        {
+            return;
+        }
+
+        for (var i = start; i < sheets.Count; i++)
+        {
+            sheets[i] = sheets[i] with { Rules = [new MediaRule(queries, sheets[i].Rules)] };
+        }
+    }
+
     /// <summary>The parsed sheet of a CSSOM sheet's rules, cached on it per version.</summary>
     private StyleSheet CssomSheet(CssStyleSheet cssom, Url baseUrl, DocumentMode mode)
     {
@@ -3058,6 +3109,20 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         return parsed;
+    }
+
+    /// <summary>
+    /// The images the styles name once the parser-blocking scripts ran (#1606): a sheet they adopted or inserted, a style
+    /// they set. The document's images were collected before its scripts; those not among them load now and delay the load
+    /// event as they do.
+    /// </summary>
+    private Task LoadScriptStyleImagesAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        UpdateStyleSheets(document);
+        _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
+        // Only the images of styles: the img elements a script added or changed load through ImageSourceChanged.
+        return Task.WhenAll(CollectImageUrls(document, baseUrl, stylesOnly: true).Where(image => _installedImageUrls.Add(image.Key))
+            .Select(image => LoadImageAsync(document, image.Key, null, cancellationToken)));
     }
 
     /// <summary>An image of an img element (its crossorigin and referrerpolicy apply) or of a background (null: no-cors).</summary>
@@ -3388,26 +3453,27 @@ internal sealed partial class BrowsingContext : IDisposable
     private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff" or "woff2";
 
     /// <summary>
-    /// The image URLs of the document, each with the first img element that shows it (null for a background only). Each URL
+    /// The image URLs of the document, each with the first img element that shows it (null for a background only); with
+    /// <paramref name="stylesOnly"/> only those of the computed styles (backgrounds, list markers, masks). Each URL
     /// loads once, with the CORS settings of that first element: the page's image cache holds one image per URL, so an
     /// <c>&lt;img crossorigin&gt;</c> after an <c>&lt;img&gt;</c> without it for the same URL (or the other way round) shares
     /// its load and is not checked on its own. Loading per URL and CORS mode needs an image cache keyed by both.
     /// </summary>
-    private Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
+    private Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl, bool stylesOnly = false)
     {
         var urls = new Dictionary<Url, Element?>();
         var environment = ImageEnvironmentOf(document);
         foreach (var element in Elements(document))
         {
             // The img's source from its src, srcset, sizes and picture (#1290); it shows it once it has loaded.
-            if (element.LocalName == HtmlNames.Img && ResponsiveImages.Select(element, environment, baseUrl) is { } source)
+            if (!stylesOnly && element.LocalName == HtmlNames.Img && ResponsiveImages.Select(element, environment, baseUrl) is { } source)
             {
                 _page.Images.SetSource(element, source);
                 urls.TryAdd(source.Url, element);
             }
 
             // A video's poster is fetched no-cors with credentials (HTML §4.8.12): the video's crossorigin does not apply.
-            if (element.LocalName == HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } poster)
+            if (!stylesOnly && element.LocalName == HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } poster)
             {
                 urls.TryAdd(poster, null);
             }

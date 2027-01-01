@@ -588,6 +588,7 @@ public sealed class Document : Node
     internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
 
     private bool _documentStyleSheetsDirty;
+    private IReadOnlyList<CssStyleSheet> _adoptedStyleSheets = [];
 
     /// <summary>
     /// Marks the sheets of the document tree changed (#1452): a style element was inserted, removed or got other text, or a
@@ -598,6 +599,32 @@ public sealed class Document : Node
     {
         _documentStyleSheetsDirty = true;
         MarkLayoutDirty();
+    }
+
+    /// <summary>
+    /// The constructed style sheets adopted by the document (CSSOM <c>adoptedStyleSheets</c>), after the sheets of its style and
+    /// link elements in the cascade.
+    /// </summary>
+    public IReadOnlyList<CssStyleSheet> AdoptedStyleSheets
+    {
+        get => _adoptedStyleSheets;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            VerifyAccess();
+            foreach (var sheet in _adoptedStyleSheets)
+            {
+                sheet.Adopters.Remove(this);
+            }
+
+            _adoptedStyleSheets = [.. value];
+            foreach (var sheet in _adoptedStyleSheets)
+            {
+                sheet.Adopters.Add(this);
+            }
+
+            MarkDocumentStyleSheetsDirty();
+        }
     }
 
     /// <summary>True once if the document tree's sheets changed since the last call.</summary>

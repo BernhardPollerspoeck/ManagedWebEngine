@@ -140,6 +140,8 @@ internal sealed partial class JintRealm : IScriptRealm
             _indexedDb = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host, _bindings);
             _ = new FullscreenBindings(_engine, _host, _bindings);
+            // adoptedStyleSheets as an observable array (#1606), over the CSSOM accessors.
+            _bindings.MakeAdoptedStyleSheetsObservable();
             // Web Audio (#1510): AudioContext, OfflineAudioContext and the standard nodes on the host's graph.
             _ = new WebAudioBindings(_engine, _host, this);
             _ = new AnimationBindings(_engine, _host, _bindings);
