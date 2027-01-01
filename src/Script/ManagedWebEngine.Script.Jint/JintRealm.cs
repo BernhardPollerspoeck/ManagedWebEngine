@@ -141,7 +141,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new MediaBindings(_engine, _host, _bindings);
             _ = new FullscreenBindings(_engine, _host, _bindings);
             // adoptedStyleSheets as an observable array (#1606), over the CSSOM accessors.
-            _engine.Call(_engine.Evaluate(AdoptedStyleSheetsScript));
+            _engine.Call(_engine.Evaluate(AdoptedStyleSheets));
             // Web Audio (#1510): AudioContext, OfflineAudioContext and the standard nodes on the host's graph.
             _ = new WebAudioBindings(_engine, _host, this);
             _ = new AnimationBindings(_engine, _host, _bindings);
@@ -406,8 +406,8 @@ internal sealed partial class JintRealm : IScriptRealm
     }
 
     // Parsed once per process: every realm with a document evaluates the same script (#1606).
-    private static readonly Prepared<global::Acornima.Ast.Script> AdoptedStyleSheetsScript =
-        Engine.PrepareScript(CssomRules.AdoptedStyleSheetsSource, CssomRules.AdoptedStyleSheetsUrl);
+    private static readonly Prepared<global::Acornima.Ast.Script> AdoptedStyleSheets =
+        Engine.PrepareScript(ManagedWebEngine.Script.Bindings.AdoptedStyleSheetsScript.Source, ManagedWebEngine.Script.Bindings.AdoptedStyleSheetsScript.SourceUrl);
 
     private static readonly Prepared<global::Acornima.Ast.Script> PromiseJobsScript = Engine.PrepareScript("void 0", "about:promise-jobs");
 

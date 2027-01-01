@@ -181,25 +181,26 @@ public sealed class PaintPhase : IPaintPhase
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
             scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null, plan) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
-        // The root element's background images paint over the whole canvas too (CSS Backgrounds 3, §2.11.2; #1606),
-        // positioned in the root element's box; the body's, when the root element has no background of its own (HTML).
-        var rootBox = root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document });
-        builder.CanvasRoot = rootBox;
-        builder.CanvasImageOwner = rootBox is { Style: var rootStyle } && rootStyle.BackgroundColor.A == 0
-            && rootStyle.BackgroundLayers.All(layer => layer.Image is null)
-            && rootBox.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { IsHtml: true, LocalName: "body" }) is { } body
-            ? body
-            : rootBox;
+        var rootElement = root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document });
         // The canvas background (CSS Backgrounds 3, §2.11.2; #1332): the root element's background colour covers the whole
         // canvas, so the viewport too where the document is shorter than it; the root element's box does not paint it again.
-        if (backgrounds && root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document })
-                is { Style.BackgroundColor.A: > 0 } rootElement)
+        if (backgrounds && rootElement is { Style.BackgroundColor.A: > 0 })
         {
             builder.CanvasColorOwner = rootElement;
             builder.Items.Add(new FillRect(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), rootElement.Style.BackgroundColor));
         }
 
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
+
+        // The canvas's image layers (#1606): the root element's, or the body's when the root element has no background
+        // (HTML), painted under everything as the colour is, positioned in the root element's box and untouched by the
+        // transforms and clips of the root and the body (as Chrome); their own boxes do not paint them again.
+        if (backgrounds && rootElement is not null && CanvasImageOwner(rootElement) is { } canvasOwner)
+        {
+            builder.CanvasImageOwner = canvasOwner;
+            builder.PaintCanvasImages(canvasOwner, rootElement,
+                new Point(origin.X + rootElement.Offset.X, origin.Y + rootElement.Offset.Y));
+        }
         if (plan is not null)
         {
             builder.EnterShift(ScrollPlan.Page);
@@ -225,6 +226,17 @@ public sealed class PaintPhase : IPaintPhase
         {
             Layers = [.. builder.Layers.Where(layer => !inline.ContainsKey(layer.Id)).Select(layer => layer with { Items = Inline(layer.Items, inline) })],
         };
+    }
+
+    // The box whose background image layers are the canvas's: the root element's, else the body's if the root element has
+    // no background at all; null without image layers.
+    private static BoxFragment? CanvasImageOwner(BoxFragment rootElement)
+    {
+        var style = rootElement.Style;
+        var owner = style.BackgroundColor.A == 0 && style.BackgroundLayers.All(layer => layer.Image is null)
+            ? rootElement.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { IsHtml: true, LocalName: HtmlNames.Body })
+            : rootElement;
+        return owner is not null && owner.Style.BackgroundLayers.Any(layer => layer.Image is not null) ? owner : null;
     }
 
     // The items with the DrawLayer of each of the given layers replaced by its items around its transform and opacity, the
@@ -397,14 +409,19 @@ public sealed class PaintPhase : IPaintPhase
         /// <summary>The root element's box whose background colour the canvas painted already (#1332); null if none.</summary>
         public BoxFragment? CanvasColorOwner { get; set; }
 
-        /// <summary>The box whose background image layers paint over the whole canvas (#1606): the root element's or the body's.</summary>
+        /// <summary>The box whose background image layers the canvas painted already (#1606): the root element's or the body's.</summary>
         public BoxFragment? CanvasImageOwner { get; set; }
 
-        /// <summary>The root element's box, whose transform the canvas does not take.</summary>
-        public BoxFragment? CanvasRoot { get; set; }
-
-        // The undo of the root's transform for the canvas layers, taken when the root paints its background (before the body).
-        private (Matrix2D? Undo, bool Canvas) _canvasUndo = (null, true);
+        /// <summary>
+        /// The canvas's image layers (#1606): <paramref name="owner"/>'s layers over the whole viewport, positioned in the root
+        /// element's box at <paramref name="position"/>. Scroll layers cannot hold them: they move with the page.
+        /// </summary>
+        public void PaintCanvasImages(BoxFragment owner, BoxFragment rootElement, Point position)
+        {
+            plan?.Unsupported();
+            PaintBackground(owner.Style, owner.Background, new Rect(position.X, position.Y, rootElement.Size.Width, rootElement.Size.Height),
+                rootElement.Border, rootElement.Padding, default, null, position, canvas: true);
+        }
 
         private List<PushClip> _clips = [];
 
@@ -1053,21 +1070,16 @@ public sealed class PaintPhase : IPaintPhase
         /// background-clip: text.
         /// </summary>
         private void PaintBackground(ComputedStyle style, IReadOnlyList<BackgroundImage?> images, Rect borderBox, Edges border, Edges padding,
-            CornerRadii radii, BoxFragment? textBox, Point position)
+            CornerRadii radii, BoxFragment? textBox, Point position, bool canvas = false)
         {
             if (!PaintBackgrounds)
             {
                 return;
             }
 
-            if (textBox is not null && textBox == CanvasRoot)
-            {
-                _canvasUndo = CanvasUndo(textBox, borderBox);
-            }
-
             var layers = style.BackgroundLayers;
             List<DrawGlyphs>? glyphs = null;
-            if (style.BackgroundColor.A > 0 && (textBox is null || textBox != CanvasColorOwner))
+            if (!canvas && style.BackgroundColor.A > 0 && (textBox is null || textBox != CanvasColorOwner))
             {
                 var clip = layers[^1].Clip;
                 if (PushLayerClip(clip, borderBox, border, padding, textBox, position, ref glyphs) is { } area)
@@ -1081,6 +1093,12 @@ public sealed class PaintPhase : IPaintPhase
                         Items.Add(new PopClip());
                     }
                 }
+            }
+
+            // The canvas painted this box's image layers already.
+            if (!canvas && textBox is not null && textBox == CanvasImageOwner)
+            {
+                return;
             }
 
             for (var i = layers.Count - 1; i >= 0; i--)
@@ -1127,20 +1145,10 @@ public sealed class PaintPhase : IPaintPhase
                     continue;
                 }
 
-                // The root element's layer paints the canvas: the viewport, in viewport space (scroll layers cannot hold it).
-                // A transformed root does not transform the canvas (as Chrome): its transform is undone around the layer.
-                Matrix2D? undo = null;
-                if (textBox is not null && textBox == CanvasImageOwner && layer.Clip != BackgroundBox.Text && !rounded
-                    && _canvasUndo is var (canvasUndo, canvas) && canvas)
+                // A canvas layer paints the whole viewport.
+                if (canvas)
                 {
-                    plan?.Unsupported();
                     paintArea = viewport;
-                    undo = canvasUndo;
-                }
-
-                if (undo is { } inverse)
-                {
-                    Items.Add(new PushTransform(inverse));
                 }
 
                 if (rounded)
@@ -1155,22 +1163,8 @@ public sealed class PaintPhase : IPaintPhase
                 {
                     Items.Add(new PopClip());
                 }
-
-                if (undo is not null)
-                {
-                    Items.Add(new PopTransform());
-                }
             }
         }
-
-        /// <summary>
-        /// Whether the root element's layers can paint the canvas, and the transform that undoes the root's own (none without
-        /// one); not through a 3D or singular transform.
-        /// </summary>
-        private static (Matrix2D? Undo, bool Canvas) CanvasUndo(BoxFragment rootBox, Rect borderBox) =>
-            Transforms.Of(rootBox, borderBox) is not { } matrix ? (null, true)
-            : matrix.Is2D && matrix.ToMatrix2D().TryInvert(out var inverse) ? (inverse, true)
-            : (null, false);
 
         /// <summary>
         /// The mask layers of a box (CSS Masking 1, §7), sized and positioned like background layers in their mask-origin box and

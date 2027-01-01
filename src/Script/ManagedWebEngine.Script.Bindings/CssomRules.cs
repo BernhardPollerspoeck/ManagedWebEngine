@@ -85,60 +85,6 @@ public static class CssomRules
         }
     }
 
-    /// <summary>The script URL of <see cref="AdoptedStyleSheetsSource"/>; never a page position.</summary>
-    public const string AdoptedStyleSheetsUrl = "managedwebengine:adopted-style-sheets";
-
-    /// <summary>
-    /// <c>adoptedStyleSheets</c> of Document and ShadowRoot as an observable array (WebIDL ObservableArray, #1606): the same
-    /// array object per document or shadow root, whose changes (<c>push</c>, an index, <c>length</c>, <c>delete</c>) go through
-    /// the engine's own accessor, which checks the sheets and sets them. A function expression each engine evaluates once per
-    /// realm with a document, after its own accessors are defined, and calls without arguments.
-    /// </summary>
-    public const string AdoptedStyleSheetsSource = """
-        (function () {
-          'use strict';
-          const arrays = new WeakMap();
-          const isIndex = (key) => typeof key === 'string' && key !== '4294967295' && String(key >>> 0) === key;
-          for (const proto of [Document.prototype, ShadowRoot.prototype]) {
-            const own = Object.getOwnPropertyDescriptor(proto, 'adoptedStyleSheets');
-            Object.defineProperty(proto, 'adoptedStyleSheets', {
-              get: { adoptedStyleSheets() {
-                const sheets = own.get.call(this);
-                let entry = arrays.get(this);
-                if (entry === undefined) {
-                  const root = this, target = [];
-                  const proxy = new Proxy(target, {
-                    set(t, key, value) {
-                      if (isIndex(key)) {
-                        const next = t.slice();
-                        next[key] = value;
-                        own.set.call(root, next);
-                      }
-                      const done = Reflect.set(t, key, value);
-                      if (key === 'length') own.set.call(root, t.slice());
-                      return done;
-                    },
-                    deleteProperty(t, key) {
-                      const done = Reflect.deleteProperty(t, key);
-                      own.set.call(root, t.filter(() => true));
-                      return done;
-                    },
-                  });
-                  entry = { target, proxy };
-                  arrays.set(this, entry);
-                }
-                entry.target.length = 0;
-                entry.target.push(...sheets);
-                return entry.proxy;
-              } }.adoptedStyleSheets,
-              set: { adoptedStyleSheets(value) { own.set.call(this, value); } }.adoptedStyleSheets,
-              enumerable: true,
-              configurable: true,
-            });
-          }
-        })
-        """;
-
     /// <summary>The sheet of a link element while it is connected.</summary>
     public static CssStyleSheet? LinkSheet(Element link) => link.IsConnected ? link.CssSheet : null;
 

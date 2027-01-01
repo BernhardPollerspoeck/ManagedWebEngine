@@ -75,8 +75,8 @@ internal sealed class ComputedStyleData(Element element, string? pseudoElement)
 
 /// <summary>
 /// The window's named properties object (HTML 7.2.2.3, WebIDL 3.7.4): its own properties are the elements of the
-/// document by their id, looked up on every access (the document's id map), writable and configurable, as Chrome has them.
-/// Only ids: the names of embed, form, img and object elements are not looked up.
+/// document by their id, looked up on every access (the document's id map), writable and configurable, as Chrome has them,
+/// unless the prototype chain above has the name. Only ids: the names of embed, form, img and object elements are not looked up.
 /// </summary>
 internal sealed class WindowProperties : JsObject
 {
@@ -91,8 +91,11 @@ internal sealed class WindowProperties : JsObject
 
     protected override bool IsExoticStorage => true;
 
+    // A name the prototype chain above has (addEventListener, toString) is not a named property (WebIDL 3.7.4.1).
     public override PropertySlot? GetOwn(string key) =>
-        base.GetOwn(key) ?? (key.Length > 0 && _named(key) is { } value ? new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable) : null);
+        base.GetOwn(key) ?? (key.Length > 0 && !(Prototype is { } parent && Operations.HasProperty(parent, key)) && _named(key) is { } value
+            ? new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable)
+            : null);
 
     public override PropertySlot? GetOwnKey(object key) => key is string name ? GetOwn(name) : base.GetOwnKey(key);
 

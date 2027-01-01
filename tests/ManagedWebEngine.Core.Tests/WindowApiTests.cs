@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
@@ -806,7 +807,7 @@ public sealed class WindowApiTests
         await using var session = await Session.OpenAsync("""
             <div id="wrapper" style="display: none"><div id="target" style="color: red">x</div></div>
             <style id="m" media="all">#m-target { color: rgb(255, 0, 0) }</style>
-            <div id="m-target">m</div><span>s</span><div id="host"></div>
+            <div id="m-target">m</div><span>s</span><div id="host"></div><i id="addEventListener"></i><i id="toString"></i>
             <script>
               console.log('named', target === document.getElementById('target'), window.wrapper === document.getElementById('wrapper'),
                 'host' in window, Object.hasOwn(window, 'host'), typeof window.nothingHere, (() => host.id)());
@@ -842,7 +843,12 @@ public sealed class WindowApiTests
               try { document.adoptedStyleSheets.push(document.styleSheets[0]); } catch (e) { console.log('own sheet', e.name); }
               document.adoptedStyleSheets.length = 0;
               console.log('emptied', document.adoptedStyleSheets.length, getComputedStyle(document.querySelector('span')).backgroundColor);
-              document.adoptedStyleSheets = [base];
+              const held = document.adoptedStyleSheets;
+              document.adoptedStyleSheets = [sheet];
+              held.push(base);
+              console.log('held', held === document.adoptedStyleSheets, held.length,
+                document.adoptedStyleSheets[0] === sheet, document.adoptedStyleSheets[1] === base);
+              console.log('shadowed', typeof window.addEventListener, typeof window.toString);
             </script>
             """, engine: engine);
 
@@ -860,6 +866,8 @@ public sealed class WindowApiTests
         Assert.Contains("concat 2 1 rgb(0, 128, 0) rgb(0, 128, 0)", console);
         Assert.Contains("own sheet NotAllowedError", console);
         Assert.Contains("emptied 0 rgba(0, 0, 0, 0)", console);
+        Assert.Contains("held true 2 true true", console);
+        Assert.Contains("shadowed function function", console);
     }
 
     [Theory]
@@ -1235,9 +1243,10 @@ public sealed class WindowApiTests
         private readonly IAsyncEnumerator<EngineMessage> _messages;
         private int _nextMarker = 100;
 
-        private Session(IEngineConnection connection)
+        private Session(IEngineConnection connection, ConcurrentQueue<string> requests)
         {
             _connection = connection;
+            Requests = requests;
             _messages = connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         }
 
@@ -1247,7 +1256,7 @@ public sealed class WindowApiTests
         public List<string> Console() => All.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
 
         /// <summary>The URLs the page requested, in order.</summary>
-        public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; private init; } = new();
+        public ConcurrentQueue<string> Requests { get; }
 
         public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null, string engine = "jint")
         {
@@ -1271,7 +1280,7 @@ public sealed class WindowApiTests
                 Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
                 ScriptLimits = limits ?? ScriptLimits.Default,
             };
-            var session = new Session(InProcessEngine.Start(services)) { Requests = http.Requests };
+            var session = new Session(InProcessEngine.Start(services), http.Requests);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), PageUrl));
             while (await session.NextAsync() is not LoadStateChanged { State: LoadState.Complete })
@@ -1362,7 +1371,7 @@ public sealed class WindowApiTests
         public const string LateSheet = "#late { color: rgb(4, 5, 6) }";
 
         /// <summary>The URLs of the requests, in order.</summary>
-        public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; } = new();
+        public ConcurrentQueue<string> Requests { get; } = new();
 
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {

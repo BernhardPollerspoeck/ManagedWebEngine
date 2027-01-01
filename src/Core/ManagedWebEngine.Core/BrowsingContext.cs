@@ -3072,8 +3072,16 @@ internal sealed partial class BrowsingContext : IDisposable
     private void ApplyMedia(Element element, List<StyleSheet> sheets, int start, DocumentMode mode)
     {
         if (start == sheets.Count || element.GetAttribute("media")?.Trim() is not { Length: > 0 } media
-            || media.Equals("all", StringComparison.OrdinalIgnoreCase)
-            || ParseSheet("@media " + media + " {}", sheets[start].BaseUrl, mode).Rules is not [MediaRule { Media: var queries }])
+            || media.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // A media query list that does not parse matches nothing (Media Queries 4, §3.2: not all).
+        if ((ParseSheet("@media " + media + " {}", sheets[start].BaseUrl, mode).Rules is [MediaRule { Media: var parsed }]
+                ? parsed
+                : ParseSheet("@media not all {}", sheets[start].BaseUrl, mode).Rules is [MediaRule { Media: var none }] ? none : null)
+            is not { } queries)
         {
             return;
         }
@@ -3109,8 +3117,9 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         UpdateStyleSheets(document);
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
-        return Task.WhenAll(CollectImageUrls(document, baseUrl).Where(image => _installedImageUrls.Add(image.Key))
-            .Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken)));
+        // Only the images of styles: the img elements a script added or changed load through ImageSourceChanged.
+        return Task.WhenAll(CollectImageUrls(document, baseUrl, stylesOnly: true).Where(image => _installedImageUrls.Add(image.Key))
+            .Select(image => LoadImageAsync(document, image.Key, null, cancellationToken)));
     }
 
     /// <summary>An image of an img element (its crossorigin and referrerpolicy apply) or of a background (null: no-cors).</summary>
@@ -3441,26 +3450,27 @@ internal sealed partial class BrowsingContext : IDisposable
     private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff" or "woff2";
 
     /// <summary>
-    /// The image URLs of the document, each with the first img element that shows it (null for a background only). Each URL
+    /// The image URLs of the document, each with the first img element that shows it (null for a background only); with
+    /// <paramref name="stylesOnly"/> only those of the computed styles (backgrounds, list markers, masks). Each URL
     /// loads once, with the CORS settings of that first element: the page's image cache holds one image per URL, so an
     /// <c>&lt;img crossorigin&gt;</c> after an <c>&lt;img&gt;</c> without it for the same URL (or the other way round) shares
     /// its load and is not checked on its own. Loading per URL and CORS mode needs an image cache keyed by both.
     /// </summary>
-    private Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
+    private Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl, bool stylesOnly = false)
     {
         var urls = new Dictionary<Url, Element?>();
         var environment = ImageEnvironmentOf(document);
         foreach (var element in Elements(document))
         {
             // The img's source from its src, srcset, sizes and picture (#1290); it shows it once it has loaded.
-            if (element.LocalName == HtmlNames.Img && ResponsiveImages.Select(element, environment, baseUrl) is { } source)
+            if (!stylesOnly && element.LocalName == HtmlNames.Img && ResponsiveImages.Select(element, environment, baseUrl) is { } source)
             {
                 _page.Images.SetSource(element, source);
                 urls.TryAdd(source.Url, element);
             }
 
             // A video's poster is fetched no-cors with credentials (HTML §4.8.12): the video's crossorigin does not apply.
-            if (element.LocalName == HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } poster)
+            if (!stylesOnly && element.LocalName == HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } poster)
             {
                 urls.TryAdd(poster, null);
             }

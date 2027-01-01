@@ -873,16 +873,17 @@ internal sealed partial class DomBindings
 
 /// <summary>
 /// Window.prototype with the window's named properties (HTML 7.2.2.3): after its own members, the elements of the
-/// document by their id, looked up on every access (the document's id map), writable and configurable, as Chrome has them.
-/// Only ids: the names of embed, form, img and object elements are not looked up.
+/// document by their id, looked up on every access (the document's id map), writable and configurable, as Chrome has them,
+/// unless the prototype chain above has the name. Only ids: the names of embed, form, img and object elements are not looked up.
 /// </summary>
 internal sealed class WindowPrototype(Engine engine, Func<string, JsValue?> named) : ObjectInstance(engine)
 {
     public override PropertyDescriptor GetOwnProperty(JsValue property)
     {
         var own = base.GetOwnProperty(property);
+        // A name the prototype chain above has (addEventListener, toString) is not a named property (WebIDL 3.7.4.1).
         return own != PropertyDescriptor.Undefined || !property.IsString() || property.AsString() is not { Length: > 0 } name
-            || named(name) is not { } element
+            || Prototype?.HasProperty(property) == true || named(name) is not { } element
             ? own
             : new PropertyDescriptor(element, writable: true, enumerable: false, configurable: true);
     }

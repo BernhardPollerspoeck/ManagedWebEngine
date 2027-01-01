@@ -261,7 +261,7 @@ internal sealed partial class DomBindings
     }
 
     // adoptedStyleSheets of Document and ShadowRoot: a new array of the sheets, and the setter that checks and sets them;
-    // CssomRules.AdoptedStyleSheetsSource makes them an observable array (#1606).
+    // AdoptedStyleSheetsScript makes them an observable array (#1606).
     private void AdoptedStyleSheets(string interfaceName, Func<JsValue, Node> root)
     {
         Accessor(_prototypes[interfaceName], "adoptedStyleSheets", t =>
