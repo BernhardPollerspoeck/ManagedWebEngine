@@ -1,3 +1,4 @@
+using ManagedWebEngine.Css;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 
@@ -32,7 +33,7 @@ internal static class FormControlPainter
             Math.Max(0, borderBox.Height - box.Border.Top - box.Border.Bottom - box.Padding.Top - box.Padding.Bottom));
         if (kind == FormControlKind.Meter)
         {
-            PaintMeter(element, content, FormControls.HasWidgetLook(box.Style), items);
+            PaintMeter(element, content, FormControls.HasWidgetLook(box.Style), box.Style.Direction == Direction.Rtl, items);
             return;
         }
 
@@ -82,10 +83,10 @@ internal static class FormControlPainter
 
     /// <summary>
     /// The bar of a meter (HTML 4.10.14, 15.5.13): the track over the content box and the value's part of it from the start,
-    /// coloured by the gauge's region (optimum, suboptimal, even less good). With appearance: auto the rounded widget, with
+    /// coloured by the gauge's region (optimum, suboptimal, even less good); the value fills from the inline start. With appearance: auto the rounded widget, with
     /// none the flat bars of the meter's pseudo-elements.
     /// </summary>
-    private static void PaintMeter(Dom.Element element, Rect content, bool widget, List<DisplayItem> items)
+    private static void PaintMeter(Dom.Element element, Rect content, bool widget, bool rtl, List<DisplayItem> items)
     {
         if (content.Width <= 0 || content.Height <= 0)
         {
@@ -93,7 +94,8 @@ internal static class FormControlPainter
         }
 
         var (fraction, region) = MeterGauge(element);
-        var fill = new Rect(content.X, content.Y, content.Width * fraction, content.Height);
+        // The value fills from the start: from the right in a right-to-left meter.
+        var fill = new Rect(rtl ? content.X + content.Width * (1 - fraction) : content.X, content.Y, content.Width * fraction, content.Height);
         if (!widget)
         {
             items.Add(new FillRect(content, MeterPlainBar));
@@ -115,7 +117,8 @@ internal static class FormControlPainter
         items.Add(new FillRoundedRect(inner, innerRadii, MeterTrack));
         if (inner.Width * fraction > 0)
         {
-            items.Add(new FillRoundedRect(new Rect(inner.X, inner.Y, inner.Width * fraction, inner.Height), innerRadii,
+            var filled = inner.Width * fraction;
+            items.Add(new FillRoundedRect(new Rect(rtl ? inner.X + inner.Width - filled : inner.X, inner.Y, filled, inner.Height), innerRadii,
                 MeterWidgetValue[region]));
         }
     }
@@ -150,12 +153,9 @@ internal static class FormControlPainter
         return (max > min ? (float)((value - min) / (max - min)) : 0, region);
     }
 
-    // A floating-point attribute by the rules for parsing floating-point number values (no leading plus sign).
+    // A floating-point attribute by the rules for parsing floating-point number values, which allow no leading plus sign.
     private static double? MeterNumber(Dom.Element element, string attribute) =>
-        element.GetAttribute(attribute)?.Trim() is { Length: > 0 } text && text[0] != '+'
-            && double.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint
-                | System.Globalization.NumberStyles.AllowExponent, System.Globalization.CultureInfo.InvariantCulture, out var number)
-            && double.IsFinite(number)
+        element.GetAttribute(attribute)?.TrimStart() is { } text && !text.StartsWith('+') && Dom.FormValidation.TryNumber(text, out var number)
             ? number
             : null;
 

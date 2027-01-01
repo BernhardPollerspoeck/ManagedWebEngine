@@ -407,18 +407,18 @@ internal sealed partial class DomBindings
         });
         Method(prototype, "setRangeText", 1, (t, args) =>
         {
-            var state = SelectableState(This<Element>(t));
-            var replacement = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined);
+            var element = This<Element>(t);
             var ranged = args.Length > 2;
             try
             {
-                TextControlOperations.SetRangeText(state, replacement,
-                    ranged ? (uint)SelectionOffset(args, 1) : null, ranged ? (uint)SelectionOffset(args, 2) : null,
+                TextControlOperations.SetRangeText(element, () => InputValue(element).AsString(), args.Length,
+                    TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined),
+                    ranged ? TypeConverter.ToUint32(args[1]) : null, ranged ? TypeConverter.ToUint32(args[2]) : null,
                     args.Length > 3 && !args[3].IsUndefined() ? TypeConverter.ToString(args[3]) : "preserve");
             }
             catch (BindingError error)
             {
-                throw TypeError(error.Message);
+                throw error.ErrorName == "RangeError" ? new JavaScriptException((global::Jint.Native.Error.ErrorConstructor)Engine.Global.Get("RangeError"), error.Message) : TypeError(error.Message);
             }
 
             return JsValue.Undefined;
@@ -454,8 +454,7 @@ internal sealed partial class DomBindings
     // attributes and setSelectionRange do not apply to the email and number types (select() does).
     private static FormControlState? TextState(Element element, bool selectionAttributes)
     {
-        if (!FormValidation.IsTextControl(element)
-            || (selectionAttributes && element.LocalName == "input" && AttributeReflection.EnumeratedType(element, "text") is "email" or "number"))
+        if (!TextControlOperations.SelectionApplies(element, selectionAttributes))
         {
             return null;
         }
@@ -466,8 +465,7 @@ internal sealed partial class DomBindings
     }
 
     private static FormControlState SelectableState(Element element) =>
-        TextState(element, selectionAttributes: true)
-        ?? throw new DomException("InvalidStateError", $"The input element's type ('{AttributeReflection.EnumeratedType(element, "text")}') does not support selection.");
+        TextControlOperations.SelectableState(element, () => InputValue(element).AsString());
 
     private static int SelectionOffset(JsValue[] args, int index) =>
         (int)Math.Min(int.MaxValue, TypeConverter.ToUint32(args.Length > index ? args[index] : JsValue.Undefined));

@@ -333,6 +333,21 @@ public sealed class FormControlTests
         Assert.Equal(bars[0].Rect.Width / 2, bars[1].Rect.Width);
     }
 
+    [Fact]
+    public void A_right_to_left_meter_fills_from_the_right()
+    {
+        var page = new LayoutHarness();
+        Control(page, "meter", BareControlStyle with { Width = Px(80), Height = Px(16), Appearance = Appearance.None, Direction = Direction.Rtl },
+            ("value", "0.25"));
+
+        var items = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600)).Items;
+
+        var bars = items.OfType<FillRect>().Where(r => r.Rect.Height == 16).ToList();
+        Assert.Equal(2, bars.Count);
+        Assert.Equal(20, bars[1].Rect.Width);
+        Assert.Equal(bars[0].Rect.X + bars[0].Rect.Width, bars[1].Rect.X + bars[1].Rect.Width);
+    }
+
     private static Dom.Element Control(LayoutHarness page, string tag, ComputedStyle style, params (string Name, string Value)[] attributes) =>
         Control(page, tag, style, attributes, page.Body);
 

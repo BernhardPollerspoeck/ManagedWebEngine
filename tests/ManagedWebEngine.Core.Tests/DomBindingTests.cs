@@ -908,6 +908,7 @@ public sealed class DomBindingTests
             log(area.selectionStart, area.selectionEnd);
             try { input.setRangeText('z', 3, 1); } catch (e) { log(e.name); }
             try { input.setRangeText('z', 0, 1, 'sideways'); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 1); } catch (e) { log(e.name); }
             const mail = document.createElement('input');
             mail.type = 'email';
             try { mail.setRangeText('z'); } catch (e) { log(e.name); }
@@ -919,6 +920,7 @@ public sealed class DomBindingTests
             "0 1",
             "2 2",
             "IndexSizeError",
+            "TypeError",
             "TypeError",
             "InvalidStateError",
             "Habanero xyone 2",
