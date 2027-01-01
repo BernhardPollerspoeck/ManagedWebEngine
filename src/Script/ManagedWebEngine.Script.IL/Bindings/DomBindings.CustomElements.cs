@@ -270,7 +270,9 @@ internal sealed partial class DomBindings : ICustomElementReactions
             throw Operations.TypeError("Illegal constructor");
         }
 
-        if (definition.IsAutonomous ? localNames is not null : localNames is null || !localNames.Contains(definition.LocalName))
+        // A customized built-in element whose local name has no own interface (article, section, ...) is an HTMLElement's.
+        if (definition.IsAutonomous ? localNames is not null
+            : localNames is null ? _htmlInterfaceByLocalName.ContainsKey(definition.LocalName) : !localNames.Contains(definition.LocalName))
         {
             throw Operations.TypeError("Illegal constructor");
         }
