@@ -9,12 +9,13 @@ using ManagedWebEngine.Conformance.Wpt;
 // fails on a failing test.
 // Usage: ManagedWebEngine.Conformance.Wpt [--budget <seconds>] <wpt folder> <results folder> <baseline file> [directory prefix...]
 //    or: ManagedWebEngine.Conformance.Wpt [--budget <seconds>] --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]
+//    or: ManagedWebEngine.Conformance.Wpt --acid1 <acid1 folder> <results folder> <screenshots folder> [baseline file]
 //    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder> [baseline file]
 // Directory prefixes (e.g. css/css-masking/) run only the tests below them; the baseline file "-" compares with none.
 // --budget: once the step has run that many seconds it starts no further page (WptBudget, #1433).
 // Anywhere in the arguments (#1499): --gate compares each test (testharness: each subtest) with the baseline's list of passed
 // tests (<baseline>-passed.txt) and exits with 3 on a regression; --update-baseline writes that list and the count line;
-// --only <file> runs only the listed tests (pages). --engine il, first after these options, runs the pages on the own JavaScript engine. Acid2 takes --gate and --update-baseline with its baseline file.
+// --only <file> runs only the listed tests (pages). --engine il, first after these options, runs the pages on the own JavaScript engine. Acid1 and Acid2 take --gate and --update-baseline with their baseline file.
 const int Width = 800, Height = 600;
 (var gateOptions, args) = GateOptions.Take(args);
 (var budget, args) = WptBudget.Take(args);
@@ -41,16 +42,18 @@ if (args is ["--testharness", var harnessFolder, var harnessResults, var harness
         gateOptions);
 }
 
-if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots, .. var acid2Baseline] && acid2Baseline.Length <= 1)
+if (args is [("--acid1" or "--acid2") and var acidMode, var acidFolder, var acidResults, var acidScreenshots, .. var acidBaseline]
+    && acidBaseline.Length <= 1)
 {
-    return await Acid2.RunAsync(acid2Folder, acid2Results, acid2Screenshots, Width, Height, TimeSpan.FromSeconds(30),
-        acid2Baseline.Length == 1 ? acid2Baseline[0] : "-", gateOptions);
+    return await Acid.RunAsync(acidMode == "--acid1" ? AcidTest.Acid1 : AcidTest.Acid2, acidFolder, acidResults, acidScreenshots, Width, Height,
+        TimeSpan.FromSeconds(30), acidBaseline.Length == 1 ? acidBaseline[0] : "-", gateOptions);
 }
 
 if (args.Length < 3)
 {
     Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file> [directory prefix...]");
     Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]");
+    Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid1 <acid1 folder> <results folder> <screenshots folder> [baseline file]");
     Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder> [baseline file]");
     return 2;
 }
