@@ -14,7 +14,6 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 internal sealed class AnimationBindings
 {
     private readonly Realm _realm;
-    private readonly DomBindings _dom;
     private readonly ConditionalWeakTable<JsObject, IScriptAnimation> _animations = new();
     private readonly ConditionalWeakTable<IScriptAnimation, JsObject> _animationHandles = new();
     private readonly ConditionalWeakTable<JsObject, IScriptAnimationEffect> _effects = new();
@@ -23,12 +22,12 @@ internal sealed class AnimationBindings
     public AnimationBindings(Realm realm, DomBindings dom)
     {
         _realm = realm;
-        _dom = dom;
         var host = realm.Host;
         var native = new JsObject(realm.ObjectPrototype);
         void Set(string name, Func<object[], object> body) =>
             native.DefineOwn(name, new PropertySlot(new NativeFunction(realm, name, 0, (_, args) => body(args)), PropertyFlags.All));
 
+        Set("isElement", args => WebIdl.Arg(args, 0) is HostObject { Target: Element });
         Set("timelineTime", _ => host.AnimationTimelineTime is { } t ? t : null!);
         Set("effect", args => Guard(() =>
         {
@@ -172,8 +171,8 @@ internal sealed class AnimationBindings
 
     private static object Nullable(double? value) => value is { } v ? v : null!;
 
-    private Element? ElementOf(object value) =>
-        value is HostObject { Target: Element element } wrapper && wrapper.Bindings == _dom ? element : null;
+    // An element of any realm of the page (a same-origin iframe's too, #1640), as in Jint.
+    private static Element? ElementOf(object value) => value is HostObject { Target: Element element } ? element : null;
 
     private JsObject Handle(IScriptAnimation animation) => _animationHandles.GetValue(animation, a =>
     {

@@ -46,7 +46,8 @@ public static class AnimationScript
           };
           const element = (v, iface, member) => {
             if (v === null || v === undefined) return null;
-            if (!(v instanceof Element)) throw fail(iface, member, "parameter 1 is not of type 'Element'.");
+            // An element of any realm of the page (a same-origin iframe's too, #1640): the engine's check, not instanceof.
+            if (!native.isElement(v)) throw fail(iface, member, "parameter 1 is not of type 'Element'.");
             return v;
           };
 

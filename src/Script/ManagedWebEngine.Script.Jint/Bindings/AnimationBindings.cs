@@ -41,6 +41,7 @@ internal sealed class AnimationBindings
         var native = new JsObject(engine);
         void Set(string name, Func<JsValue[], JsValue> body) => native.Set(name, new ClrFunction(engine, name, (_, args) => body(args)));
 
+        Set("isElement", args => args.At(0) is NodeWrapper { Node: Element });
         Set("timelineTime", _ => host.AnimationTimelineTime is { } t ? t : JsValue.Null);
         Set("effect", args => Guard(() =>
         {
