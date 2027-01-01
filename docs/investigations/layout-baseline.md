@@ -226,7 +226,7 @@ branch). The host was busy (load average around 17 on the 2 cores during the run
 ### Real sites with Jint (`tests/real-sites.txt`)
 
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt <folder> --layout-metrics`; the run
-took 21 min (the busy host). Status: L loaded, T timed out. Style and layout ms over the page's lifetime; longest task: the
+took 6 min. Status: L loaded, T timed out. Style and layout ms over the page's lifetime; longest task: the
 longest of the page's lifetime and its split.
 
 | Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
