@@ -22,7 +22,13 @@ binary encoder and WAST script reader) and measured by the spec test runner of t
 
 Not vendored, as the ticket's scope excludes these proposals:
 
-- memory64 and 64-bit tables: every `*64.wast`, `memory64-imports.wast`, `table_copy_mixed.wast`.
+- memory64 and 64-bit tables: every `*64.wast` except `i64.wast` and `f64.wast` (those two are the core tests of the
+  `i64` and `f64` value types and use no 64-bit memory or table; they are vendored), that is `address64`, `align64`,
+  `binary_leb128_64`, `bulk64`, `call_indirect64`, `endianness64`, `float_memory64`, `load64`, `memory64`, `memory_copy64`,
+  `memory_fill64`, `memory_grow64`, `memory_init64`, `memory_redundancy64`, `memory_trap64` and the `table*64` files
+  (`table64`, `table_copy64`, `table_fill64`, `table_get64`, `table_grow64`, `table_init64`, `table_set64`,
+  `table_size64`), and `memory64-imports.wast`, `table_copy_mixed.wast`. A name ending in `64` alone decides nothing:
+  `simd_load64_lane.wast` and `simd_store64_lane.wast` (64-bit lanes in 32-bit memories) are vendored too.
 - multi-memory: `memory-multi.wast`, `simd_memory-multi.wast` and the files whose modules use more than one memory:
   `address0`, `address1`, `align0`, `binary0`, `data0`, `data1`, `data_drop0`, `exports0`, `float_exprs0`,
   `float_exprs1`, `float_memory0`, `imports0`-`imports4`, `instance`, `linking0`-`linking3`, `load0`-`load2`,

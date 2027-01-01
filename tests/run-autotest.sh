@@ -13,7 +13,7 @@
 #                          parser (test262 syntax, #1390).
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines; the
 #                          pages also on the own engine Script.IL against baseline-testharness-il.txt, #1473) and
-#                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
+#                          Acid1 and Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
 #                          pass count to update the baselines). Without it a full run takes no WPT step (#1564), and a
 #                          ticket branch only the WPT directories the changed paths touch (tests/test-scope.sh, #1282),
 #                          within a time budget of 60 s for the WPT steps together (#1433; the pages not reached are
@@ -221,7 +221,7 @@ trap on_stop TERM INT HUP
 
 # shellcheck source=tests/test-scope.sh
 source tests/test-scope.sh
-# --wpt-all: every WPT reftest and the default testharness.js pages against their baselines, and Acid2.
+# --wpt-all: every WPT reftest and the default testharness.js pages against their baselines, and Acid1 and Acid2.
 if [ "$wpt_all" -eq 1 ]; then
   run_wpt=1
   run_acid2=1
@@ -679,6 +679,19 @@ if [ "$soak_minutes" != 0 ] && [ "$both_engines" -eq 1 ]; then
   phase_end
 fi
 
+# Acid1 (#1602): test5526c.htm and reference.html (the W3C's reference rendering) of tests/data/acid/acid1, as Acid2 below;
+# it runs whenever Acid2 runs (run_acid2 of tests/test-scope.sh stands for both).
+acid1_status=skipped
+if [ "$run_acid2" -eq 1 ]; then
+  phase_begin "Acid1"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    "${gate_args[@]}" --acid1 tests/data/acid/acid1 "$results/acid1" "$results/screenshots/acid" \
+    tests/ManagedWebEngine.Conformance.Wpt/baseline-acid1.txt \
+    2>&1 | tee "$results/acid1.log"
+  acid1_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
 # report.md, never the exit code without --gate.
@@ -690,6 +703,21 @@ if [ "$run_acid2" -eq 1 ]; then
     tests/ManagedWebEngine.Conformance.Wpt/baseline-acid2.txt \
     2>&1 | tee "$results/acid2.log"
   acid2_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
+# Acid3 (#1603): test.html of tests/data/acid/acid3 from the WPT runner's local server, no network; the runner waits until
+# its 100 subtests ran (or 90 s passed) and reads the score and the failed subtests. It runs with Acid2 (the same scope:
+# tests/test-scope.sh). The line "Acid3: N of 100" and the failed subtests go into report.md, the final view to
+# <results>/screenshots/acid/acid3.png; never the exit code without --gate.
+acid3_status=skipped
+if [ "$run_acid2" -eq 1 ]; then
+  phase_begin "Acid3"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    "${gate_args[@]}" --acid3 tests/data/acid/acid3 "$results/acid3" "$results/screenshots/acid" \
+    tests/ManagedWebEngine.Conformance.Wpt/baseline-acid3.txt \
+    2>&1 | tee "$results/acid3.log"
+  acid3_status=${PIPESTATUS[0]}
   phase_end
 fi
 
@@ -791,7 +819,7 @@ phase_end
 gate_status=0
 if [ ${#gate_args[@]} -gt 0 ]; then
   for runner_status in "$html5lib_status" "$wpt_status" "$testharness_status" "$testharness_il_status" "$wasmspec_status" "$test262_status" \
-    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status" "$speedometer_status"; do
+    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid1_status" "$acid2_status" "$acid3_status" "$speedometer_status"; do
     if [ "$runner_status" = 3 ]; then gate_status=3; fi
   done
   if [ "$status" -eq 0 ] && [ "$gate_status" -ne 0 ]; then status=$gate_status; fi
@@ -883,7 +911,8 @@ gate_report_section() {
     "WPT testharness|wpt-testharness|$testharness_status" "WPT testharness (own engine)|wpt-testharness-il|$testharness_il_status"
     "WebAssembly spec|wasm-spec|$wasmspec_status" "test262|test262|$test262_status"
     "test262 syntax (own parser)|test262-parser|$test262_parser_status" "test262 (own engine)|test262-il|$test262_il_status"
-    "test262 intl402 (own engine)|test262-intl402|$test262_intl402_status" "Acid2|acid2|$acid2_status"
+    "test262 intl402 (own engine)|test262-intl402|$test262_intl402_status" "Acid1|acid1|$acid1_status" "Acid2|acid2|$acid2_status"
+    "Acid3|acid3|$acid3_status"
     "Speedometer 3|speedometer|$speedometer_status")
   echo "## Rückschritte"
   echo
@@ -1172,7 +1201,7 @@ report="$results/report.md"
   else
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
-    echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo left out; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo ran; fi); Acid2: $([ "$run_acid2" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
+    echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo left out; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo ran; fi); Acid1, Acid2 and Acid3: $([ "$run_acid2" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
     if [ "$build_headless" -eq 0 ]; then
       echo "Not built in this run (#1318): \`ManagedWebEngine.Host.Headless\` (and the engine projects only it needs): no step that runs and no selected test project needs it."
     fi
@@ -1363,10 +1392,30 @@ report="$results/report.md"
     fi
     echo
   done
-  if { [ "$acid2_status" = 0 ] || [ "$acid2_status" = 3 ]; } && [ -f "$results/acid2/report-section.md" ]; then
-    cat "$results/acid2/report-section.md"
-  elif [ "$acid2_status" = skipped ]; then
-    echo "## Acid2"
+  for acid_row in "Acid1|acid1|$acid1_status" "Acid2|acid2|$acid2_status"; do
+    IFS='|' read -r acid_name acid_folder acid_status <<< "$acid_row"
+    if { [ "$acid_status" = 0 ] || [ "$acid_status" = 3 ]; } && [ -f "$results/$acid_folder/report-section.md" ]; then
+      cat "$results/$acid_folder/report-section.md"
+    elif [ "$acid_status" = skipped ]; then
+      echo "## $acid_name"
+      echo
+      # The narrow run names both Acid steps "Acid2" in wpt_narrow_left_out (tests/test-scope.sh).
+      if [[ " ${wpt_narrow_left_out[*]} " == *" Acid2 "* ]]; then
+        echo "Left out in this narrow run (#1433), although the changed paths reach it: it runs in the review package's full run."
+      else
+        echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+      fi
+    else
+      echo "## $acid_name"
+      echo
+      echo "$acid_name did not run (exit code $acid_status). See \`$acid_folder.log\`."
+    fi
+    echo
+  done
+  if { [ "$acid3_status" = 0 ] || [ "$acid3_status" = 3 ]; } && [ -f "$results/acid3/report-section.md" ]; then
+    cat "$results/acid3/report-section.md"
+  elif [ "$acid3_status" = skipped ]; then
+    echo "## Acid3"
     echo
     if [[ " ${wpt_narrow_left_out[*]} " == *" Acid2 "* ]]; then
       echo "Left out in this narrow run (#1433), although the changed paths reach it: it runs in the review package's full run."
@@ -1374,9 +1423,9 @@ report="$results/report.md"
       echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
     fi
   else
-    echo "## Acid2"
+    echo "## Acid3"
     echo
-    echo "Acid2 did not run (exit code $acid2_status). See \`acid2.log\`."
+    echo "Acid3 did not run (exit code $acid3_status). See \`acid3.log\`."
   fi
   echo
   if [ "$history_status" -eq 0 ] && [ -f "$results/conformance-history/report-section.md" ]; then
@@ -1438,8 +1487,7 @@ report="$results/report.md"
     echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels) and \`WebGl2IntegrationTests\` (skipped: VAO draw, uniform buffer, instanced draw, multiple render targets, 3D texture sample, transform feedback capture): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` and \`getContext('webgl2')\` return null, also on the \`webgl\` and \`webgl2\` reference pages. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WebAssembly spec tests and Acid2 run here, the WPT reftests (with and without scripts) and testharness.js pages on a ticket branch only for the WPT directories the changed paths touch and in a full run only with \`--wpt-all\` (#1564; all reftests and the \`dom/events\` pages with \`--wpt-all\`, nightly); test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
-  echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
+  echo "Of the conformance suites html5lib tree-construction, the WebAssembly spec tests, Acid1, Acid2 and Acid3 run here, the WPT reftests (with and without scripts) and testharness.js pages on a ticket branch only for the WPT directories the changed paths touch and in a full run only with \`--wpt-all\` (#1564; all reftests and the \`dom/events\` pages with \`--wpt-all\`, nightly); test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly) (Acid3 since #1603)."
   echo
   echo "## Rendered reference pages"
   echo
