@@ -272,7 +272,7 @@ internal static partial class IntlLocales
         var candidate = BaseName(tag);
         while (true)
         {
-            if (Available.Value.Contains(candidate))
+            if (Available.Value.Contains(candidate) || IsScriptlessAlias(candidate))
             {
                 return candidate;
             }
@@ -290,6 +290,19 @@ internal static partial class IntlLocales
 
             candidate = candidate[..dash];
         }
+    }
+
+    /// <summary>
+    /// A language and region whose culture .NET lists only with its script (zh-TW as zh-Hant-TW, zh-CN as zh-Hans-CN,
+    /// sr-RS as sr-Cyrl-RS), but loads under the short name too, with that region's data (#1604).
+    /// </summary>
+    private static bool IsScriptlessAlias(string candidate)
+    {
+        var subtags = candidate.Split('-');
+        return subtags.Length == 2 && subtags[1].Length == 2
+            && Available.Value.Any(name => name.Split('-') is [var language, { Length: 4 }, var region]
+                && string.Equals(language, subtags[0], StringComparison.OrdinalIgnoreCase)
+                && string.Equals(region, subtags[1], StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The Unicode extension keywords of a tag (key to value, "true" for a key without one).</summary>
