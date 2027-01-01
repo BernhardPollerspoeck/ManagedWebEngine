@@ -331,8 +331,9 @@ workload, the first console error (the later workloads did not get their turn wi
 | React-Stockcharts-SVG | not run (5 min budget) | not run (5 min budget) |
 | Perf-Dashboard | not run (5 min budget) | not run (5 min budget) |
 
-Jint's "Property 'click' of object is not a function" is the runner's click on an element of the workload's frame, where the
-own engine stops earlier, at `console.assert` of the runner. A full run per engine with the nightly's budget (`tests/run-autotest.sh
+Jint's "Property 'click' of object is not a function" is the runner's click on an element of the workload's frame; on four of
+those workloads the own engine gets past the clicks and stops at `console.assert`, missing in its console, in the runner's
+`didFinishLastIteration`. A full run per engine with the nightly's budget (`tests/run-autotest.sh
 --speedometer --both-engines`) gives the workloads after TodoMVC-Preact.
 
 ### New benchmarks
