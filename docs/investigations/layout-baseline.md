@@ -304,38 +304,41 @@ style and layout about a third each (1.1, 1.1 and 0.6 s of 4.3 s).
 
 ### Speedometer
 
-A short run per engine, not the nightly's 45 minutes: `dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c
-Release -- tests/data/speedometer <folder> --total-minutes 5 --workload-seconds 30 --steps`, once more with `--engine il`.
-Neither engine finishes a workload (score: none, 0 of 20; Chromium 6.9 and 7.7 in the same runs). The first obstacle per
-workload, the first console error (the later workloads did not get their turn within the five minutes):
+Per engine all 20 workloads, each in a fresh page with 15 s instead of the nightly's 120 s (the obstacles come in the first
+seconds; with the nightly's budget the run takes 45 min per engine): `dotnet run --project
+tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer <folder> --total-minutes 8
+--workload-seconds 15 --steps`, once more with `--engine il`. Neither engine finishes a workload (score: none, 0 of 20;
+Chromium 7.9 and 7.8 in the same runs). The first obstacle per workload, the first console error of the engine's page:
 
 | Workload | Jint | Script.IL |
 |---|---|---|
-| TodoMVC-JavaScript-ES5 | timed out in 30.4 s: Uncaught TypeError: Property 'replaceChildren' of object is not a function | timed out in 30.4 s: Uncaught TypeError: element.replaceChildren is not a function |
-| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | timed out in 30.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.4 s: Uncaught (in promise) TypeError: console.assert is not a function |
-| TodoMVC-WebComponents | timed out in 30.5 s: Uncaught TypeError: Property 'importNode' of object is not a function | timed out in 30.4 s: Uncaught TypeError: document.importNode is not a function |
-| TodoMVC-React-Complex-DOM | timed out in 30.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.5 s: TypeError: Cannot read properties of undefined (reading 'history') (http://127.0.0.1:31700/resources/todomvc/architecture-examples/react-complex/dist/index.html#/home:0) |
-| TodoMVC-React-Redux | timed out in 30.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.5 s: Uncaught (in promise) TypeError: console.assert is not a function |
-| TodoMVC-Backbone | timed out in 30.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 30.4 s: Uncaught TypeError: r.document.open is not a function |
-| TodoMVC-Angular-Complex-DOM | timed out in 30.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.5 s: Uncaught (in promise) TypeError: console.assert is not a function |
-| TodoMVC-Vue | timed out in 30.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.4 s: Uncaught ReferenceError: SVGElement is not defined |
-| TodoMVC-jQuery | timed out in 30.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 30.4 s: Uncaught TypeError: c.open is not a function |
-| TodoMVC-Preact-Complex-DOM | timed out in 10.0 s | timed out in 10.6 s: Uncaught (in promise) TypeError: console.assert is not a function |
-| TodoMVC-Svelte-Complex-DOM | not run (5 min budget) | not run (5 min budget) |
-| TodoMVC-Lit-Complex-DOM | not run (5 min budget) | not run (5 min budget) |
-| NewsSite-Next | not run (5 min budget) | not run (5 min budget) |
-| NewsSite-Nuxt | not run (5 min budget) | not run (5 min budget) |
-| Editor-CodeMirror | not run (5 min budget) | not run (5 min budget) |
-| Editor-TipTap | not run (5 min budget) | not run (5 min budget) |
-| Charts-observable-plot | not run (5 min budget) | not run (5 min budget) |
-| Charts-chartjs | not run (5 min budget) | not run (5 min budget) |
-| React-Stockcharts-SVG | not run (5 min budget) | not run (5 min budget) |
-| Perf-Dashboard | not run (5 min budget) | not run (5 min budget) |
+| TodoMVC-JavaScript-ES5 | timed out in 15.4 s: Uncaught TypeError: Property 'replaceChildren' of object is not a function | timed out in 15.4 s: Uncaught TypeError: element.replaceChildren is not a function |
+| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-WebComponents | timed out in 15.5 s: Uncaught TypeError: Property 'importNode' of object is not a function | timed out in 15.4 s: Uncaught TypeError: document.importNode is not a function |
+| TodoMVC-React-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: TypeError: Cannot read properties of undefined (reading 'history') |
+| TodoMVC-React-Redux | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Backbone | timed out in 15.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 15.4 s: Uncaught TypeError: r.document.open is not a function |
+| TodoMVC-Angular-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: no console error |
+| TodoMVC-Vue | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught ReferenceError: SVGElement is not defined |
+| TodoMVC-jQuery | timed out in 15.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 15.5 s: Uncaught TypeError: c.open is not a function |
+| TodoMVC-Preact-Complex-DOM | timed out in 15.4 s: The script ran longer than the time limit and was stopped. | timed out in 15.6 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Svelte-Complex-DOM | timed out in 15.4 s: Uncaught TypeError: Property 'initCustomEvent' of object is not a function | timed out in 15.6 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Lit-Complex-DOM | timed out in 15.5 s: Uncaught TypeError: Cannot read properties of null (reading 'shadowRoot') | timed out in 15.5 s: Uncaught (in promise) TypeError: expression.importNode is not a function |
+| NewsSite-Next | timed out in 15.4 s: an error without message in React's framework chunk, at o | timed out in 15.6 s: SyntaxError: Failed to execute 'measure' on 'Performance': The mark 'navigationStart' does not exist. |
+| NewsSite-Nuxt | timed out in 15.4 s: no console error | timed out in 15.4 s: [nuxt] error caught during app initialization ReferenceError: SVGElement is not defined |
+| Editor-CodeMirror | timed out in 15.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: Uncaught TypeError: this.dom.ownerDocument.hasFocus is not a function |
+| Editor-TipTap | timed out in 15.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught TypeError: view.root.elementFromPoint is not a function |
+| Charts-observable-plot | timed out in 15.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| Charts-chartjs | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.5 s: Uncaught TypeError: Cannot read properties of undefined (reading 'getComputedStyle') |
+| React-Stockcharts-SVG | timed out in 15.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 15.4 s: TypeError: Cannot read properties of undefined (reading 'length') |
+| Perf-Dashboard | timed out in 15.4 s: no console error | timed out in 15.5 s: no console error |
 
-Jint's "Property 'click' of object is not a function" is the runner's click on an element of the workload's frame; on four of
-those workloads the own engine gets past the clicks and stops at `console.assert`, missing in its console, in the runner's
-`didFinishLastIteration`. A full run per engine with the nightly's budget (`tests/run-autotest.sh
---speedometer --both-engines`) gives the workloads after TodoMVC-Preact.
+Jint stops on 10 of the 20 workloads at the same place: "Property 'click' of object is not a function", the runner's click
+on an element of the workload's frame (`benchmark-runner.mjs`). Script.IL gets past those clicks and stops at what the own
+engine still lacks: `console.assert` in the runner's `didFinishLastIteration` (five workloads), `SVGElement`,
+`document.importNode`, `document.open`, `replaceChildren`, `hasFocus`, `elementFromPoint`, a `performance.measure` with the
+navigationStart mark. Both share `replaceChildren` (TodoMVC-JavaScript-ES5), `importNode` (WebComponents) and `open`
+(Backbone, jQuery).
 
 ### New benchmarks
 
