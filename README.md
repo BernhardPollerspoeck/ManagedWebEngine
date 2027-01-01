@@ -219,6 +219,7 @@ Snapshot of the committed baselines as of 2026-12-30:
 | [test262](tests/data/test262) intl402 (own engine): `intl402` against the own engine's Intl on .NET globalization (198 tests skipped by feature: Intl.DurationFormat, Intl.Locale info, and what the skeleton lacks; Temporal runs since #1472, its non-ISO calendars and intl402 formatting fail; `Segmenter` 75 of 77, `supportedValuesOf` 9 of 25, the rest needs regular expressions, the era and monthCode calendars or more than the 10 s limit) | **1094 of 3207** (34.1 %) | nightly only |
 | [WebAssembly spec tests](tests/data/wasm-spec) (core 3.0 with SIMD, exceptions, GC and tail calls; threads) | **52678 of 52737** assertions (99.9 %) | every run |
 | [Acid2](tests/data/acid/acid2) | **passed** (0 of 480000 pixels differ, Acid2 step of 2026-12-21, #1483; 7272 before #1483, 288047 before #1332) | every run |
+| [Acid3](tests/data/acid/acid3) | **36 of 100** subtests (Acid3 step of 2027-01-01, #1603, on Jint; the failed subtests, grouped by cause, in [tests/data/acid/acid3/README.md](tests/data/acid/acid3/README.md), section "Current state") | every run |
 
 Acid2 as the engine renders it now (left, `docs/images/acid2.png`, written by `tests/update-readme-images.sh`) and the
 reference rendering (right), pixel for pixel the same. What was fixed for it, part by part of the face, is in
@@ -252,7 +253,7 @@ Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open
 - **Internationalization:** vertical writing modes inside a vertical parent and for flexbox, grid and tables; vertical text selection, caret and scrolling from the right; `text-combine-upright` and ruby.
 - **DevTools and agents:** the Performance and Memory tabs of F12, the engine rendering the Chrome DevTools frontend itself; per-domain permissions and confirmation before actions for agents.
 - **Built in natively:** an ad blocker and a password manager (no WebExtensions API).
-- **More conformance:** Acid1 and Acid3, Speedometer, JetStream and MotionMark.
+- **More conformance:** Acid1, the failed Acid3 subtests, Speedometer, JetStream and MotionMark.
 
 ## Contributing
 

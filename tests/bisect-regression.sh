@@ -51,6 +51,8 @@ if [ "${1:-}" = "--step" ]; then
       args=(--gate --only "$only" --engine il --intl402 tests/data/test262 "$out" "$baseline") ;;
     acid2) project=tests/ManagedWebEngine.Conformance.Wpt
       args=(--gate --acid2 tests/data/acid/acid2 "$out" "$out/shots" "$baseline") ;;
+    acid3) project=tests/ManagedWebEngine.Conformance.Wpt
+      args=(--gate --acid3 tests/data/acid/acid3 "$out" "$out/shots" "$baseline") ;;
     speedometer) project=tests/ManagedWebEngine.Benchmarks.Speedometer
       args=(tests/data/speedometer "$out" --gate --baseline "$out/bisect-passed.txt")
       while IFS= read -r workload; do [ -n "$workload" ] && args+=(--workload "$workload"); done < "$only" ;;
@@ -100,6 +102,7 @@ suites=("html5lib|html5lib|tests/ManagedWebEngine.Conformance.Html5Lib/baseline-
   "test262-il|test262 (own engine)|tests/ManagedWebEngine.Conformance.Test262/baseline-il-passed.txt"
   "test262-intl402|test262 intl402 (own engine)|tests/ManagedWebEngine.Conformance.Test262/baseline-intl402-passed.txt"
   "acid2|Acid2|tests/ManagedWebEngine.Conformance.Wpt/baseline-acid2-passed.txt"
+  "acid3|Acid3|tests/ManagedWebEngine.Conformance.Wpt/baseline-acid3-passed.txt"
   "speedometer|Speedometer 3|")
 affected=()
 for row in "${suites[@]}"; do

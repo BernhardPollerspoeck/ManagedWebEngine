@@ -1,0 +1,17 @@
+# The response headers of the files whose upstream response the WPT runner's local server (StaticFileServer) cannot derive
+# from the file name: one line per header, "<file name><TAB><header>: <value>"; "Status: <code>" sets the status code.
+# Copied from the responses of http://acid3.acidtests.org/ of 2027-01-01. Empty lines and lines starting with # are ignored.
+empty.css	Content-Type: text/html; charset=utf-8
+empty.html	Content-Type: text/html; charset=utf-8
+empty.txt	Content-Type: text/plain; charset=utf-8
+empty.xml	Content-Type: application/xml;charset=utf-8
+font.ttf	Content-Type: application/x-truetype-font
+reference.html	Content-Type: text/html; charset=utf-8
+support-a.png	Status: 404
+support-a.png	Content-Type: image/png
+support-b.png	Content-Type: text/html; charset=utf-8
+svg.xml	Content-Type: image/svg+xml
+test.html	Content-Type: text/html; charset=utf-8
+xhtml.1	Content-Type: text/xml
+xhtml.2	Content-Type: text/xml
+xhtml.3	Content-Type: text/xml
