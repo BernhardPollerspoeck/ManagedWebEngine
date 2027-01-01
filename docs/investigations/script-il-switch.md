@@ -102,3 +102,78 @@ Script.IL is worse in 7 directories, so the criterion "in no directory worse tha
 | custom-elements/form-associated/* | | | `ElementInternals.setFormValue(null)`: Illegal invocation; form association by the parser |
 | shadow-dom/untriaged/* | | | `Selection.addRange` rejects a Range; `label.for`; a shadow tree's document accessors; `assert_equals is not defined` in the pages' frames |
 | webaudio/the-audio-api (3 pages) | | timeouts | too slow for the 10 s |
+
+### c2 (01.01.2027, `142a06513`)
+
+Jint: WPT testharness: 19643 of 38127 subtests passed, 1138 pages, 145 timed out, 82 harness errors, 0 not reached within the budget, 898 s
+
+Script.IL: WPT testharness (own engine): 12503 of 30759 subtests passed, 1138 pages, 65 timed out, 96 harness errors, 0 not reached within the budget, 1053 s
+
+| Directory | Pages | Jint passed | Script.IL passed | Script.IL − Jint |
+|---|---:|---:|---:|---:|
+| FileAPI | 8 | 8 of 18 | 8 of 18 | 0 |
+| FileAPI/BlobURL | 6 | 1 of 19 | 1 of 19 | 0 |
+| FileAPI/FileReader | 5 | 1 of 5 | 1 of 5 | 0 |
+| FileAPI/blob | 14 | 283 of 329 | 285 of 329 | 2 |
+| FileAPI/file | 15 | 74 of 207 | 74 of 207 | 0 |
+| FileAPI/filelist-section | 3 | 7 of 9 | 0 of 3 | -7 **worse** |
+| FileAPI/reading-data-section | 16 | 39 of 54 | 39 of 54 | 0 |
+| FileAPI/url | 9 | 19 of 57 | 11 of 39 | -8 **worse** |
+| WebCryptoAPI | 9 | 45 of 79 | 45 of 67 | 0 |
+| WebCryptoAPI/derive_bits_keys | 19 | 7375 of 7396 | 76 of 105 | -7299 **worse** |
+| WebCryptoAPI/digest | 1 | 104 of 116 | 104 of 116 | 0 |
+| WebCryptoAPI/encrypt_decrypt | 6 | 404 of 893 | 644 of 893 | 240 |
+| WebCryptoAPI/generateKey | 46 | 3106 of 4390 | 3119 of 4374 | 13 |
+| WebCryptoAPI/import_export | 12 | 3040 of 5319 | 3040 of 5319 | 0 |
+| WebCryptoAPI/modern-algos | 41 | 2 of 6869 | 2 of 6869 | 0 |
+| WebCryptoAPI/secure-curves | 14 | 18 of 1851 | 18 of 1851 | 0 |
+| WebCryptoAPI/serialization | 12 | 32 of 36 | 32 of 36 | 0 |
+| WebCryptoAPI/sign_verify | 6 | 498 of 634 | 498 of 634 | 0 |
+| WebCryptoAPI/wrapKey_unwrapKey | 2 | 124 of 242 | 124 of 242 | 0 |
+| fullscreen/api | 57 | 91 of 161 | 93 of 161 | 2 |
+| fullscreen/model | 12 | 0 of 12 | 0 of 12 | 0 |
+| fullscreen/rendering | 8 | 1 of 10 | 1 of 10 | 0 |
+| intersection-observer | 109 | 90 of 222 | 83 of 212 | -7 **worse** |
+| intersection-observer/v2 | 44 | 20 of 82 | 20 of 82 | 0 |
+| mediacapture-streams | 59 | 50 of 215 | 50 of 215 | 0 |
+| selection | 111 | 64 of 318 | 27 of 289 | -37 **worse** |
+| selection/anonymous | 3 | 11 of 13 | 11 of 13 | 0 |
+| selection/bidi | 2 | 0 of 56 | 0 of 56 | 0 |
+| selection/caret | 4 | 2 of 13 | 2 of 13 | 0 |
+| selection/contenteditable | 4 | 0 of 24 | 0 of 24 | 0 |
+| selection/shadow-dom | 2 | 13 of 25 | 13 of 25 | 0 |
+| selection/textcontrols | 9 | 1 of 10 | 1 of 10 | 0 |
+| streams | 5 | 18 of 52 | 18 of 52 | 0 |
+| streams/piping | 13 | 227 of 230 | 227 of 230 | 0 |
+| streams/readable-byte-streams | 10 | 233 of 248 | 233 of 248 | 0 |
+| streams/readable-streams | 17 | 336 of 356 | 337 of 356 | 1 |
+| streams/transferable | 12 | 45 of 68 | 11 of 85 | -34 **worse** |
+| streams/transform-streams | 11 | 130 of 133 | 130 of 133 | 0 |
+| streams/writable-streams | 15 | 191 of 191 | 191 of 191 | 0 |
+| wasm/jsapi | 46 | 792 of 1080 | 793 of 1079 | 1 |
+| wasm/webapi | 15 | 224 of 258 | 224 of 258 | 0 |
+| web-animations | 1 | 0 of 1 | 0 of 1 | 0 |
+| web-animations/animation-model | 24 | 849 of 2811 | 848 of 2811 | -1 **worse** |
+| web-animations/interfaces | 42 | 480 of 832 | 477 of 832 | -3 **worse** |
+| web-animations/responsive | 40 | 32 of 99 | 32 of 99 | 0 |
+| web-animations/timing-model | 28 | 324 of 403 | 326 of 403 | 2 |
+| webcodecs | 191 | 239 of 1681 | 234 of 1679 | -5 **worse** |
+| **Total** | 1138 | 19643 of 38127 | 12503 of 30759 | -7140 **worse** |
+
+Script.IL is worse in 9 directories. The pages behind it:
+
+| Page | Jint | Script.IL | What Script.IL lacks |
+|---|---|---|---|
+| WebCryptoAPI/derive_bits_keys (pbkdf2, hkdf: 8 pages of up to 1001 subtests), generateKey (3 pages), encrypt_decrypt/aes_gcm_256_iv | 7375 and more | timeouts (no result within 10 s) | too slow for the runner's 10 s on pages with many promise subtests |
+| selection/deleteFromDocument-HTMLDetails.html, selection-range-after-textcontrol-removed.html | 30 of 30, 2 of 2 | error, 0 of 2 | `test_driver` of the page's window; `select()` of text controls |
+| streams/transferable/* | 45 of 68 | 11 of 85 | transferring streams and message ports with `postMessage` ("Only distinct ArrayBuffers…", `.ports`) |
+| FileAPI/filelist-section/filelist.html, FileAPI/url/sandboxed-iframe.html | 7 of 7, 4 of 9 | error (Illegal invocation), timeout | `FileList` of an input; blob URLs in a sandboxed frame |
+| webcodecs (videoFrame-copyTo-opaque-swizzle, videoFrame-canvasImageSource) | | | a timeout; `requestVideoFrameCallback` |
+| intersection-observer, web-animations (getAnimations of same-origin frames) | | | single subtests |
+
+## Result so far
+
+Chunks c1 and c2 (2362 of the vendored testharness.js pages) already show Script.IL behind Jint in 16 directories, far more
+than "narrowly" (shadow-dom/declarative −2938 subtests, WebCryptoAPI/derive_bits_keys −7299, both mostly timeouts of pages
+with thousands of subtests). Per the ticket the default stays Jint; the WIP commit of the prepared switch is reverted.
+Chunks c3 to c6, the acceptance check and the 45 minute soak run are not measured yet.
