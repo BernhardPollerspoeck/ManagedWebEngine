@@ -32,6 +32,33 @@ internal sealed partial class Page
         _needsFrame = true;
     }
 
+    /// <summary>
+    /// Styles the document of <paramref name="context"/> now if its styles are dirty (getComputedStyle, #1620), without a
+    /// layout; the next rendering update lays it out. A nested document that has no viewport yet is laid out with the page.
+    /// </summary>
+    internal void UpdateStyleNow(BrowsingContext context)
+    {
+        if (context.Document is not { } document || Width <= 0 || Height <= 0 || !RenderingPipeline.NeedsStyleUpdate(document))
+        {
+            return;
+        }
+
+        var viewport = context.IsTop ? Viewport : context.Viewport;
+        if (viewport.Width <= 0 || viewport.Height <= 0)
+        {
+            UpdateLayoutNow();
+            return;
+        }
+
+        _styleTime += context.Pipeline.UpdateStyle(document, viewport, DeviceScale, context.Animations);
+        _needsFrame = true;
+        if (context.Pipeline.HasQueryContainers(document))
+        {
+            // The styles in a query container depend on its size: the layout styles them with it (as Chrome does).
+            UpdateLayoutNow();
+        }
+    }
+
     /// <summary>The host's history now has <paramref name="length"/> entries.</summary>
     public void SetHistoryLength(int length) => HistoryLength = Math.Max(1, length);
 
