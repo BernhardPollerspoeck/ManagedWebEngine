@@ -405,6 +405,24 @@ internal sealed partial class DomBindings
                 args.Length > 2 && !args[2].IsUndefined() ? TypeConverter.ToString(args[2]) : null);
             return JsValue.Undefined;
         });
+        Method(prototype, "setRangeText", 1, (t, args) =>
+        {
+            var state = SelectableState(This<Element>(t));
+            var replacement = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined);
+            var ranged = args.Length > 2;
+            try
+            {
+                TextControlOperations.SetRangeText(state, replacement,
+                    ranged ? (uint)SelectionOffset(args, 1) : null, ranged ? (uint)SelectionOffset(args, 2) : null,
+                    args.Length > 3 && !args[3].IsUndefined() ? TypeConverter.ToString(args[3]) : "preserve");
+            }
+            catch (BindingError error)
+            {
+                throw TypeError(error.Message);
+            }
+
+            return JsValue.Undefined;
+        });
         Accessor(prototype, "selectionStart",
             t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(HiddenOffset(state, state.SelectionStart)) : JsValue.Null,
             (t, value) =>

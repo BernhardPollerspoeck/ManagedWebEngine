@@ -277,8 +277,28 @@ internal sealed partial class DomBindings
                 }
             }
 
+            if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")
+            {
+                members.Add(new OperationMember("setRangeText", 1, (self, args) => Guard(() =>
+                {
+                    var ranged = args.Length > 2;
+                    TextControlOperations.SetRangeText(SelectableState(This<Element>(self)), WebIdl.DomString(WebIdl.Arg(args, 0)),
+                        ranged ? UnsignedLong(args[1]) : null, ranged ? UnsignedLong(args[2]) : null,
+                        args.Length > 3 && args[3] is not Undefined ? WebIdl.DomString(args[3]) : "preserve");
+                    return Undefined.Value;
+                })));
+            }
+
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);
         }
+
+        // The form control state of a text control the selection API applies to (not the email and number inputs), created from
+        // its value, as Jint's.
+        static FormControlState SelectableState(Element element) =>
+            !FormValidation.IsTextControl(element)
+            || element.LocalName == "input" && AttributeReflection.EnumeratedType(element, "text") is "email" or "number"
+                ? throw new DomException("InvalidStateError", $"The input element's type ('{AttributeReflection.EnumeratedType(element, "text")}') does not support selection.")
+                : element.GetOrCreateFormState(element.LocalName == "textarea" ? element.TextContent ?? string.Empty : element.GetAttribute("value") ?? string.Empty);
 
         // One interface for element.style and getComputedStyle (CSSOM 6.7): a declaration block, or a computed style, which is
         // read-only (#1493: two interfaces of the same name left the computed style with the block's prototype).
