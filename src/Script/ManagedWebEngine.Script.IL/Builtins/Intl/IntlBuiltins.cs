@@ -388,8 +388,32 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("RangeError", "Invalid number range: NaN"));
         }
 
-        return f.RangeParts(NumberParts(f, x), NumberParts(f, y));
+        // The ends of a range take the plural form "other" (CLDR's pluralRanges in the languages of the own tables: "1–3 Stunden");
+        // the same number at both ends is one number with its own plural form ("≈1 Stunde").
+        List<Part> startParts, endParts;
+        f.RangePlural = true;
+        try
+        {
+            (startParts, endParts) = (NumberParts(f, x), NumberParts(f, y));
+        }
+        finally
+        {
+            f.RangePlural = false;
+        }
+
+        if (string.Concat(startParts.Select(p => p.Value)) == string.Concat(endParts.Select(p => p.Value)))
+        {
+            startParts = endParts = NumberParts(f, x);
+        }
+
+        return f.RangeParts(startParts, endParts);
     }
+
+    /// <summary>
+    /// The largest decimal exponent a string keeps its exact digits up to; beyond it the string is its Number (∞ or 0) as
+    /// before, so a short string such as "1e1500000000" cannot make the formatter write a billion digits.
+    /// </summary>
+    private const int MaxExactExponent = 1000;
 
     private static double ToIntlNumber(object value) => ToNumber(ToPrimitive(value, "number"));
 
@@ -403,10 +427,13 @@ internal sealed partial class Realm
         var x = primitive is BigInteger big ? (double)big : ToNumber(primitive);
         var exact = f.Notation == "standard" && f.Style != "percent";
         // The exact digits also of a value beyond the double's range (10n ** 400n, "1e400"): the formatter takes them, not ∞.
+        // A BigInt's digits are as many as the page already holds; a string's exponent is limited (MaxExactExponent).
         f.ExactValue = primitive switch
         {
             BigInteger b when exact => BigInteger.Abs(b).ToString(CultureInfo.InvariantCulture),
-            string s when exact && DecimalLiteral().Match(s) is { Success: true } m => m.Groups[1].Value.ToUpperInvariant(),
+            string s when exact && DecimalLiteral().Match(s) is { Success: true } m
+                && (!m.Groups[2].Success || (int.TryParse(m.Groups[2].Value, CultureInfo.InvariantCulture, out var e) && Math.Abs(e) <= MaxExactExponent))
+                => m.Groups[1].Value.ToUpperInvariant(),
             _ => null,
         };
         try
@@ -419,7 +446,7 @@ internal sealed partial class Realm
         }
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*[+-]?((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*[+-]?((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?)\s*$")]
     private static partial System.Text.RegularExpressions.Regex DecimalLiteral();
 
     private JsArray PartsArray(List<Part> parts, string? unit)

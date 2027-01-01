@@ -41,6 +41,9 @@ internal sealed class NumberFormatter
     /// <summary>The exact decimal value to format instead of the double's digits (DurationFormat's seconds with their fraction, #1588).</summary>
     public string? ExactValue;
 
+    /// <summary>While the ends of a range are formatted: they take the plural form "other", not the singular (formatRange).</summary>
+    public bool RangePlural;
+
     /// <summary>The rounding type: "fractionDigits", "significantDigits", "morePrecision" or "lessPrecision".</summary>
     public string RoundingType = "fractionDigits";
 
@@ -465,24 +468,29 @@ internal sealed class NumberFormatter
             return [new Part("approximatelySign", approximately, "shared"), .. start.Select(p => p with { Source = "shared" })];
         }
 
-        static bool IsNumber(Part p) => p.Type is "integer" or "group" or "decimal" or "fraction" or "nan" or "infinity" or "compact"
+        // The compact affix belongs to the pattern (ICU's middle modifier), not to the number: "3K – 5K", "3–5 Mio.".
+        static bool IsNumber(Part p) => p.Type is "integer" or "group" or "decimal" or "fraction" or "nan" or "infinity"
             or "exponentSeparator" or "exponentMinusSign" or "exponentInteger";
 
-        // ICU's modifiers: the outer one is the unit with the space beside it, the middle one the rest of the affixes (sign,
-        // currency, percent, the accounting parentheses). The unit before the number comes first, the one after it last.
-        static Sides Split(List<Part> parts)
+        // ICU's modifiers: the outer one is the unit (or the currency's long name) with the space beside it, the middle one the
+        // rest of the affixes (sign, currency symbol, percent, compact, the accounting parentheses). The unit before the number
+        // comes first, the one after it last. Both ends take the plural form "other" (RangePlural), so the same unit has the
+        // same text at both ends, as ICU treats unit patterns that differ only in their plural form as the same.
+        var longCurrency = Style == "currency" && CurrencyDisplay == "name";
+        bool IsOuter(Part p) => p.Type == "unit" || (longCurrency && p.Type == "currency");
+        Sides Split(List<Part> parts)
         {
             var first = parts.FindIndex(IsNumber);
             var last = parts.FindLastIndex(IsNumber);
             var prefix = parts[..first];
             var suffix = parts[(last + 1)..];
-            var outerPrefixEnd = prefix.FindLastIndex(p => p.Type == "unit") + 1;
+            var outerPrefixEnd = prefix.FindLastIndex(IsOuter) + 1;
             if (outerPrefixEnd > 0 && outerPrefixEnd < prefix.Count && prefix[outerPrefixEnd].Type == "literal")
             {
                 outerPrefixEnd++;
             }
 
-            var outerSuffixStart = suffix.FindIndex(p => p.Type == "unit");
+            var outerSuffixStart = suffix.FindIndex(IsOuter);
             if (outerSuffixStart < 0)
             {
                 outerSuffixStart = suffix.Count;
@@ -819,12 +827,20 @@ internal sealed class NumberFormatter
         parts.AddRange(Affix(pattern[(at + 3)..]));
     }
 
+    /// <summary>
+    /// Whether the number as shown is exactly one, the singular of the unit names: the rounded digits (1.2 with no fraction
+    /// digits shows 1), not the raw value; never in a range (<see cref="RangePlural"/>).
+    /// </summary>
+    private bool ShowsOne(List<Part> number) => !RangePlural
+        && string.Concat(number.Where(p => p.Type == "integer").Select(p => p.Value)) == Transliterate("1")
+        && !number.Any(p => p.Type is "fraction" or "exponentInteger" or "compact");
+
     private void AddUnit(List<Part> parts, List<Part> number, double x)
     {
         var unit = Unit!;
         if (LocalUnits.TryGetValue((DataKey, unit), out var local))
         {
-            var singular = Math.Abs(x) == 1 && !number.Any(p => p.Type == "fraction");
+            var singular = ShowsOne(number);
             AddUnitPattern(parts, number, UnitDisplay switch
             {
                 "narrow" => local.Narrow,
@@ -836,7 +852,7 @@ internal sealed class NumberFormatter
 
         var per = unit.IndexOf("-per-", StringComparison.Ordinal);
         var (first, second) = per > 0 ? (unit[..per], unit[(per + 5)..]) : (unit, (string?)null);
-        var one = Math.Abs(x) == 1 && Language == "en" && !number.Any(p => p.Type == "fraction");
+        var one = Language == "en" && ShowsOne(number);
         var names = Units[first];
         string text;
         var space = " ";

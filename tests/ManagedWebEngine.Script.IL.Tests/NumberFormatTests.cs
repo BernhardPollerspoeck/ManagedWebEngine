@@ -1,6 +1,6 @@
 namespace ManagedWebEngine.Script.IL.Tests;
 
-/// <summary>The cases of Intl.NumberFormat that test262 intl402 found and #1604 corrected, in de-AT, en-US and ja-JP.</summary>
+/// <summary>The cases of Intl.NumberFormat that test262 intl402 found and #1604 corrected, in de-AT, en-US and ja-JP, and the own tables' ko-KR, zh-TW and en-IN.</summary>
 public sealed class NumberFormatTests
 {
     private readonly TestHost _host = new();
@@ -66,6 +66,11 @@ public sealed class NumberFormatTests
               try { Intl.NumberFormat.call(target, locale); } catch (e) { console.log(e.name); }
               // A BigInt beyond the double's range keeps its digits.
               console.log(new Intl.NumberFormat(locale, { useGrouping: false }).format(10n ** 400n).length);
+              // A string's exponent keeps its exact digits up to 1000; beyond it the string is its Number, as before.
+              console.log(new Intl.NumberFormat(locale, { useGrouping: false }).format('1e1000').length, new Intl.NumberFormat(locale).format('1e1500000000'),
+                new Intl.NumberFormat(locale).format('1e99999999999'), new Intl.NumberFormat(locale).formatRange('1e1500000000', '2e1500000000'));
+              // The singular follows the shown, rounded value.
+              console.log(new Intl.NumberFormat(locale, { style: 'unit', unit: 'hour', unitDisplay: 'long', maximumFractionDigits: 0 }).format(1.2));
             });
             """);
         Assert.Equal("""
@@ -77,6 +82,8 @@ public sealed class NumberFormatTests
             [object Intl.NumberFormat]
             TypeError
             401
+            1001 ∞ ∞ ≈∞
+            1 Stunde
             en-US
             TypeError
             RangeError
@@ -85,6 +92,8 @@ public sealed class NumberFormatTests
             [object Intl.NumberFormat]
             TypeError
             401
+            1001 ∞ ∞ ~∞
+            1 hour
             ja-JP
             TypeError
             RangeError
@@ -93,6 +102,8 @@ public sealed class NumberFormatTests
             [object Intl.NumberFormat]
             TypeError
             401
+            1001 ∞ ∞ 約∞
+            1 時間
             """.ReplaceLineEndings("\n"), output);
     }
 
@@ -159,7 +170,11 @@ public sealed class NumberFormatTests
             var km = function (options) { return new Intl.NumberFormat('en-US', Object.assign({ style: 'unit', unit: 'kilometer' }, options)); };
             console.log(celsius.formatRange(-10, -5), '|', km({ signDisplay: 'always' }).formatRange(3, 5), '|', km({ unitDisplay: 'narrow' }).formatRange(3, 5), '|', km({}).formatRange(-3, 5));
             console.log(parts(celsius.formatRangeToParts(-10, -5)));
-            console.log(new Intl.NumberFormat('de-AT', { style: 'unit', unit: 'hour', unitDisplay: 'long' }).formatRange(1, 3));
+            // The unit is shared with the range's plural form "other", the same number keeps its own; compact is a middle affix.
+            var hours = new Intl.NumberFormat('de-AT', { style: 'unit', unit: 'hour', unitDisplay: 'long' });
+            console.log(hours.formatRange(1, 3), '|', hours.formatRange(1, 1), '|', km({ unitDisplay: 'long' }).formatRange(1, 3));
+            console.log(new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', currencyDisplay: 'name', maximumFractionDigits: 0 }).formatRange(1, 3));
+            console.log(new Intl.NumberFormat('en-US', { notation: 'compact' }).formatRange(3000, 5000), '|', new Intl.NumberFormat('de-AT', { notation: 'compact' }).formatRange(3e6, 5e6));
             try { usd.formatRange(NaN, 1); } catch (e) { console.log(e.name); }
             try { usd.formatRange(1); } catch (e) { console.log(e.name); }
             """);
@@ -173,7 +188,9 @@ public sealed class NumberFormatTests
             ≈€ 3 約3 3～5
             -10 – -5°C | +3 – +5 km | 3–5km | -3 – 5 km
             minusSign:-:startRange|integer:10:startRange|literal: – :shared|minusSign:-:endRange|integer:5:endRange|unit:°C:shared
-            1 Stunde – 3 Stunden
+            1–3 Stunden | ≈1 Stunde | 1–3 kilometers
+            1–3 US dollars
+            3K – 5K | 3–5 Mio.
             RangeError
             TypeError
             """.ReplaceLineEndings("\n"), output);
