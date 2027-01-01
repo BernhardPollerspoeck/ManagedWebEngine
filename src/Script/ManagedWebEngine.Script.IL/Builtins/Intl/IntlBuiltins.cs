@@ -302,35 +302,20 @@ internal sealed partial class Realm
     private void SetUpNumberFormat(JsObject intl)
     {
         var p = _numberFormatPrototype = IntlConstructor(intl, "NumberFormat", 0, true, (a, proto) => CreateNumberFormat(A(a, 0), A(a, 1), proto),
-            (t, numberFormat) =>
-            {
-                // ChainNumberFormat (ECMA-402 normative optional 15.1.1): a call on an object that inherits from NumberFormat keeps the
-                // new object under the fallback symbol and returns the object.
-                if (t is JsObject o && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
-                {
-                    // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
-                    if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(numberFormat, PropertyFlags.None)))
-                    {
-                        throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
-                    }
-
-                    return o;
-                }
-
-                return numberFormat;
-            });
+            // ChainNumberFormat (ECMA-402 normative optional 15.1.1).
+            (t, numberFormat) => ChainIntl(t, numberFormat, _numberFormatConstructor));
         _numberFormatConstructor = Get(p, "constructor");
         p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.NumberFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
-            var o = UnwrapNumberFormat(t, "format");
+            var o = UnwrapIntl(t, "NumberFormat", _numberFormatConstructor, "format");
             var f = (NumberFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => string.Concat(NumberParts(f, A(a, 0)).Select(part => part.Value)));
         });
         Method(p, "formatToParts", 1, (t, a) => PartsArray(NumberParts((NumberFormatter)This(t, "NumberFormat", "formatToParts").State, A(a, 0)), null));
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (NumberFormatter)UnwrapNumberFormat(t, "resolvedOptions").State;
+            var f = (NumberFormatter)UnwrapIntl(t, "NumberFormat", _numberFormatConstructor, "resolvedOptions").State;
             var significant = f.RoundingType is "significantDigits" or "morePrecision" or "lessPrecision";
             var fraction = f.RoundingType is "fractionDigits" or "morePrecision" or "lessPrecision";
             return ResolvedObject(("locale", f.Locale), ("numberingSystem", f.NumberingSystem), ("style", f.Style), ("currency", f.Currency),
@@ -353,7 +338,7 @@ internal sealed partial class Realm
             PartsArray(NumberRangeParts((NumberFormatter)This(t, "NumberFormat", "formatRangeToParts").State, A(a, 0), A(a, 1)), null));
     }
 
-    /// <summary>%Intl%.[[FallbackSymbol]]: where a NumberFormat called on an object that inherits from it keeps itself.</summary>
+    /// <summary>%Intl%.[[FallbackSymbol]]: where a NumberFormat or DateTimeFormat called on an object that inherits from it keeps itself.</summary>
     private JsSymbol IntlFallbackSymbol => _intlFallbackSymbol ??= new JsSymbol("IntlLegacyConstructedSymbol");
 
     private JsSymbol? _intlFallbackSymbol;
@@ -361,16 +346,39 @@ internal sealed partial class Realm
     /// <summary>%Intl.NumberFormat%, whatever the page later puts into its prototype's constructor.</summary>
     private object _numberFormatConstructor = null!;
 
-    /// <summary>UnwrapNumberFormat (ECMA-402 15.5.2): a NumberFormat, or the one an object inheriting from it keeps under the fallback symbol.</summary>
-    private IntlObject UnwrapNumberFormat(object thisValue, string method)
+    /// <summary>
+    /// The legacy constructor behaviour (ChainNumberFormat, ChainDateTimeFormat): a call on an object that inherits from
+    /// <paramref name="constructor"/> keeps the new object under the fallback symbol and returns the object.
+    /// </summary>
+    private object ChainIntl(object thisValue, object created, object constructor)
     {
-        if (thisValue is not IntlObject { Kind: "NumberFormat" } && thisValue is JsObject o
-            && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
+        if (thisValue is not JsObject o || !Operations.OrdinaryHasInstance(constructor, o))
+        {
+            return created;
+        }
+
+        // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
+        if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(created, PropertyFlags.None)))
+        {
+            throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
+        }
+
+        return o;
+    }
+
+    /// <summary>
+    /// UnwrapNumberFormat (ECMA-402 15.5.2) and UnwrapDateTimeFormat (11.5.6): an Intl object of the kind, or the one an object
+    /// inheriting from <paramref name="constructor"/> keeps under the fallback symbol; only in the format getter and
+    /// resolvedOptions, as the specification has it.
+    /// </summary>
+    private IntlObject UnwrapIntl(object thisValue, string kind, object constructor, string method)
+    {
+        if (!(thisValue is IntlObject own && own.Kind == kind) && thisValue is JsObject o && Operations.OrdinaryHasInstance(constructor, o))
         {
             thisValue = Get(o, IntlFallbackSymbol);
         }
 
-        return This(thisValue, "NumberFormat", method);
+        return This(thisValue, kind, method);
     }
 
     /// <summary>The parts of formatRange and formatRangeToParts (ECMA-402 15.5.6 and 15.5.7).</summary>
@@ -644,10 +652,14 @@ internal sealed partial class Realm
 
     private void SetUpDateTimeFormat(JsObject intl)
     {
-        var p = _dateTimeFormatPrototype = IntlConstructor(intl, "DateTimeFormat", 0, true, (a, proto) => CreateDateTimeFormat(A(a, 0), A(a, 1), "any", "date", proto));
+        var p = _dateTimeFormatPrototype = IntlConstructor(intl, "DateTimeFormat", 0, true, (a, proto) => CreateDateTimeFormat(A(a, 0), A(a, 1), "any", "date", proto),
+            // ChainDateTimeFormat (ECMA-402 normative optional 11.1.1).
+            (t, dateTimeFormat) => ChainIntl(t, dateTimeFormat, _dateTimeFormatConstructor));
+        _dateTimeFormatConstructor = Get(p, "constructor");
+        p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.DateTimeFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
-            var o = This(t, "DateTimeFormat", "format");
+            var o = UnwrapIntl(t, "DateTimeFormat", _dateTimeFormatConstructor, "format");
             var f = (DateTimeFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => f.Format(DateArgument(A(a, 0))));
         });
@@ -666,7 +678,7 @@ internal sealed partial class Realm
         });
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (DateTimeFormatter)This(t, "DateTimeFormat", "resolvedOptions").State;
+            var f = (DateTimeFormatter)UnwrapIntl(t, "DateTimeFormat", _dateTimeFormatConstructor, "resolvedOptions").State;
             var hasHour = f.Hour is not null || f.TimeStyle is not null;
             var cycle = hasHour ? f.HourCycle ?? f.DefaultHourCycle() : null;
             return ResolvedObject(("locale", f.Locale), ("calendar", f.Calendar), ("numberingSystem", f.NumberingSystem), ("timeZone", f.TimeZoneId),
@@ -675,6 +687,9 @@ internal sealed partial class Realm
                 ("fractionalSecondDigits", f.FractionalSecondDigits), ("timeZoneName", f.TimeZoneName), ("dateStyle", f.DateStyle), ("timeStyle", f.TimeStyle));
         });
     }
+
+    /// <summary>%Intl.DateTimeFormat%, whatever the page later puts into its prototype's constructor.</summary>
+    private object _dateTimeFormatConstructor = null!;
 
     private double DateArgument(object value)
     {
@@ -751,9 +766,22 @@ internal sealed partial class Realm
         }
         else
         {
-            var found = DateTimeFormatter.FindZone(Operations.ToString(zoneName))
-                ?? throw new JsThrow(MakeError("RangeError", "Invalid time zone specified: " + Operations.ToString(zoneName)));
-            (f.TimeZoneId, f.Zone) = found;
+            var name = Operations.ToString(zoneName);
+            if (DateTimeFormatter.ParseOffset(name) is { } offset)
+            {
+                // An offset zone (ECMA-402 11.1.2 step 33): any offset below 24 hours, .NET's zones stop at ±14:00.
+                (f.TimeZoneId, f.OffsetMinutes, f.Zone) = (offset.Id, offset.Minutes, TimeZoneInfo.Utc);
+            }
+            else
+            {
+                var found = DateTimeFormatter.FindZone(name) ?? throw new JsThrow(MakeError("RangeError", "Invalid time zone specified: " + name));
+                (f.TimeZoneId, f.Zone) = found;
+                if (found.Id == "UTC")
+                {
+                    // The available name as given, in its case: UTC's links (Etc/UCT, Etc/GMT, ...) are not canonicalised (11.1.2 step 32).
+                    f.TimeZoneId = DateTimeFormatter.UtcNames.First(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
+                }
+            }
         }
 
         string[] textual = ["narrow", "short", "long"], numeric = ["2-digit", "numeric"], all = ["2-digit", "numeric", "narrow", "short", "long"];
@@ -819,28 +847,27 @@ internal sealed partial class Realm
             }
         }
 
-        if (f.Hour is not null || f.TimeStyle is not null)
+        var tagCycle = keywords["hc"];
+        if (hour12 is not null && tagCycle is not null)
         {
-            var language = Language(dataLocale);
-            f.HourCycle = hour12 switch
-            {
-                true => language == "ja" ? "h11" : "h12",
-                false => "h23",
-                _ => hourCycle ?? keywords["hc"],
-            };
-            if (hour12 is null && hourCycle is null && keywords["hc"] is { } fromTag)
-            {
-                f.Locale = locale;
-                f.HourCycle = fromTag;
-            }
-        }
-        else if (keywords["hc"] is not null)
-        {
-            f.Locale = locale.Replace("-hc-" + keywords["hc"], string.Empty, StringComparison.Ordinal).TrimEnd('-');
+            // hour12 sets hourCycle to null (11.1.2 step 14), which differs from the tag's hc: ResolveLocale drops it.
+            f.Locale = locale.Replace("-hc-" + tagCycle, string.Empty, StringComparison.Ordinal);
             if (f.Locale.EndsWith("-u", StringComparison.Ordinal))
             {
                 f.Locale = f.Locale[..^2];
             }
+
+            tagCycle = null;
+        }
+
+        if (f.Hour is not null || f.TimeStyle is not null)
+        {
+            f.HourCycle = hour12 switch
+            {
+                true => Language(dataLocale) == "ja" ? "h11" : "h12",
+                false => "h23",
+                _ => hourCycle ?? tagCycle,
+            };
         }
 
         return new IntlObject(prototype, "DateTimeFormat", f);

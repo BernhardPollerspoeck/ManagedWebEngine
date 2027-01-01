@@ -4,8 +4,8 @@ using ManagedWebEngine.Host;
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// The file input (#1273): its activation (a click, Enter or Space, a click on its label; only from user input, as scripts
-/// have no click() here) asks the host for files with <see cref="FilePickerRequested"/>; the host's <see cref="FilesChosen"/>
+/// The file input (#1273): its activation (a click, Enter or Space, a click on its label; a script's click() only with transient
+/// activation, #1614) asks the host for files with <see cref="FilePickerRequested"/>; the host's <see cref="FilesChosen"/>
 /// is read through the browsing context's file access into the input's <see cref="FormControlState.Files"/>, then
 /// <c>input</c> and <c>change</c> fire. An empty answer cancels: <c>cancel</c> fires and the files stay.
 /// </summary>

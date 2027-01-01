@@ -18,6 +18,12 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
     /// <summary>The pages run on the own JavaScript engine (Script.IL) instead of Jint: the runner's <c>--engine il</c> (#1473).</summary>
     public static bool OwnScriptEngine { get; set; }
 
+    /// <summary>
+    /// How long a page may keep reftest-wait before it is taken as it is (#1607): the pages that never remove it wait for
+    /// something the engine lacks (testdriver.js); the ones it can finish do so within a few animation frames.
+    /// </summary>
+    internal static readonly TimeSpan ReftestWaitLimit = TimeSpan.FromMilliseconds(500);
+
     private Process? _process;
 
     public async Task<Rendering> RenderAsync(string url)
@@ -94,7 +100,9 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
             string line;
             try
             {
-                var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, 1f, fullPage: false, path);
+                // The page's own engine (--engine il) and WPT's reftest-wait protocol with its TestRendered event (#1607).
+                var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, 1f, fullPage: false, path,
+                    ownScriptEngine: OwnScriptEngine, reftestWait: ReftestWaitLimit);
                 line = result.Succeeded ? "ok\t" + path : "error\t" + result.Error;
             }
             catch (Exception exception)

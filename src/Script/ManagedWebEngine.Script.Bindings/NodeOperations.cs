@@ -89,6 +89,19 @@ public static class NodeOperations
         return fragment;
     }
 
+    /// <summary>
+    /// ParentNode.replaceChildren: the nodes (and strings as Text nodes) become the only children of <paramref name="parent"/>;
+    /// nothing at all empties it. The pre-insertion checks run before anything is removed (HierarchyRequestError).
+    /// </summary>
+    public static void ReplaceChildren(Node parent, IReadOnlyList<object> nodesOrStrings)
+    {
+        var node = nodesOrStrings.Count == 0
+            ? parent.NodeDocument.CreateDocumentFragment()
+            : ConvertNodesIntoNode(parent.NodeDocument, nodesOrStrings);
+        parent.EnsureCanReplaceAllWith(node);
+        parent.ReplaceAll(node);
+    }
+
     /// <summary>ChildNode.before: the nodes go before <paramref name="self"/>, after its viable previous sibling.</summary>
     public static void Before(Node self, IReadOnlyList<object> nodesOrStrings)
     {

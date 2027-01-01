@@ -1,12 +1,15 @@
 using System.Diagnostics;
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 
 namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The cumulative performance counters of a page (<see cref="GetPerformanceMetrics"/>), over its whole lifetime: frames, style,
-/// layout, paint, raster, script and task durations, the latest frame's phases and the last long tasks. Engine thread only.
-/// Counting costs a few additions per phase and a Stopwatch timestamp pair per task; nothing is allocated except for a long task.
+/// layout, paint, raster, script and task durations, the latest frame's phases, the last and the longest long tasks, the
+/// restyled elements and the full style recalculations by cause (#1613). Engine thread only. Counting costs a few additions
+/// per phase and style update and a Stopwatch timestamp pair per task; nothing is allocated except for a long task.
 /// A task is the page's when it did measured work in it (script, parse, style, layout, paint) or got a host message.
 /// </summary>
 internal sealed class PagePerformance
@@ -16,6 +19,15 @@ internal sealed class PagePerformance
 
     /// <summary>How many long tasks are kept.</summary>
     internal const int MaxLongTasks = 50;
+
+    /// <summary>How many of the longest tasks are kept (#1613), over the page's lifetime.</summary>
+    internal const int MaxLongestTasks = 20;
+
+    /// <summary>
+    /// The causes of a full style recalculation, one bit each (<see cref="StyleRecalcReasons"/> without None). The DOM's
+    /// <see cref="FullStyleCause"/> has the same bits, which a test of the two keeps.
+    /// </summary>
+    private static readonly int StyleCauses = Enum.GetValues<StyleRecalcReasons>().Length - 1;
 
     /// <summary>How many kinds of input the latency tells apart (<see cref="InputKind"/>).</summary>
     private static readonly int InputKinds = Enum.GetValues<InputKind>().Length;
@@ -27,6 +39,11 @@ internal sealed class PagePerformance
     private const int MaxUnpresented = 64;
 
     private readonly Queue<LongTask> _longTasks = new();
+
+    // The longest tasks (#1613): the shortest of them on top, so a longer one replaces it.
+    private readonly PriorityQueue<LongTask, (float DurationMs, long Id)> _longestTasks = new();
+    private long _restyledElements;
+    private readonly long[] _fullStyleRecalcs = new long[StyleCauses];
     private long _frames;
     private long _compositedFrames;
     private long _styleRecalcs;
@@ -55,7 +72,11 @@ internal sealed class PagePerformance
     // The current task: whether the page worked in it, and its work by kind.
     private bool _touched;
     private long _taskScriptTicks;
-    private long _taskStyleLayoutTicks;
+    private long _taskStyleTicks;
+    private long _taskLayoutTicks;
+    private long _taskRestyled;
+    private int _taskFullRecalcs;
+    private StyleRecalcReasons _taskFullRecalcReasons;
     private long _taskPaintTicks;
     private long _taskParseTicks;
     private string? _taskScriptUrl;
@@ -91,7 +112,33 @@ internal sealed class PagePerformance
         _styleRecalcs++;
         _styleTicks += ticks;
         _frameStyleTicks += ticks;
-        _taskStyleLayoutTicks += ticks;
+        _taskStyleTicks += ticks;
+    }
+
+    /// <summary>
+    /// A style update of the style engine (#1613), in a layout pass or of its own: the elements it computed again and the causes
+    /// if it styled the whole document again (the cause bits of the DOM's and the contract's enums are the same).
+    /// </summary>
+    public void AddStyleUpdate(StyleUpdateStats stats)
+    {
+        _restyledElements += stats.RestyledElements;
+        _taskRestyled += stats.RestyledElements;
+        if (stats.FullRecalc == FullStyleCause.None)
+        {
+            return;
+        }
+
+        _touched = true;
+        var reasons = (StyleRecalcReasons)stats.FullRecalc;
+        _taskFullRecalcs++;
+        _taskFullRecalcReasons |= reasons;
+        for (var cause = 0; cause < StyleCauses; cause++)
+        {
+            if (((int)reasons & (1 << cause)) != 0)
+            {
+                _fullStyleRecalcs[cause]++;
+            }
+        }
     }
 
     /// <summary>A document's style and layout pass; <paramref name="laidOut"/> false when its layout was reused.</summary>
@@ -111,7 +158,8 @@ internal sealed class PagePerformance
         _layoutTicks += layoutTicks;
         _frameStyleTicks += styleTicks;
         _frameLayoutTicks += layoutTicks;
-        _taskStyleLayoutTicks += styleTicks + layoutTicks;
+        _taskStyleTicks += styleTicks;
+        _taskLayoutTicks += layoutTicks;
     }
 
     /// <summary>A frame went to the host: its paint and raster durations, and whether it was composited without the paint phase.</summary>
@@ -149,7 +197,10 @@ internal sealed class PagePerformance
         }
 
         _touched = false;
-        _taskScriptTicks = _taskStyleLayoutTicks = _taskPaintTicks = _taskParseTicks = 0;
+        _taskScriptTicks = _taskStyleTicks = _taskLayoutTicks = _taskPaintTicks = _taskParseTicks = 0;
+        _taskRestyled = 0;
+        _taskFullRecalcs = 0;
+        _taskFullRecalcReasons = StyleRecalcReasons.None;
         _taskScriptUrl = null;
     }
 
@@ -162,13 +213,36 @@ internal sealed class PagePerformance
     /// <summary>The kept long tasks, oldest first.</summary>
     public LongTask[] LongTasks() => [.. _longTasks];
 
+    /// <summary>The longest tasks of the page's lifetime (#1613), longest first (of equally long ones the older first).</summary>
+    public LongTask[] LongestTasks() =>
+        [.. _longestTasks.UnorderedItems.Select(item => item.Element).OrderByDescending(task => task.DurationMs).ThenBy(task => task.Id)];
+
+    /// <summary>The elements the style engine computed again over the page's lifetime (#1613).</summary>
+    public long RestyledElements => _restyledElements;
+
+    /// <summary>The full style recalculations per cause (#1613), only the causes that occurred, in the order of the causes.</summary>
+    public FullStyleRecalcCount[] FullStyleRecalcs()
+    {
+        var counts = new List<FullStyleRecalcCount>();
+        for (var cause = 0; cause < StyleCauses; cause++)
+        {
+            if (_fullStyleRecalcs[cause] > 0)
+            {
+                counts.Add(new FullStyleRecalcCount((StyleRecalcReasons)(1 << cause), _fullStyleRecalcs[cause]));
+            }
+        }
+
+        return [.. counts];
+    }
+
     private void AddLongTask(long start, long duration)
     {
-        var other = duration - _taskScriptTicks - _taskStyleLayoutTicks - _taskPaintTicks - _taskParseTicks;
+        var styleLayoutTicks = _taskStyleTicks + _taskLayoutTicks;
+        var other = duration - _taskScriptTicks - styleLayoutTicks - _taskPaintTicks - _taskParseTicks;
         var (kind, most) = (LongTaskKind.Script, _taskScriptTicks);
-        if (_taskStyleLayoutTicks > most)
+        if (styleLayoutTicks > most)
         {
-            (kind, most) = (LongTaskKind.StyleLayout, _taskStyleLayoutTicks);
+            (kind, most) = (LongTaskKind.StyleLayout, styleLayoutTicks);
         }
 
         if (_taskPaintTicks > most)
@@ -191,7 +265,27 @@ internal sealed class PagePerformance
             _longTasks.Dequeue();
         }
 
-        _longTasks.Enqueue(new LongTask(++_lastLongTaskId, Whole(start), Ms(duration), kind, _taskScriptUrl ?? ""));
+        var task = new LongTask(++_lastLongTaskId, Whole(start), Ms(duration), kind, _taskScriptUrl ?? "")
+        {
+            ScriptMs = Ms(_taskScriptTicks),
+            StyleMs = Ms(_taskStyleTicks),
+            LayoutMs = Ms(_taskLayoutTicks),
+            RestyledElements = _taskRestyled,
+            FullStyleRecalcs = _taskFullRecalcs,
+            FullStyleRecalcReasons = _taskFullRecalcReasons,
+        };
+        _longTasks.Enqueue(task);
+
+        // The shortest kept one on top; of equally long ones the newer goes first, so the older stays.
+        var priority = (task.DurationMs, -task.Id);
+        if (_longestTasks.Count < MaxLongestTasks)
+        {
+            _longestTasks.Enqueue(task, priority);
+        }
+        else if (_longestTasks.TryPeek(out _, out var shortest) && priority.CompareTo(shortest) > 0)
+        {
+            _longestTasks.DequeueEnqueue(task, priority);
+        }
     }
 
     /// <summary>The input with the highest <see cref="KeyInput.Sequence"/> the page processed so far (#1460), 0 before the first.</summary>

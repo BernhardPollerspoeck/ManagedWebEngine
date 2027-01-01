@@ -121,6 +121,8 @@ input[type=submit], input[type=reset], input[type=button], button { padding: 1px
 input[disabled], select[disabled], textarea[disabled], button[disabled] { color: #6d6d6d; border-color: #c4c4c4; }
 input[disabled], select[disabled], textarea[disabled] { background-color: #fafafa; }
 button[disabled], input[type=submit][disabled], input[type=reset][disabled], input[type=button][disabled] { background-color: #f4f4f4; }
+/* The meter (15.5.13): an atomic widget whose bar the paint phase draws, sized as in Chrome. */
+meter { display: inline-block; appearance: auto; box-sizing: border-box; width: 5em; height: 1em; vertical-align: -0.2em; }
 /* The placeholder text of a text control (#1234) */
 input::placeholder, textarea::placeholder { color: #757575; }
 

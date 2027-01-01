@@ -41,6 +41,14 @@ summary="$results/summary.md"
     echo
     echo "$latencies" | sed 's|^// |- |'
   fi
+  # The garbage collections of the style phase of StyleGcBenchmarks (#1613), with and without a laid-out document.
+  stylegc="$(grep -o '// Style GC .*' "$results/benchmarks.log" | sort -u)"
+  if [ -n "$stylegc" ]; then
+    echo
+    echo "## Style and garbage collection (#1613)"
+    echo
+    echo "$stylegc" | sed 's|^// |- |'
+  fi
 } > "$summary"
 echo "Summary: $summary"
 

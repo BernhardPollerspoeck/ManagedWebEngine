@@ -84,15 +84,16 @@ internal static class VarSubstitution
             declared[entry.Declaration.Name] = entry.Declaration.Value;
         }
 
-        var computed = new Dictionary<string, string>(inherited, StringComparer.Ordinal);
-        var pending = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Only the element's own values (#1617): a map over the inherited one, resolved where it declares something.
+        var own = new Dictionary<string, string?>(StringComparer.Ordinal);
+        Dictionary<string, string>? pending = null;
         foreach (var (name, value) in declared)
         {
             switch (value.ToLowerInvariant())
             {
                 case "initial":
                     // The initial value of a custom property is the guaranteed-invalid value: as if it were not set.
-                    computed.Remove(name);
+                    own[name] = null;
                     break;
                 case "inherit" or "unset":
                     // Custom properties inherit: the inherited value stays.
@@ -100,28 +101,42 @@ internal static class VarSubstitution
                 default:
                     if (UnresolvedDeclarations.Contains(value))
                     {
-                        computed.Remove(name);
-                        pending[name] = value;
+                        own[name] = null;
+                        (pending ??= new Dictionary<string, string>(StringComparer.Ordinal))[name] = value;
                     }
                     else
                     {
-                        computed[name] = value;
+                        own[name] = value;
                     }
 
                     break;
             }
         }
 
-        if (pending.Count > 0)
+        if (pending is not null)
         {
-            new Resolver(computed, pending).ResolveAll();
+            new Resolver(own, inherited, pending).ResolveAll();
         }
 
-        return computed;
+        // Declarations that only repeat the inherited values (a token sheet's :root rule matched again) change nothing.
+        foreach (var (name, value) in own)
+        {
+            var inheritedValue = inherited.TryGetValue(name, out var found) ? found : null;
+            if (!string.Equals(value, inheritedValue, StringComparison.Ordinal))
+            {
+                return new CustomPropertyMap(inherited, own);
+            }
+        }
+
+        return inherited;
     }
 
-    /// <summary>Substitutes the custom properties into every unresolved cascaded value, in place.</summary>
-    public static void Substitute(Dictionary<PropertyId, CssValue> values, IReadOnlyDictionary<string, string> customProperties, ICssParser parser, DocumentMode mode)
+    /// <summary>
+    /// Substitutes the custom properties into every unresolved cascaded value, in place. <paramref name="parse"/> parses the
+    /// substituted text as the value's property (the style engine keeps what it parsed, #1617).
+    /// </summary>
+    public static void Substitute(Dictionary<PropertyId, CssValue> values, IReadOnlyDictionary<string, string> customProperties,
+        Func<CssUnresolved, string, DeclarationBlock> parse)
     {
         List<PropertyId>? unresolved = null;
         foreach (var (property, value) in values)
@@ -137,24 +152,41 @@ internal static class VarSubstitution
             return;
         }
 
-        // The longhands of one shorthand share its text: parse it once.
-        var parsed = new Dictionary<(string Property, string Text), DeclarationBlock?>();
+        // The longhands of one shorthand come one after the other and share its text: parse it once, also when it is too
+        // long for the engine's cache.
+        (string? Property, string? Text, Url? BaseUrl, DeclarationBlock? Block) last = default;
         foreach (var property in unresolved)
         {
             var value = (CssUnresolved)values[property];
-            var text = Substitute(value.Text, name => customProperties.GetValueOrDefault(name));
+            var text = Substitute(value.Text, name => customProperties.TryGetValue(name, out var found) ? found : null);
             DeclarationBlock? block = null;
-            if (text is not null && !parsed.TryGetValue((value.Property, text), out block))
+            if (text is not null && text.AsSpan().Trim().Length > 0)
             {
-                block = text.Trim().Length == 0
-                    ? null
-                    : parser.ParseDeclarations(value.Property + ": " + text, new CssParseOptions(value.BaseUrl, CssOrigin.Author) { Mode = mode });
-                parsed[(value.Property, text)] = block;
+                if (last.Property != value.Property || last.Text != text || !value.BaseUrl.Equals(last.BaseUrl))
+                {
+                    last = (value.Property, text, value.BaseUrl, parse(value, text));
+                }
+
+                block = last.Block;
             }
 
-            var result = block?.Declarations.LastOrDefault(d => d.Property == property).Value;
+            var result = block is null ? null : Last(block, property);
             values[property] = result is null or CssUnresolved ? Unset : result;
         }
+    }
+
+    private static CssValue? Last(DeclarationBlock block, PropertyId property)
+    {
+        var declarations = block.Declarations;
+        for (var i = declarations.Count - 1; i >= 0; i--)
+        {
+            if (declarations[i].Property == property)
+            {
+                return declarations[i].Value;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -282,7 +314,7 @@ internal static class VarSubstitution
 
     // Resolves custom properties that contain var() in dependency order; the properties of a cycle are invalid
     // (CSS Variables 1, 2.3), and so is one whose var() can be neither substituted nor fall back.
-    private sealed class Resolver(Dictionary<string, string> computed, Dictionary<string, string> pending)
+    private sealed class Resolver(Dictionary<string, string?> own, IReadOnlyDictionary<string, string> inherited, Dictionary<string, string> pending)
     {
         private readonly HashSet<string> _done = new(StringComparer.Ordinal);
         private readonly List<string> _stack = [];
@@ -300,7 +332,7 @@ internal static class VarSubstitution
         {
             if (!pending.TryGetValue(name, out var text) || _done.Contains(name))
             {
-                return computed.GetValueOrDefault(name);
+                return own.TryGetValue(name, out var value) ? value : inherited.TryGetValue(name, out var parent) ? parent : null;
             }
 
             var onStack = _stack.IndexOf(name);
@@ -315,17 +347,17 @@ internal static class VarSubstitution
             }
 
             _stack.Add(name);
-            var value = Substitute(text, Resolve);
+            var resolved = Substitute(text, Resolve);
             _stack.RemoveAt(_stack.Count - 1);
             _done.Add(name);
-            if (value is null || _cyclic.Contains(name))
+            if (resolved is null || _cyclic.Contains(name))
             {
-                computed.Remove(name);
+                own[name] = null;
                 return null;
             }
 
-            computed[name] = value;
-            return value;
+            own[name] = resolved;
+            return resolved;
         }
     }
 }
