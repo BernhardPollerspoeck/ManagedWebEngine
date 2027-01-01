@@ -122,12 +122,16 @@ intl402/DateTimeFormat/prototype/constructor/value.js
 intl402/DateTimeFormat/prototype/format/bound-to-datetimeformat-instance.js
 intl402/DateTimeFormat/prototype/format/builtin.js
 intl402/DateTimeFormat/prototype/format/date-constructor-not-called.js
+intl402/DateTimeFormat/prototype/format/dayPeriod-long-en.js
+intl402/DateTimeFormat/prototype/format/dayPeriod-narrow-en.js
+intl402/DateTimeFormat/prototype/format/dayPeriod-short-en.js
 intl402/DateTimeFormat/prototype/format/exotic-options.js
 intl402/DateTimeFormat/prototype/format/format-function-builtin.js
 intl402/DateTimeFormat/prototype/format/format-function-length.js
 intl402/DateTimeFormat/prototype/format/format-function-name.js
 intl402/DateTimeFormat/prototype/format/format-function-property-order.js
 intl402/DateTimeFormat/prototype/format/fractionalSecondDigits.js
+intl402/DateTimeFormat/prototype/format/german-weekday-no-year.js
 intl402/DateTimeFormat/prototype/format/length.js
 intl402/DateTimeFormat/prototype/format/name.js
 intl402/DateTimeFormat/prototype/format/no-instanceof.js
@@ -150,6 +154,7 @@ intl402/DateTimeFormat/prototype/formatRange/date-is-nan-throws.js
 intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js
 intl402/DateTimeFormat/prototype/formatRange/date-undefined-throws.js
 intl402/DateTimeFormat/prototype/formatRange/date-x-greater-than-y-not-throws.js
+intl402/DateTimeFormat/prototype/formatRange/en-US.js
 intl402/DateTimeFormat/prototype/formatRange/fails-on-distinct-temporal-types.js
 intl402/DateTimeFormat/prototype/formatRange/fractionalSecondDigits.js
 intl402/DateTimeFormat/prototype/formatRange/length.js
@@ -169,6 +174,7 @@ intl402/DateTimeFormat/prototype/formatRangeToParts/date-is-nan-throws.js
 intl402/DateTimeFormat/prototype/formatRangeToParts/date-same-returns-single-date.js
 intl402/DateTimeFormat/prototype/formatRangeToParts/date-undefined-throws.js
 intl402/DateTimeFormat/prototype/formatRangeToParts/date-x-greater-than-y-not-throws.js
+intl402/DateTimeFormat/prototype/formatRangeToParts/en-US.js
 intl402/DateTimeFormat/prototype/formatRangeToParts/fails-on-distinct-temporal-types.js
 intl402/DateTimeFormat/prototype/formatRangeToParts/fractionalSecondDigits.js
 intl402/DateTimeFormat/prototype/formatRangeToParts/length.js
@@ -182,6 +188,9 @@ intl402/DateTimeFormat/prototype/formatRangeToParts/this-is-not-object-throws.js
 intl402/DateTimeFormat/prototype/formatToParts/date-constructor-not-called.js
 intl402/DateTimeFormat/prototype/formatToParts/date-is-infinity-throws.js
 intl402/DateTimeFormat/prototype/formatToParts/date-is-nan-throws.js
+intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-long-en.js
+intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-narrow-en.js
+intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js
 intl402/DateTimeFormat/prototype/formatToParts/formatToParts.js
 intl402/DateTimeFormat/prototype/formatToParts/fractionalSecondDigits.js
 intl402/DateTimeFormat/prototype/formatToParts/length.js

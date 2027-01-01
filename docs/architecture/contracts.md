@@ -4376,7 +4376,7 @@ features pass, among them the two of `Temporal/Duration/prototype/toLocaleString
 
 ### 9.150 Script.IL: Intl.DateTimeFormat in test262 intl402 (#1605)
 
-test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **167 of 245** passed (was 153), cross-realm skipped. The
+test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **176 of 245** passed (was 153), cross-realm skipped. The
 failures before the ticket by cause, and what became of them:
 
 | Group | Tests | Now |
@@ -4391,7 +4391,11 @@ failures before the ticket by cause, and what became of them:
 | fractionalSecondDigits: the decimal separator of `arab`/`arabext` (`٫`) | (1) | fixed; `numbering-system.js` still fails on `hanidec`'s AM/PM (ICU's data, below) |
 | Temporal objects in `format`, `formatRange`, `formatToParts` and `formatRangeToParts` (`temporal-*`, `to-datetime-formattable-*`, `compare-to-temporal*`) | 55 | limit: Temporal formatting is not in this ticket |
 | Non-ISO calendars (buddhist, chinese, dangi, islamic-civil; `relatedYear`, `yearName`, calendar canonicalisation, the calendar's own patterns) | 13 | limit: the own engine has the ISO 8601 and Gregorian calendars only |
-| Locale data .NET does not have (CLDR): flexible day periods (`dayPeriod`, "in the morning", 6 tests), the interval patterns of `formatRange`/`formatRangeToParts` ("Jan 3 – 5, 2019", 2 tests), the German abbreviated weekday "Sa." (.NET: "Sa"), hanidec's AM/PM (1) | 10 | open: needs own locale data, asked in the ticket before building it |
+| Locale data .NET does not have (CLDR), decided in the ticket's thread on 01.01.2027: a small own table for en and de only (`IntlTables`, "Date format data of en and de"), other languages keep .NET's output | 9 | pass: the flexible day periods (`dayPeriod`, "in the morning", "noon", "at night"; de "morgens", "vorm.", "mittags", "nachm.", "abends", "nachts"; ICU's rules, no midnight, noon at 12:00 sharp, after a plain space; 6 tests), the shared fields of `formatRange`/`formatRangeToParts` ("Jan 3 – 5, 2019", "3:00 – 4:00 AM"; a numeric date, a differing date with a time, a time with seconds, the era or the zone name repeat the whole format; 2 tests), the German abbreviated weekday "Sa." (.NET: "Sa"; 1 test) |
+| hanidec's AM/PM in `numbering-system.js` (the test expects ICU's output for it) | 1 | limit: no own data for it |
+
+Also: ja and zh with a textual month show "3月" once (was "3月月", .NET's month name before the pattern's 月).
 
 Unit test: `DateIntlTests.DateTimeFormatAcrossTheDaylightSavingChangesInVienna` (de-AT, en-US, ja-JP in Europe/Vienna over
-both changes of 2024, offset zones, UTC's links, hc, the era, the legacy constructor).
+both changes of 2024, offset zones, UTC's links, hc, the era, the legacy constructor, the day periods of en and de, "Sa.",
+the ranges of en-US and ja-JP).
