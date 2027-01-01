@@ -793,7 +793,26 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        MarkSubtreeStyleDirty();
+        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
+        {
+            // #1616: a style or link element changes no other element; the style engine marks what its sheet's rules can
+            // match. Its siblings are restyled with their subtrees (structural pseudo-classes, sibling combinators), the
+            // parent alone (:empty), but the parent is not marked as a whole: its following siblings (the body, for a
+            // sheet inserted into the head) are not restyled for it.
+            MarkRuleStyleDirty();
+            for (var child = _firstChild; child is not null; child = child._nextSibling)
+            {
+                if (child is Element)
+                {
+                    child.MarkSubtreeStyleDirty();
+                }
+            }
+        }
+        else
+        {
+            MarkSubtreeStyleDirty();
+        }
+
         // The parent's boxes are built again; the inserted node's too, as its place, inherited style and counters are new.
         node.MarkSelfLayoutDirty();
         MarkSelfLayoutDirty();

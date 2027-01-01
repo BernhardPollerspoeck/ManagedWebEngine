@@ -527,8 +527,6 @@ public sealed class Document : Node
         }
     }
 
-    // The style and link elements of the document tree (#1616), kept as they are inserted and removed, so Core collects the
-    // document's sheets from them instead of walking the whole document.
     private readonly HashSet<Element> _styleSheetElements = [];
 
     /// <summary>
