@@ -208,6 +208,22 @@ public sealed class AngleSharpHtmlParserTests
     }
 
     [Fact]
+    public void A_string_keeps_a_lone_surrogate_as_innerHTML_does()
+    {
+        // The string is parsed as it is (#1621): a lone surrogate stays in the text, as in browsers and as innerHTML's
+        // fragment parse always kept it; the UTF-8 round trip before made it U+FFFD.
+        Url.TryParse("about:blank", null, out var blank);
+        var parser = new AngleSharpHtmlParser();
+
+        var document = parser.ParseDocument("<p>a\uD800b</p>", new HtmlParseOptions(blank!)).Document;
+        var fragment = document.CreateDocumentFragment();
+        parser.ParseFragment("<p>a\uD800b</p>", document.Body!, fragment, new HtmlParseOptions(blank!));
+
+        Assert.Equal("a\uD800b", First(document.Body!, "p").TextContent);
+        Assert.Equal("a\uD800b", fragment.TextContent);
+    }
+
+    [Fact]
     public void Scripts_already_started_marks_html_and_svg_scripts_as_they_are_created()
     {
         Url.TryParse("about:blank", null, out var blank);
