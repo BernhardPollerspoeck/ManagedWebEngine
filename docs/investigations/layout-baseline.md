@@ -223,7 +223,7 @@ they come from DOM changes (the ticket for exact invalidation on DOM changes), f
 of the page. Which of these it is needs the reason in the measurement.
 
 Correctness on the branch: the WPT reftests with `--gate` 0 regressions (pages that timed out on the loaded machine passed
-with `--only`), `css/cssom/` and `css/cssom-view/` 0 regressions, Acid2 passed, the reference pages 115 of 115 unchanged
+with `--only`; `css/filter-effects/filter-effect-remove-unattached.html` fails alone on main 09ea03281 just as on the branch), `css/cssom/` and `css/cssom-view/` 0 regressions, Acid2 passed, the reference pages 115 of 115 unchanged
 (without `animations/` and `print/`; the two `webgpu/` pages differ only because the container has no GPU adapter).
 
 ## Measure again
