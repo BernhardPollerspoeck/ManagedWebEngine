@@ -22,7 +22,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
     /// How long a page may keep reftest-wait before it is taken as it is (#1607): the pages that never remove it wait for
     /// something the engine lacks (testdriver.js); the ones it can finish do so within a few animation frames.
     /// </summary>
-    internal static readonly TimeSpan ReftestWaitLimit = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan ReftestWaitLimit = TimeSpan.FromMilliseconds(500);
 
     private Process? _process;
 
