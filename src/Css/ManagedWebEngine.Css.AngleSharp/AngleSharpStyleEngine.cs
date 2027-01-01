@@ -880,7 +880,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private ComputedStyle? ComputeBackdrop(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
     {
         if (style.Display == Display.None || !element.NodeDocument.TopLayer.Contains(element)
-            || !matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Backdrop))
+            || !HasPseudo(matched, PseudoElement.Backdrop))
         {
             return null;
         }
@@ -891,14 +891,14 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // ::marker (#1237): the style of a list item's marker, its content included, when a ::marker rule matches.
     private ComputedStyle? ComputeMarker(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
-        style.Display.ListItem && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Marker)
+        style.Display.ListItem && HasPseudo(matched, PseudoElement.Marker)
             ? ComputeWithVariables(element, style, matched, PseudoElement.Marker, null, null, context)
             : null;
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
     private SelectionStyle? ComputeSelection(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
     {
-        if (!matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Selection))
+        if (!HasPseudo(matched, PseudoElement.Selection))
         {
             return null;
         }
@@ -910,13 +910,27 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     // ::placeholder (#1234): only for a text control with a placeholder attribute; inherits from the control.
     private ComputedStyle? ComputePlaceholder(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
         FormValidation.IsTextControl(element) && element.HasAttribute("placeholder")
-            && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Placeholder)
+            && HasPseudo(matched, PseudoElement.Placeholder)
             ? ComputeWithVariables(element, style, matched, PseudoElement.Placeholder, null, null, context)
             : null;
 
+    // Whether a rule for the pseudo-element matched; a loop, as a lambda over pseudo would allocate per element (#1618).
+    private static bool HasPseudo(List<MatchedRule> matched, PseudoElement pseudo)
+    {
+        foreach (var rule in matched)
+        {
+            if (rule.Selector.PseudoElement == pseudo)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
     {
-        if (!matched.Exists(m => m.Selector.PseudoElement == pseudo) || style.Display == Display.None)
+        if (!HasPseudo(matched, pseudo) || style.Display == Display.None)
         {
             return null;
         }
@@ -948,10 +962,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
             CascadeWinners(matched, pseudo, hints, styleAttribute, cascadeOrder, values, null);
-            foreach (var (property, value) in overlay ?? [])
+            if (overlay is not null)
             {
-                values[property] = value;
-                cascadeOrder[property] = CascadeKey.Overlay;
+                foreach (var (property, value) in overlay)
+                {
+                    values[property] = value;
+                    cascadeOrder[property] = CascadeKey.Overlay;
+                }
             }
 
             VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
@@ -1009,6 +1026,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             }
 
             var declarations = rule.Declarations.Declarations;
+            var specificity = rule.Selector.Specificity;
             for (var i = 0; i < declarations.Count; i++)
             {
                 // Important declarations reverse the layer order: the first layer wins, unlayered rules lose (Cascade 5, 6.4).
@@ -1016,7 +1034,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
                 var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
                 // The cascade context (Cascade 5, 6.1): normal declarations of the outer context win, important ones of the inner.
                 var context = important ? rule.Context : -rule.Context;
-                Offer(declarations[i], new CascadeKey(Rank(rule.Origin, important), context, false, layer, rule.Selector.Specificity, rule.Order, i), source);
+                Offer(declarations[i], new CascadeKey(Rank(rule.Origin, important), context, false, layer, specificity, rule.Order, i), source);
             }
         }
 

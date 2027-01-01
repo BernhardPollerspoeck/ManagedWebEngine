@@ -71,9 +71,10 @@ internal static class SelectorMatcher
 
     public static bool MatchesAny(SelectorList list, Element element, Element? scopeHost = null)
     {
-        foreach (var selector in list.Selectors)
+        var selectors = list.Selectors;
+        for (var i = 0; i < selectors.Count; i++)
         {
-            if (Matches(selector, element, scopeHost))
+            if (Matches(selectors[i], element, scopeHost))
             {
                 return true;
             }
@@ -251,9 +252,11 @@ internal static class SelectorMatcher
             return hostSelector;
         }
 
-        foreach (var simple in compound.Simple)
+        // An index loop: foreach over the list interface would allocate an enumerator per compound tested (#1618).
+        var simples = compound.Simple;
+        for (var i = 0; i < simples.Count; i++)
         {
-            if (!MatchesSimple(simple, element))
+            if (!MatchesSimple(simples[i], element))
             {
                 return false;
             }

@@ -24,9 +24,14 @@ internal static class PresentationalHints
         "stroke-opacity", "fill-rule", "display", "visibility", "color",
     ];
 
+    // The text of the current Of on this thread, reused so an element without hints allocates nothing (#1618).
+    [ThreadStatic]
+    private static StringBuilder? t_css;
+
     public static DeclarationBlock? Of(Element element, ICssParser parser, StyleEnvironment environment)
     {
-        var css = new StringBuilder();
+        var css = t_css ??= new StringBuilder();
+        css.Clear();
         if (element.NamespaceUri == Namespaces.Svg)
         {
             // Presentation attributes are author-level declarations below every author rule (SVG 2 §6.6); a value that
