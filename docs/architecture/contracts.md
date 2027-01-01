@@ -4411,3 +4411,29 @@ test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1361 of 3395*
 251 (was 182; the one left is skipped as cross-realm), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt`,
 `built-ins/String/prototype`, `built-ins/Date/prototype` and `built-ins/Array/prototype/toLocaleString` of the own engine
 unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT, en-US and ja-JP, and the own tables' ko-KR, zh-TW and en-IN).
+
+### 9.151 Style: parse caches for style attributes, presentational hints and var(), custom properties without a copy (#1617)
+
+No contract changes; the AngleSharp style engine keeps what it parsed during a restyle:
+
+| Cache (per `AngleSharpStyleEngine`, so per page) | Key | Entries at most |
+|---|---|---|
+| Parsed `style` attributes | the attribute's text, the document's URL (base URL of `url()`) and mode | 2048 |
+| Parsed presentational hints | the hints' CSS text (e.g. of a `td align`, an `img width`, an `li type`), URL and mode | 512 |
+| Parsed `var()` substitutions | the property as written, the text with `var()` substituted, the declaration's base URL and the mode | 4096 |
+
+The caches are fixed in size; when one is full, its least recently used entry goes (`LruCache`). A text longer than 4096
+characters is parsed without the cache, so a cache stays well below 32 MB per page (a parsed block of a few declarations
+is a few hundred bytes to a few KB). The parsed `DeclarationBlock` is an immutable record: elements with the same text share one.
+The caches are not thread-safe; the style engine runs on the page's engine thread (2.7).
+
+Custom properties: `ComputedStyle.CustomProperties` of the AngleSharp engine is a `CustomPropertyMap` that refers to the map of the
+parent element (for a pseudo-element, of its element) and holds only the element's own values (a hidden value for
+`initial`, a cycle or an invalid `var()`); only the own declarations are sorted and resolved, nothing is copied. An element
+that declares nothing, or only repeats the inherited values, shares its parent's map. A lookup walks the chain; a chain
+deeper than 16 maps is flattened into a new root. Counting and enumerating (getComputedStyle) flatten the chain once per map.
+`ComputedStyle`'s equality of two custom property maps asks the map first (`IEquatable<IReadOnlyDictionary<string, string>>`):
+two maps over equal parents with the same own values are equal without flattening.
+
+Quirks mode: the case-insensitive buckets of ids and classes are built once per `RuleSet`, on the first lookup in a quirks
+document, instead of a search through all buckets per class of every element.
