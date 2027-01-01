@@ -9,7 +9,7 @@ using ManagedWebEngine.Script.Jint;
 namespace ManagedWebEngine.Core.Tests;
 
 /// <summary>
-/// structuredClone, MessageChannel with a transferred port, BroadcastChannel between two pages and window.postMessage on a
+/// structuredClone, MessageChannel with a transferred port and a transferred ReadableStream (#1640), BroadcastChannel between two pages and window.postMessage on a
 /// real page of a local server (#1493): the shared messaging JavaScript gives the same results on Jint and on the own engine.
 /// </summary>
 public sealed class MessagingEngineTests
@@ -22,8 +22,9 @@ public sealed class MessagingEngineTests
         log('clone', copy.a === copy.b, copy.a !== shared, copy.d.getTime(), copy.m.get(1), copy.buffer.byteLength, buffer.byteLength);
         try { structuredClone(() => 1); } catch (e) { log('function', e.name); }
         try { structuredClone(Symbol('s')); } catch (e) { log('symbol', e.name); }
+        try { structuredClone(new ReadableStream()); } catch (e) { log('stream', e.name); }
         const steps = [];
-        const finish = () => { if (steps.length === 3) { log(...steps.sort()); console.log('done'); } };
+        const finish = () => { if (steps.length === 4) { log(...steps.sort()); console.log('done'); } };
         const outer = new MessageChannel();
         const inner = new MessageChannel();
         outer.port2.onmessage = (e) => {
@@ -32,6 +33,14 @@ public sealed class MessagingEngineTests
         };
         inner.port1.onmessage = (e) => { steps.push('inner:' + e.data.split(' ').length); finish(); };
         outer.port1.postMessage({ text: 'hello' }, [inner.port2]);
+        const stream = new ReadableStream({ start(c) { c.enqueue('chunk'); c.close(); } });
+        const streams = new MessageChannel();
+        streams.port2.onmessage = async (e) => {
+          const { value } = await e.data.getReader().read();
+          steps.push('stream:' + value + ':' + (e.data instanceof ReadableStream) + ':' + (e.data !== stream));
+          finish();
+        };
+        streams.port1.postMessage(stream, [stream]);
         const a = new BroadcastChannel('room');
         const b = new BroadcastChannel('room');
         b.onmessage = (e) => { steps.push('broadcast:' + e.data.value + ':' + (e.origin === location.origin)); b.close(); finish(); };
@@ -82,9 +91,10 @@ public sealed class MessagingEngineTests
             "clone true true 0 x 4 0",
             "function DataCloneError",
             "symbol DataCloneError",
+            "stream DataCloneError",
             "types function function [object BroadcastChannel]",
             "port hello 1 true",
-            "broadcast:7:true inner:4 window:self:true:true",
+            "broadcast:7:true inner:4 stream:chunk:true:true window:self:true:true",
         ], log);
     }
 }
