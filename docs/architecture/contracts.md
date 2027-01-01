@@ -4373,3 +4373,38 @@ features pass, among them the two of `Temporal/Duration/prototype/toLocaleString
 | Process boundary | — | `MediaProcess.GrantSystemAudioAsync`: the host grants the renderer's token the system's sound for one open (message `GrantScreen` of kind `SystemAudio`) before the answer goes on; the media message `OpenSystemAudio` (36) opens it only with that grant, the test tone always; `RevokeScreens` takes it back; `RendererProcessManager` merges `ScreenAudio` of a page and its frames' renderers into the state for the host | a renderer may not listen to the system unasked |
 | tests | — | Core `MediaCaptureTests` (a track only when allowed, none when not or with `systemAudio: 'exclude'`, the end with the share), the capture contract with the test tone (GStreamer `audiotestsrc`, and through the process), the grant through the media process, `PipeWireAudioRouterTests` over a pw-dump graph (also whether PipeWire handles the sound), the option in `ScreenCaptureDialogTests` and `screen-capture-dialog.png`, the question after the portal with its answers and `system-audio-question.png`, the selection's sound from the own dialog or the question, "Bildschirm und Ton werden geteilt" in `capture-indicator.png` | the ticket |
 | — | — | not in #1516: the sound of one window or program, Windows, echo cancellation in the microphone path; PulseAudio without PipeWire offers no option (the engine's own sound cannot be left out there; decided in the ticket's thread on 29.12.2026: the option is missing there, no warning) | the ticket |
+
+### 9.150 Script.IL: Intl.NumberFormat completed as far as .NET allows (#1604)
+
+The 69 failures of `intl402/NumberFormat` before this ticket (182 of 251 passed), grouped by cause. Solved with .NET
+globalization and the specification's own rules (37 tests; the 69th, `proto-from-ctor-realm.js`, stays skipped as
+`cross-realm`):
+
+| Group | Tests | What it has now |
+|---|---|---|
+| Option order (SetNumberFormatUnitOptions) | 2 | `currency` is checked for its form and then for being there before `currencyDisplay` is read, `unit` likewise before `unitDisplay`: `{ style: 'currency', unit: 'test' }` is a TypeError, `{ style: 'unit', currency: 'test' }` a RangeError. |
+| Currency digits outside the standard notation | 1 | The currency's minor units are the default only in the standard notation; otherwise 0 to 3 as for decimals (compact: 0 to 0 by the rounding priority). |
+| Legacy construction (normative optional ChainNumberFormat, UnwrapNumberFormat) | 3 | `Intl.NumberFormat.call(o)` on an object that inherits from NumberFormat keeps the new object under %Intl%.[[FallbackSymbol]] (`Symbol("IntlLegacyConstructedSymbol")`, not writable, enumerable or configurable) and returns `o`; `format` and `resolvedOptions` unwrap it. |
+| `Symbol.toStringTag` | 2 | `"Intl.NumberFormat"`, configurable. |
+| signDisplay with NaN | 8 | `exceptZero` gives NaN no sign, `always` a plus sign. |
+| Rounding increment | 3 | On the exact decimal digits (BigInteger), not on the double: 1.15 with increment 10 at two digits is 1.20. |
+| Numbering systems | 1 | All 78 simple-digit systems of ECMA-402's table (adlm … wcho; hanidec as before). |
+| formatRange, formatRangeToParts | 17 | PartitionNumberRangePattern: TypeError for an undefined end, RangeError for NaN, BigInt and exact decimal strings; the same text both times is `~` (approximatelySign) before it; the affixes (sign, currency, percent, unit) are shared when both ends have the same ones and they are longer than one character (ICU's heuristic: `$3 – $5`, `+$2.90–3.10`), the separator `–` (pt: ` - `) gets spaces when an affix repeats; `source` is `startRange`, `endRange` or `shared`. |
+
+Not solved: .NET's `NumberFormatInfo` has none of this data, it would need own locale data (CLDR), which the ticket asks
+to be decided first (31 tests):
+
+| Group | Tests | What .NET lacks |
+|---|---|---|
+| Accounting currency format and `US$` in ja-JP, ko-KR, zh-TW | 12 | The accounting pattern `(…)` (NumberFormatInfo has none; the own code knows it for en only) and the symbol `US$` of ko and zh-TW. |
+| Unit names and patterns in de-DE, ja-JP, ko-KR, zh-TW | 8 | Unit data at all (`時速-987 キロメートル`, `-987 公里/小時`, `-987km/h` in ko, `-987 km/h` in de); the own table has English names only. |
+| Compact notation in ko-KR, zh-TW, en-IN | 5 | Compact patterns (`9.9억`, `9.9億` with the traditional character, `1L` for en-IN's lakh); the own table has en, de, ja and zh-Hans. |
+| NaN in zh-TW | 6 | `非數值`: .NET's `NaNSymbol` for zh-TW is `NaN`. |
+
+Also own locale data, not covered by test262 in these locales: the approximately sign (`≈` in de, `約` in ja) and the
+range separator of ja (`～`); the own engine writes `~` and `–` there.
+
+test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1330 of 3395** passed (was 1293), NumberFormat 219 of
+251 (was 182), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt` and
+`built-ins/Array/prototype/toLocaleString` of the own engine unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT,
+en-US, ja-JP).
