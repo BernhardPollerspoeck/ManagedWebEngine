@@ -198,6 +198,130 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## Before the performance epic (#1613)
+
+The "before" numbers of the epic "Performance: Alltagsseiten ohne lange Tasks, Speedometer mit Wert", measured on 2027-01-01 in
+the agent container (2 cores, Linux, .NET 11, Release) on `main` at `142a06513` with the counters of #1613 on top (the ticket
+branch). The host was busy (load average around 17 on the 2 cores during the runs): one run each, read them as a direction.
+
+### What the engine reports now
+
+- **Per long task** (`LongTask`, over 50 ms): besides its kind, `ScriptMs`, `StyleMs` and `LayoutMs` apart, `RestyledElements`
+  (the elements the style engine computed again in the task) and `FullStyleRecalcs` with their `FullStyleRecalcReasons`. The
+  rest of a task is parse, paint, raster and other work. Script time includes the style and layout a script forces
+  (`getComputedStyle`, `offsetHeight`), which then count in style and layout too: in a task of kind `Script` the parts can add up
+  to more than the task.
+- **Full style recalculations** and their reasons (`StyleRecalcReasons`): `Initial` (the document's first style), `StyleSheets`
+  (a sheet inserted, removed or changed through CSSOM), `Viewport` (viewport, device pixel ratio or media type), `Insertion`
+  (nodes inserted or removed directly under the document, its root element or the body: the body's whole subtree is styled
+  again), `Attribute` (an attribute of the root element or the body that its subtree depends on, such as `class`), `Other`.
+  The page reports them per reason over its lifetime (`PerformanceMetricsReported.FullStyleRecalcs`), with the restyled
+  elements (`RestyledElements`).
+- **The longest tasks** (`PerformanceMetricsReported.LongestTasks`): the 20 longest of the page's lifetime, beside the latest 50
+  (`LongTasks`), in process and out of process (the renderer sends them over the IPC as the other figures).
+- `--layout-metrics` of `tests/ManagedWebEngine.RealSites` shows them in `summary.md`: the table "Style and layout" got the
+  columns "Restyled elements" and "Full style recalcs", and the new table "Longest tasks" lists each site's five longest tasks
+  with their split.
+
+### Real sites with Jint (`tests/real-sites.txt`)
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt <folder> --layout-metrics`; the run
+took 21 min (the busy host). Status: L loaded, T timed out. Style and layout ms over the page's lifetime; longest task: the
+longest of the page's lifetime and its split.
+
+| Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| wikipedia | Jint | L | 28.9 | 11131 | 7689 | 82063 | Initial 1, Insertion 1, Attribute 1 | 12 | 17576 = script 60, style 5791, layout 3831 |
+| github | Jint | T | - | - | - | - | - | - | - |
+| microsoft-learn | Jint | L | 10.8 | 1354 | 616 | 1679 | Initial 1, Insertion 1, Attribute 1 | 8 | 4014 = script 64, style 984, layout 368 |
+| heise | Jint | L | 13.6 | 7051 | 2889 | 18465 | Initial 2, StyleSheets 1, Insertion 1 | 13 | 8023 = script 105, style 4676, layout 990 |
+| orf | Jint | L | 24.3 | 8747 | 2502 | 8255 | Initial 2, StyleSheets 2, Insertion 2, Attribute 1 | 22 | 5628 = script 38, style 816, layout 564 |
+| wordpress-news | Jint | L | 12.6 | 4380 | 1241 | 4788 | Initial 1, Insertion 1, Attribute 1 | 15 | 5162 = script 1367, style 1903, layout 563 |
+| hacker-news | Jint | L | 4.4 | 321 | 400 | 782 | Initial 1 | 6 | 2766 = script 25, style 319, layout 371 |
+| reddit | Jint | L | 1.4 | 147 | 247 | 22 | Initial 1 | 3 | 1536 = script 24, style 0, layout 0 |
+| timelane | Jint | L | 6.0 | 899 | 1032 | 1578 | Initial 1, Attribute 1 | 7 | 3126 = script 39, style 393, layout 638 |
+| proxypass | Jint | L | 5.9 | 1170 | 661 | 3065 | Insertion 2, Initial 1 | 13 | 3028 = script 25, style 338, layout 579 |
+| nodus | Jint | L | 6.8 | 578 | 940 | 1116 | Initial 9, Viewport 4, StyleSheets 2, Insertion 2 | 23 | 2456 = script 83, style 252, layout 455 |
+| qsp | Jint | L | 4.6 | 607 | 845 | 772 | Initial 1, Attribute 1 | 4 | 3290 = script 92, style 603, layout 556 |
+| vandle | Jint | L | 6.4 | 542 | 1151 | 884 | Initial 1 | 15 | 3755 = script 22, style 483, layout 799 |
+| anvil | Jint | L | 5.0 | 438 | 569 | 416 | Initial 1 | 8 | 3709 = script 23, style 415, layout 512 |
+
+What the numbers say:
+
+- Full recalculations are few but expensive: on wikipedia, heise, orf and wordpress-news one `Insertion` under the body or one
+  `Attribute` of the root or body (a script setting a class on `html` or `body`, as most sites do at start-up) styles the whole
+  page again; wikipedia's longest task (17.6 s) holds the first style and such an attribute change: 27354 restyled elements,
+  5.8 s style and 3.8 s layout. The next three long tasks of wikipedia restyle about 13700 elements each without a full
+  recalculation (incremental updates that still reach most of the page).
+- Style usually costs more than layout on the heavy pages (wikipedia 11.1 s against 7.7 s, heise 7.1 against 2.9 s, orf 8.7
+  against 2.5 s); on the small pages layout is ahead.
+- A large part of the longest tasks is neither script nor style nor layout (wikipedia: 7.9 of 17.6 s): parse, paint and raster
+  of the first frames.
+
+### Real sites with Script.IL
+
+The run with `--engine il` follows below once it is through.
+
+### Google sign-in, both identities and both engines
+
+The `google-signin` line of `tests/bot-checks.txt` with `--firefox-mask --settle-seconds 8 --layout-metrics`, once with Jint
+and once with `--engine il`: the own identity (lite flow) and the Firefox mask (the full sign-in app).
+
+| Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| google-signin | Jint | L | 6.8 | 357 | 424 | 520 | Initial 4, Insertion 2 | 7 | 3618 = script 220, style 305, layout 330 |
+| google-signin | Jint, Firefox mask | L | 20.8 | 3155 | 4678 | 9996 | Attribute 2, Initial 1, StyleSheets 1 | 24 | 7104 = script 7098, style 808, layout 934 |
+| google-signin | Script.IL | L | 17.4 | 355 | 291 | 350 | Initial 3, Insertion 1 | 3 | 3406 = script 0, style 354, layout 250 |
+| google-signin | Script.IL, Firefox mask | L | 10.7 | 1177 | 1165 | 1219 | Initial 1, Attribute 1 | 3 | 4440 = script 0, style 1174, layout 606 |
+
+With the Firefox mask Jint spends 7.1 s of its longest task in script (style 0.8 s and layout 0.9 s of it forced by the
+script), 10000 restyled elements and two full recalculations for an attribute of the root or body. Script.IL reports no
+script time at all (script 0 ms in every task, and the page's `ScriptMs` is 0): the own engine does not call
+`IScriptHost.ScriptRan` yet, which the counters take the script time from (Jint's `JintRealm.Entered`/`Left`). Its tasks'
+script part is therefore in "other"; a finding for the epic, not fixed here.
+
+### Speedometer
+
+Not measured in this session: Speedometer 3 takes up to 45 min per engine (`tests/ManagedWebEngine.Benchmarks.Speedometer`,
+`--total-minutes 45`), more than the session had left after the real sites. The nightly run with `--both-engines` measures it
+per engine; its per-step comparison (`engines.md`) shows the first step each workload did not finish.
+
+### New benchmarks
+
+`tests/run-benchmarks.sh <folder> --filter '*DesignToken*' '*RealmBenchmarks*' '*HtmlFragment*' '*StyleGc*'`, short job, only
+generated pages. With nothing else of ours running, but the busy host: the error columns are wide.
+
+| Benchmark | Mean | Allocated |
+|---|---:|---:|
+| DesignTokenBenchmarks FullStyle (full cascade of 1000 custom properties, var() everywhere, style attributes, :has, :nth-child, 300 cards) | 134 ms | 101 MB |
+| DesignTokenBenchmarks SheetInsert (a small sheet added or removed, then style and layout) | 104 ms | 104 MB |
+| DesignTokenBenchmarks BodyAppend (`body.appendChild` of a card or its removal, then style and layout) | 235 ms | 104 MB |
+| HtmlFragmentBenchmarks DOMParser (100 cards parsed as a document) | 6.0 ms | 0.7 MB |
+| HtmlFragmentBenchmarks innerHTML (100 cards parsed as a fragment, replacing a div's children) | 2.5 ms | 0.7 MB |
+| RealmBenchmarks Jint (a window realm over a small document, one evaluation, disposed) | 73 ms | 7.3 MB |
+| RealmBenchmarks Script.IL | 41 ms | 7.4 MB |
+
+A sheet inserted and an element appended to the body cost about as much as the full cascade: both style the whole document
+again (`StyleSheets`, `Insertion`), and about 100 MB are allocated per update on a page of 300 cards.
+
+### The 50 ms of the style phase with the layout cache
+
+`StyleGcBenchmarks` styles the page of `DomChangeBenchmarks` (2000 list items, 200 paragraphs) after a switched class, once on a
+document that was never laid out and once on one that was (its nodes hold the box tree and the layout caches of #1478 and
+#1479, 22 MB more heap after the last collection: 58 against 36 MB). The style update alone takes the same time and allocates
+the same in both (20.3 against 19.1 ms, 27.8 MB each, 1500 against 1667 gen0 collections per 1000 updates). The garbage
+collections the benchmark logs ("Style GC" lines in `summary.md`) include BenchmarkDotNet's own forced collections between
+iterations, so their pause per update (26 against 27 ms) is no measure of the style phase; the counts of gen0 collections per
+update are (87 in 33 updates against 129 in 53, the same rate).
+
+So the style engine does not get slower on a laid-out document, and a larger heap alone does not make its collections more
+expensive: the 50 ms are not in the cascade. They are narrowed down to what the page's pipeline counts as its style phase
+around `UpdateStyles` (`RenderingPipeline.LayOut` measures from before `beforeStyle`, the style sheets' update, and the
+animations' restore to after the animation timeline's update) or to the collections that the layout's allocations start and
+that fall into the next style phase. The next step is a trace of the sample page with the runtime's GC events
+(`dotnet-trace collect --providers Microsoft-Windows-DotNETRuntime:0x1:4` around the headless render, or an `EventListener`
+on the GC keyword), which this session did not get to.
+
 ## Measure again
 
 ```
@@ -205,6 +329,14 @@ dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-s
 grep '^google-signin' tests/bot-checks.txt > artifacts/google.txt
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-1 --firefox-mask --settle-seconds 8 --layout-metrics
 tests/run-benchmarks.sh artifacts/benchmarks-1 --filter '*DomChange*'
+```
+
+The numbers of #1613 per engine: the real sites and Google with `--engine il` once more, and the new benchmarks:
+
+```
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/rs-il --layout-metrics --engine il
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-il --firefox-mask --settle-seconds 8 --layout-metrics --engine il
+tests/run-benchmarks.sh artifacts/benchmarks-1613 --filter '*DesignToken*' '*RealmBenchmarks*' '*HtmlFragment*' '*StyleGc*'
 ```
 
 Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`
