@@ -590,20 +590,47 @@ public sealed class InlineFormattingContext : IFormattingContext
             return line;
         }
 
-        var ellipsis = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
-        var limit = Math.Max(0, contentWidth - ellipsis.Width);
-        var end = 0f;
-        var children = Cut(line.Children, 0, limit, ref end);
+        var shaped = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
         var metrics = LayoutHelpers.MetricsOf(style, context.Fonts);
-        var x = end;
-        foreach (var run in ellipsis.Runs)
+        var ellipsis = new List<TextFragment>();
+        var x = 0f;
+        foreach (var run in shaped.Runs)
         {
-            children.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
+            ellipsis.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
                 null, style, run, metrics.Ascent));
             x += run.Width;
         }
 
-        return new LineFragment(line.Offset, line.Size, children, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
+        return EllipsizeAt(line, ellipsis, contentWidth);
+    }
+
+    /// <summary>
+    /// The line <paramref name="full"/> cut for text-overflow: ellipsis at <paramref name="visibleRight"/> (the content width,
+    /// or the end of a scrolled container's visible part, #1607): the glyphs before the ellipsis and the ellipsis after them;
+    /// the line as it is when it ends before that edge.
+    /// </summary>
+    internal static LineFragment EllipsizeAt(LineFragment full, IReadOnlyList<TextFragment> ellipsis, float visibleRight)
+    {
+        if (RightEdge(full.Children, 0) <= visibleRight + Epsilon)
+        {
+            return full;
+        }
+
+        var width = ellipsis.Sum(e => e.Size.Width);
+        var end = 0f;
+        var children = Cut(full.Children, 0, Math.Max(0, visibleRight - width), ref end);
+        foreach (var part in ellipsis)
+        {
+            children.Add(new TextFragment(new Point(end + part.Offset.X, part.Offset.Y), part.Size, null, part.Style, part.Glyphs,
+                part.Baseline));
+        }
+
+        return new LineFragment(full.Offset, full.Size, children, full.Baseline)
+        {
+            EndsWithForcedBreak = full.EndsWithForcedBreak,
+            Unellipsized = full,
+            Ellipsis = ellipsis,
+        };
     }
 
     // The last line of a clamped box (line-clamp, CSS Overflow 4 §4.3) ends with "…" (shaped with the block container's

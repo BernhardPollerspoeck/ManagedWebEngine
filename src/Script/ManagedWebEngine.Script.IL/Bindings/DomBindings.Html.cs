@@ -277,6 +277,13 @@ internal sealed partial class DomBindings
                 }
             }
 
+            if (definition.Name == "HTMLSelectElement")
+            {
+                // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection, as Jint's.
+                members.Add(new AttributeMember("options", self => Wrap(_options.GetValue(This<Element>(self),
+                    select => new HtmlCollectionData(select, childrenOnly: false, element => SelectOperations.IsListedOption(select, element))))));
+            }
+
             if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")
             {
                 members.Add(new OperationMember("setRangeText", 1, (self, args) => Guard(() =>

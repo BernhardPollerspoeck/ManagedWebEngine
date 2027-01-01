@@ -94,7 +94,9 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
             string line;
             try
             {
-                var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, 1f, fullPage: false, path);
+                // The page's own engine (--engine il) and WPT's reftest-wait protocol with its TestRendered event (#1607).
+                var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, 1f, fullPage: false, path,
+                    ownScriptEngine: OwnScriptEngine, reftestWait: true);
                 line = result.Succeeded ? "ok\t" + path : "error\t" + result.Error;
             }
             catch (Exception exception)

@@ -45,6 +45,27 @@ public static class HeadlessRenderer
     /// </summary>
     private const int MaxFollowedNavigations = 5;
 
+    private const long ReftestWaitRequest = 1;
+
+    /// <summary>
+    /// WPT's reftest-wait protocol (#1607): false at once without the class; otherwise the event TestRendered at the root,
+    /// then true two animation frames after the class is gone, so the frame with the page's last change is sent before. A
+    /// page that keeps the class for a second (it waits for something the engine lacks, such as testdriver.js) is taken as
+    /// it is then, as without the protocol, so it does not run into the runner's time limit.
+    /// </summary>
+    private const string ReftestWaitScript = """
+        new Promise(resolve => {
+          const root = document.documentElement;
+          if (!root || !root.classList.contains('reftest-wait')) { resolve(false); return; }
+          setTimeout(() => resolve(true), 1000);
+          root.dispatchEvent(new Event('TestRendered', { bubbles: true }));
+          const wait = () => root.classList.contains('reftest-wait')
+            ? requestAnimationFrame(wait)
+            : requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+          wait();
+        })
+        """;
+
     /// <summary>
     /// Renders <paramref name="url"/> at a viewport of <paramref name="width"/> × <paramref name="height"/> CSS px and
     /// <paramref name="scale"/> device pixels per CSS px. With <paramref name="fullPage"/> the viewport grows to the
@@ -56,12 +77,15 @@ public static class HeadlessRenderer
     /// null, beforeunload leave) and goes to <paramref name="dialog"/>, if given. With <paramref name="pdfPath"/> the loaded page
     /// is also printed to that PDF (#1301: A4, default margins, no backgrounds) before its PNG is written; an empty
     /// <paramref name="outputPath"/> then writes no PNG. A PDF path with <paramref name="fullPage"/>, or neither a PDF path
-    /// nor an output path, throws <see cref="ArgumentException"/>.
+    /// nor an output path, throws <see cref="ArgumentException"/>. With <paramref name="reftestWait"/> (the WPT reftest runner,
+    /// #1607) a page whose root element has the class reftest-wait gets the event TestRendered after its first frame and is
+    /// taken once it has removed the class, or after a second (WPT's reftest-wait protocol); it does not combine with a
+    /// full-page render.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
         TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null,
-        string? pdfPath = null, bool ownScriptEngine = false)
+        string? pdfPath = null, bool ownScriptEngine = false, bool reftestWait = false)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -104,6 +128,9 @@ public static class HeadlessRenderer
 
         string? error = null;
         var complete = false;
+        // The reftest-wait protocol: the frame kept while the page's answer is awaited, and whether it was asked.
+        (byte[] Pixels, int Width, int Height, int Stride)? waiting = null;
+        var reftestAsked = false;
         var documentHeight = 0f;
         int? resizedTo = null;
         var fullPageResizes = 0;
@@ -164,6 +191,8 @@ public static class HeadlessRenderer
                     fullPageResizes = 0;
                     settled = null;
                     settleUntil = DateTime.MaxValue;
+                    waiting = null;
+                    reftestAsked = false;
                     await connection.SendAsync(new Navigate(page, navigation, requested.Url), cancellationToken);
                     break;
 
@@ -208,6 +237,12 @@ public static class HeadlessRenderer
                         cancellationToken);
                     break;
 
+                case ScriptEvaluated evaluated when reftestAsked && evaluated.RequestId == ReftestWaitRequest && waiting is { } kept:
+                    // The page removed reftest-wait (or never had it) and the frames of that change came before this answer.
+                    return evaluated.Exception is { } failure
+                        ? new HeadlessRenderResult($"The reftest-wait script failed: {failure.Text}", PngWritten: false)
+                        : await WritePngAsync(kept.Pixels, kept.Width, kept.Height, kept.Stride);
+
                 case DocumentSizeChanged size:
                     documentHeight = size.Height;
                     break;
@@ -245,6 +280,20 @@ public static class HeadlessRenderer
                         {
                             settleUntil = DateTime.UtcNow.AddMilliseconds(FullPageSettleLimitMilliseconds);
                         }
+                    }
+                    else if (complete && resizedTo is null && reftestWait && !fullPage)
+                    {
+                        // Every frame until the page's answer replaces the kept one; the first asks the page.
+                        waiting = (connection.Frames.GetPixels(frame.Buffer).ToArray(), frame.Width, frame.Height, frame.Buffer.Stride);
+                        await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
+                        if (!reftestAsked)
+                        {
+                            reftestAsked = true;
+                            await connection.SendAsync(new EvaluateScript(page, ReftestWaitRequest, ReftestWaitScript, ReturnByValue: true,
+                                AwaitPromise: true, ObjectGroup: null), cancellationToken);
+                        }
+
+                        break;
                     }
                     else if (complete && resizedTo is null)
                     {

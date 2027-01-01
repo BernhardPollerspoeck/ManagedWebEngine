@@ -155,6 +155,15 @@ internal sealed partial class DomBindings
 
         Accessor(validity, "valid", t => FormValidation.Validity(ThisValidity(t)) == ValidityFlags.None);
 
+        // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection.
+        Accessor(_prototypes["HTMLSelectElement"], "options", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            var select = This<Element>(t);
+            return wrapper.Options ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], select, childrenOnly: false,
+                element => SelectOperations.IsListedOption(select, element));
+        });
+
         var form = _prototypes["HTMLFormElement"];
         Accessor(form, "elements", t =>
         {

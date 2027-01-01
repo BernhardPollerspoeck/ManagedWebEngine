@@ -112,7 +112,7 @@ public sealed class PaintPhase : IPaintPhase
             MediaFragment media => media.Style,
             _ => null,
         };
-        if (fragment is FrameFragment)
+        if (fragment is FrameFragment || (inScroller && fragment is LineFragment { Unellipsized: not null }))
         {
             return true;
         }
@@ -840,7 +840,7 @@ public sealed class PaintPhase : IPaintPhase
                         break;
                     case LineFragment line:
                         var linePosition = Add(parentPosition, line.Offset);
-                        foreach (var item in line.Children)
+                        foreach (var item in VisibleChildren(parent, line))
                         {
                             PaintInline(item, linePosition, decorations);
                         }
@@ -851,6 +851,21 @@ public sealed class PaintPhase : IPaintPhase
                         break;
                 }
             }
+        }
+
+        // A line cut by text-overflow: ellipsis in a scrolled container is cut again at the end of its visible part (CSS
+        // Overflow 4, 4.1; #1607): scrolled to its end, the line shows its whole text. What it shows depends on the scroll
+        // position, so the list is painted without scroll layers.
+        private IReadOnlyList<Fragment> VisibleChildren(BoxFragment parent, LineFragment line)
+        {
+            if (line is not { Unellipsized: { } full, Ellipsis: { } ellipsis } || !parent.IsScrollContainer)
+            {
+                return line.Children;
+            }
+
+            plan?.Unsupported();
+            var scrollX = parent.Node is { } node && offsets is not null && offsets.TryGetValue(node, out var offset) ? offset.X : 0;
+            return scrollX == 0 ? line.Children : ManagedWebEngine.Layout.Inline.InlineFormattingContext.EllipsizeAt(full, ellipsis, scrollX + line.Size.Width).Children;
         }
 
         private void PaintInline(Fragment fragment, Point parentPosition, Decoration[] decorations)
