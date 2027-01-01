@@ -4376,8 +4376,8 @@ features pass, among them the two of `Temporal/Duration/prototype/toLocaleString
 
 ### 9.150 Script.IL: Intl.DateTimeFormat in test262 intl402 (#1605)
 
-test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **176 of 245** passed (was 153), cross-realm skipped. The
-failures before the ticket by cause, and what became of them:
+test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **176 of 245** passed (was 153), cross-realm skipped; all of
+intl402 **1318 of 3395** (was 1293), no test that passed before fails. The failures before the ticket by cause, and what became of them:
 
 | Group | Tests | Now |
 |---|---|---|
