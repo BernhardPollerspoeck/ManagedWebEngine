@@ -84,6 +84,49 @@ public sealed class NumberFormatTests
             """.ReplaceLineEndings("\n"), output);
     }
 
+    /// <summary>The own CLDR tables of #1604: units, compact notation, the accounting format and NaN where .NET has none.</summary>
+    [Fact]
+    public void UnitsCompactNotationAndAccountingFromTheOwnLocaleTables()
+    {
+        var output = Run("""
+            var unit = function (locale, display, x) { return new Intl.NumberFormat(locale, { style: 'unit', unit: 'kilometer-per-hour', unitDisplay: display }).format(x); };
+            ['de-AT', 'en-US', 'ja-JP'].forEach(function (locale) {
+              console.log(locale);
+              console.log(unit(locale, 'short', -987), '|', unit(locale, 'narrow', 1), '|', unit(locale, 'long', 1), '|', unit(locale, 'long', 2));
+              console.log(new Intl.NumberFormat(locale, { style: 'unit', unit: 'hour', unitDisplay: 'long' }).format(1), '|',
+                new Intl.NumberFormat(locale, { style: 'unit', unit: 'hour', unitDisplay: 'long' }).format(3));
+              console.log(new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', currencySign: 'accounting' }).format(-987));
+              console.log(new Intl.NumberFormat(locale, { notation: 'compact' }).format(98765), new Intl.NumberFormat(locale, { notation: 'compact' }).format(987654321));
+            });
+            var longParts = new Intl.NumberFormat('ja-JP', { style: 'unit', unit: 'kilometer-per-hour', unitDisplay: 'long' }).formatToParts(-987);
+            console.log(longParts.map(function (p) { return p.type + ':' + p.value; }).join('|'));
+            console.log(unit('ko-KR', 'long', -987), new Intl.NumberFormat('ko-KR', { notation: 'compact' }).format(9876), unit('zh-TW', 'short', 987));
+            console.log(new Intl.NumberFormat('zh-TW').format(NaN), new Intl.NumberFormat('zh-TW').resolvedOptions().locale, new Intl.NumberFormat('zh-TW', { notation: 'compact' }).format(98765432));
+            console.log(new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'USD', currencySign: 'accounting' }).format(-987), new Intl.NumberFormat('en-IN', { notation: 'compact' }).format(100000));
+            """);
+        Assert.Equal("""
+            de-AT
+            -987 km/h | 1 km/h | 1 Kilometer pro Stunde | 2 Kilometer pro Stunde
+            1 Stunde | 3 Stunden
+            -$ 987,00
+            98 765 988 Mio.
+            en-US
+            -987 km/h | 1km/h | 1 kilometer per hour | 2 kilometers per hour
+            1 hour | 3 hours
+            ($987.00)
+            99K 988M
+            ja-JP
+            -987 km/h | 1km/h | 時速 1 キロメートル | 時速 2 キロメートル
+            1 時間 | 3 時間
+            ($987.00)
+            9.9万 9.9億
+            unit:時速|literal: |minusSign:-|integer:987|literal: |unit:キロメートル
+            시속 -987킬로미터 9.9천 987 公里/小時
+            非數值 zh-TW 9877萬
+            (US$987.00) 1L
+            """.ReplaceLineEndings("\n"), output);
+    }
+
     [Fact]
     public void FormatRange()
     {
@@ -97,6 +140,8 @@ public sealed class NumberFormatTests
             var eur = new Intl.NumberFormat('de-AT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
             console.log(eur.formatRange(3, 5), new Intl.NumberFormat('de-AT').formatRange(1234.5, 5678));
             console.log(new Intl.NumberFormat('en-US', { style: 'percent' }).formatRange(0.1, 0.25));
+            // CLDR's approximately signs and the Japanese range separator (#1604).
+            console.log(eur.formatRange(2.9, 3.1), new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 }).formatRange(2.9, 3.1), new Intl.NumberFormat('ja-JP').formatRange(3, 5));
             try { usd.formatRange(NaN, 1); } catch (e) { console.log(e.name); }
             try { usd.formatRange(1); } catch (e) { console.log(e.name); }
             """);
@@ -107,6 +152,7 @@ public sealed class NumberFormatTests
             currency:$:startRange|integer:3:startRange|literal: – :shared|currency:$:endRange|integer:5:endRange
             € 3–5 1 234,5–5 678
             10% – 25%
+            ≈€ 3 約3 3～5
             RangeError
             TypeError
             """.ReplaceLineEndings("\n"), output);

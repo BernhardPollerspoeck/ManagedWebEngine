@@ -47,6 +47,24 @@ internal sealed class NumberFormatter
 
     private string Language => IntlLocales.Language(DataLocale);
 
+    /// <summary>
+    /// The key of the own CLDR tables (#1604): zh-Hant for Traditional Chinese (a Hant script or Taiwan, Hong Kong, Macao),
+    /// en-IN for Indian English, the language otherwise.
+    /// </summary>
+    private string DataKey
+    {
+        get
+        {
+            var subtags = DataLocale.Split('-');
+            return subtags[0] switch
+            {
+                "zh" when subtags.Any(t => t is "Hant" or "TW" or "HK" or "MO") => "zh-Hant",
+                "en" when subtags.Contains("IN") => "en-IN",
+                var language => language,
+            };
+        }
+    }
+
     // ----- Digits -----
 
     /// <summary>The decimal digits of |x| in its shortest round-trip form: value = 0.digits × 10^exponent.</summary>
@@ -273,7 +291,7 @@ internal sealed class NumberFormatter
         var isZero = x == 0;
         if (double.IsNaN(x))
         {
-            number.Add(new Part("nan", IntlLocales.Invariant ? "NaN" : info.NaNSymbol));
+            number.Add(new Part("nan", info.NaNSymbol));
             negative = false;
         }
         else if (double.IsInfinity(x))
@@ -358,7 +376,7 @@ internal sealed class NumberFormatter
             sign = "+";
         }
 
-        var accounting = Style == "currency" && CurrencySign == "accounting" && sign == "-" && Language == "en";
+        var accounting = Style == "currency" && CurrencySign == "accounting" && sign == "-" && Language is "en" or "ja" or "ko" or "zh";
         if (sign is not null && !accounting)
         {
             parts.Add(new Part(sign == "-" ? "minusSign" : "plusSign", sign == "-" ? info.NegativeSign : info.PositiveSign));
@@ -441,7 +459,9 @@ internal sealed class NumberFormatter
     {
         if (string.Concat(start.Select(p => p.Value)) == string.Concat(end.Select(p => p.Value)))
         {
-            return [new Part("approximatelySign", "~", "shared"), .. start.Select(p => p with { Source = "shared" })];
+            // CLDR's approximatelySign: ≈ in German, 約 in Japanese, ~ otherwise.
+            var approximately = Language switch { "de" => "≈", "ja" => "約", _ => "~" };
+            return [new Part("approximatelySign", approximately, "shared"), .. start.Select(p => p with { Source = "shared" })];
         }
 
         static bool IsNumber(Part p) => p.Type is "integer" or "group" or "decimal" or "fraction" or "nan" or "infinity" or "compact"
@@ -458,7 +478,8 @@ internal sealed class NumberFormatter
         var (endPrefix, endNumber, endSuffix) = Split(end);
         var affixes = Text(startPrefix) + Text(startSuffix);
         var collapse = Text(startPrefix) == Text(endPrefix) && Text(startSuffix) == Text(endSuffix) && affixes.EnumerateRunes().Count() > 1;
-        var separator = Language == "pt" ? " - " : "–";
+        // CLDR's range pattern: "{0} - {1}" in Portuguese, "{0}～{1}" in Japanese, "{0}–{1}" otherwise.
+        var separator = Language switch { "pt" => " - ", "ja" => "～", _ => "–" };
         if (!collapse && affixes.Length > 0 && !separator.StartsWith(' '))
         {
             separator = " " + separator + " ";
@@ -561,12 +582,17 @@ internal sealed class NumberFormatter
     private List<(int Exponent, string? Suffix, string? One)> CompactTable()
     {
         var longForm = CompactDisplay == "long";
-        return Language switch
+        return DataKey switch
         {
             "de" => longForm
                 ? [(0, null, null), (3, " Tausend", null), (6, " Millionen", " Million"), (9, " Milliarden", " Milliarde"), (12, " Billionen", " Billion")]
                 : [(0, null, null), (6, " Mio.", null), (9, " Mrd.", null), (12, " Bio.", null)],
             "ja" or "zh" => [(0, null, null), (4, "万", null), (8, Language == "ja" ? "億" : "亿", null), (12, "兆", null)],
+            "zh-Hant" => [(0, null, null), (4, "萬", null), (8, "億", null), (12, "兆", null)],
+            "ko" => [(0, null, null), (3, "천", null), (4, "만", null), (8, "억", null), (12, "조", null)],
+            "en-IN" => longForm
+                ? [(0, null, null), (3, " thousand", null), (5, " lakh", null), (7, " crore", null)]
+                : [(0, null, null), (3, "K", null), (5, "L", null), (7, "Cr", null)],
             _ => longForm
                 ? [(0, null, null), (3, " thousand", null), (6, " million", null), (9, " billion", null), (12, " trillion", null)]
                 : [(0, null, null), (3, "K", null), (6, "M", null), (9, "B", null), (12, "T", null)],
@@ -607,6 +633,12 @@ internal sealed class NumberFormatter
                 return known.Name ?? code;
             case "narrowSymbol":
                 return known.Narrow ?? code;
+        }
+
+        // CLDR's symbol of the US dollar in Korean and Chinese (#1604); .NET knows a currency's symbol only in its own region.
+        if (code == "USD" && Language is "ko" or "zh")
+        {
+            return "US$";
         }
 
         if (!IntlLocales.Invariant)
@@ -669,9 +701,93 @@ internal sealed class NumberFormatter
         ["yard"] = ("yd", "yd", "yard", "yards"), ["year"] = ("yr", "y", "year", "years"),
     };
 
+    /// <summary>
+    /// CLDR's unit patterns (short, narrow, long for one and other; {0} is the number) of the locales test262 checks and a few
+    /// common units (#1604): German, Japanese, Korean and Traditional Chinese. Other locales and units use the English names.
+    /// </summary>
+    private static readonly Dictionary<(string Locale, string Unit), (string Short, string Narrow, string LongOne, string LongOther)> LocalUnits = new()
+    {
+        [("de", "kilometer-per-hour")] = ("{0} km/h", "{0} km/h", "{0} Kilometer pro Stunde", "{0} Kilometer pro Stunde"),
+        [("de", "kilometer")] = ("{0} km", "{0} km", "{0} Kilometer", "{0} Kilometer"),
+        [("de", "meter")] = ("{0} m", "{0} m", "{0} Meter", "{0} Meter"),
+        [("de", "kilogram")] = ("{0} kg", "{0} kg", "{0} Kilogramm", "{0} Kilogramm"),
+        [("de", "hour")] = ("{0} Std.", "{0} Std.", "{0} Stunde", "{0} Stunden"),
+        [("de", "minute")] = ("{0} Min.", "{0} Min.", "{0} Minute", "{0} Minuten"),
+        [("de", "second")] = ("{0} Sek.", "{0} s", "{0} Sekunde", "{0} Sekunden"),
+        [("ja", "kilometer-per-hour")] = ("{0} km/h", "{0}km/h", "時速 {0} キロメートル", "時速 {0} キロメートル"),
+        [("ja", "kilometer")] = ("{0} km", "{0}km", "{0} キロメートル", "{0} キロメートル"),
+        [("ja", "meter")] = ("{0} m", "{0}m", "{0} メートル", "{0} メートル"),
+        [("ja", "kilogram")] = ("{0} kg", "{0}kg", "{0} キログラム", "{0} キログラム"),
+        [("ja", "hour")] = ("{0} 時間", "{0}時間", "{0} 時間", "{0} 時間"),
+        [("ja", "minute")] = ("{0} 分", "{0}分", "{0} 分", "{0} 分"),
+        [("ja", "second")] = ("{0} 秒", "{0}秒", "{0} 秒", "{0} 秒"),
+        [("ko", "kilometer-per-hour")] = ("{0}km/h", "{0}km/h", "시속 {0}킬로미터", "시속 {0}킬로미터"),
+        [("ko", "kilometer")] = ("{0}km", "{0}km", "{0}킬로미터", "{0}킬로미터"),
+        [("ko", "meter")] = ("{0}m", "{0}m", "{0}미터", "{0}미터"),
+        [("ko", "kilogram")] = ("{0}kg", "{0}kg", "{0}킬로그램", "{0}킬로그램"),
+        [("ko", "hour")] = ("{0}시간", "{0}시간", "{0}시간", "{0}시간"),
+        [("ko", "minute")] = ("{0}분", "{0}분", "{0}분", "{0}분"),
+        [("ko", "second")] = ("{0}초", "{0}초", "{0}초", "{0}초"),
+        [("zh-Hant", "kilometer-per-hour")] = ("{0} 公里/小時", "{0}公里/小時", "每小時 {0} 公里", "每小時 {0} 公里"),
+        [("zh-Hant", "kilometer")] = ("{0} 公里", "{0}公里", "{0} 公里", "{0} 公里"),
+        [("zh-Hant", "meter")] = ("{0} 公尺", "{0}公尺", "{0} 公尺", "{0} 公尺"),
+        [("zh-Hant", "kilogram")] = ("{0} 公斤", "{0}公斤", "{0} 公斤", "{0} 公斤"),
+        [("zh-Hant", "hour")] = ("{0} 小時", "{0}小時", "{0} 小時", "{0} 小時"),
+        [("zh-Hant", "minute")] = ("{0} 分鐘", "{0}分", "{0} 分鐘", "{0} 分鐘"),
+        [("zh-Hant", "second")] = ("{0} 秒", "{0}秒", "{0} 秒", "{0} 秒"),
+    };
+
+    /// <summary>
+    /// The number in a unit pattern of <see cref="LocalUnits"/>: the text before and after {0} is the unit, the spaces at its
+    /// edges are literals; the text before goes before the sign (時速 -987 キロメートル).
+    /// </summary>
+    private static void AddUnitPattern(List<Part> parts, List<Part> number, string pattern)
+    {
+        static List<Part> Affix(string text)
+        {
+            var core = text.Trim();
+            var start = text.IndexOf(core, StringComparison.Ordinal);
+            var result = new List<Part>();
+            if (core.Length == 0)
+            {
+                return text.Length > 0 ? [new Part("literal", text)] : result;
+            }
+
+            if (start > 0)
+            {
+                result.Add(new Part("literal", text[..start]));
+            }
+
+            result.Add(new Part("unit", core));
+            if (start + core.Length < text.Length)
+            {
+                result.Add(new Part("literal", text[(start + core.Length)..]));
+            }
+
+            return result;
+        }
+
+        var at = pattern.IndexOf("{0}", StringComparison.Ordinal);
+        parts.InsertRange(0, Affix(pattern[..at]));
+        parts.AddRange(number);
+        parts.AddRange(Affix(pattern[(at + 3)..]));
+    }
+
     private void AddUnit(List<Part> parts, List<Part> number, double x)
     {
         var unit = Unit!;
+        if (LocalUnits.TryGetValue((DataKey, unit), out var local))
+        {
+            var singular = Math.Abs(x) == 1 && !number.Any(p => p.Type == "fraction");
+            AddUnitPattern(parts, number, UnitDisplay switch
+            {
+                "narrow" => local.Narrow,
+                "long" => singular ? local.LongOne : local.LongOther,
+                _ => local.Short,
+            });
+            return;
+        }
+
         var per = unit.IndexOf("-per-", StringComparison.Ordinal);
         var (first, second) = per > 0 ? (unit[..per], unit[(per + 5)..]) : (unit, (string?)null);
         var one = Math.Abs(x) == 1 && Language == "en" && !number.Any(p => p.Type == "fraction");

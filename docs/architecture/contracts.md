@@ -4374,7 +4374,7 @@ features pass, among them the two of `Temporal/Duration/prototype/toLocaleString
 | tests | — | Core `MediaCaptureTests` (a track only when allowed, none when not or with `systemAudio: 'exclude'`, the end with the share), the capture contract with the test tone (GStreamer `audiotestsrc`, and through the process), the grant through the media process, `PipeWireAudioRouterTests` over a pw-dump graph (also whether PipeWire handles the sound), the option in `ScreenCaptureDialogTests` and `screen-capture-dialog.png`, the question after the portal with its answers and `system-audio-question.png`, the selection's sound from the own dialog or the question, "Bildschirm und Ton werden geteilt" in `capture-indicator.png` | the ticket |
 | — | — | not in #1516: the sound of one window or program, Windows, echo cancellation in the microphone path; PulseAudio without PipeWire offers no option (the engine's own sound cannot be left out there; decided in the ticket's thread on 29.12.2026: the option is missing there, no warning) | the ticket |
 
-### 9.150 Script.IL: Intl.NumberFormat completed as far as .NET allows (#1604)
+### 9.150 Script.IL: Intl.NumberFormat completed (#1604)
 
 The 69 failures of `intl402/NumberFormat` before this ticket (182 of 251 passed), grouped by cause. Solved with .NET
 globalization and the specification's own rules (37 tests; the 69th, `proto-from-ctor-realm.js`, stays skipped as
@@ -4391,20 +4391,23 @@ globalization and the specification's own rules (37 tests; the 69th, `proto-from
 | Numbering systems | 1 | All 78 simple-digit systems of ECMA-402's table (adlm … wcho; hanidec as before). |
 | formatRange, formatRangeToParts | 17 | PartitionNumberRangePattern: TypeError for an undefined end, RangeError for NaN, BigInt and exact decimal strings; the same text both times is `~` (approximatelySign) before it; the affixes (sign, currency, percent, unit) are shared when both ends have the same ones and they are longer than one character (ICU's heuristic: `$3 – $5`, `+$2.90–3.10`), the separator `–` (pt: ` - `) gets spaces when an affix repeats; `source` is `startRange`, `endRange` or `shared`. |
 
-Not solved: .NET's `NumberFormatInfo` has none of this data, it would need own locale data (CLDR), which the ticket asks
-to be decided first (31 tests):
+Solved with own small CLDR tables, as decided in the ticket's thread on 01.01.2027 (31 tests; .NET's `NumberFormatInfo`
+has none of this data, except the NaN of zh-TW):
 
-| Group | Tests | What .NET lacks |
+| Group | Tests | What it has now |
 |---|---|---|
-| Accounting currency format and `US$` in ja-JP, ko-KR, zh-TW | 12 | The accounting pattern `(…)` (NumberFormatInfo has none; the own code knows it for en only) and the symbol `US$` of ko and zh-TW. |
-| Unit names and patterns in de-DE, ja-JP, ko-KR, zh-TW | 8 | Unit data at all (`時速-987 キロメートル`, `-987 公里/小時`, `-987km/h` in ko, `-987 km/h` in de); the own table has English names only. |
-| Compact notation in ko-KR, zh-TW, en-IN | 5 | Compact patterns (`9.9억`, `9.9億` with the traditional character, `1L` for en-IN's lakh); the own table has en, de, ja and zh-Hans. |
-| NaN in zh-TW | 6 | `非數值`: .NET's `NaNSymbol` for zh-TW is `NaN`. |
+| Accounting currency format and `US$` in ja-JP, ko-KR, zh-TW | 12 | The accounting pattern `(…)` in en, ja, ko and zh (de and others keep the minus sign, as CLDR); `US$` for the US dollar in ko and zh. |
+| Unit names and patterns in de-DE, ja-JP, ko-KR, zh-TW | 8 | `LocalUnits` (`IntlNumberFormat.cs`): CLDR's short, narrow and long patterns of kilometer-per-hour, kilometer, meter, kilogram, hour, minute and second in de, ja, ko and zh-Hant (long one and other for de); the text around `{0}` is the `unit` part, its edge spaces `literal`, a text before the number goes before the sign (`時速 -987 キロメートル`). Other locales and units keep the English names. |
+| Compact notation in ko-KR, zh-TW, en-IN | 5 | The compact table has ko (천, 만, 억, 조), zh-Hant (萬, 億, 兆) and en-IN (K, L, Cr; long thousand, lakh, crore) beside en, de, ja and zh-Hans. |
+| NaN in zh-TW | 6 | Not a table: .NET lists Traditional Chinese only as `zh-Hant-TW`, so `zh-TW` fell back to `zh`. The locale lookup (`IntlLocales.BestAvailable`) now takes a language and region that .NET lists only with a script as it is (zh-TW, zh-CN, sr-RS); its culture has `非數值`. |
 
-Also own locale data, not covered by test262 in these locales: the approximately sign (`≈` in de, `約` in ja) and the
-range separator of ja (`～`); the own engine writes `~` and `–` there.
+Also from CLDR: the approximately sign (`≈` in de, `約` in ja, `~` otherwise) and the range separator (`～` in ja, ` - ` in
+pt, `–` otherwise). The tables key on `zh-Hant` for a Hant script or Taiwan, Hong Kong and Macao, `en-IN`, or the
+language. The notice is in THIRD-PARTY-NOTICES (Unicode CLDR, Unicode-3.0). Full CLDR data is not in the engine (its own
+ticket if needed).
 
-test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1330 of 3395** passed (was 1293), NumberFormat 219 of
-251 (was 182), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt` and
-`built-ins/Array/prototype/toLocaleString` of the own engine unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT,
+test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1361 of 3395** passed (was 1293), NumberFormat 250 of
+251 (was 182; the one left is skipped as cross-realm), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt`,
+`built-ins/String/prototype`, `built-ins/Date/prototype` and `built-ins/Array/prototype/toLocaleString` of the own engine
+unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT,
 en-US, ja-JP).
