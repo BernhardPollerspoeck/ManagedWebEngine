@@ -662,7 +662,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // True if all children of the node are restyled with their subtrees (#1615): a child was inserted or removed and some
     // selector is structural (:nth-*, :first/last/only-*, +, ~), or a child's class, id or attribute is used in the argument
-    // of :nth-child(An+B of S), which counts its siblings in both directions.
+    // of :nth-child(An+B of S), which counts its siblings in both directions, or with such a selector some child is restyled
+    // for another reason (its custom element state, a state change).
     private static bool ForcesChildren(Node parentNode, StyleScope scope)
     {
         var flags = parentNode.Flags;
@@ -678,8 +679,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         for (var child = parentNode.FirstChild; child is not null; child = child.NextSibling)
         {
-            if (child is Element { Flags: var childFlags } element && (childFlags & NodeFlags.AttributeStyleDirty) != 0
-                && (scope.InvalidationFor(element) & Invalidation.AllSiblings) != 0)
+            if (child is Element { Flags: var childFlags } element
+                && ((scope.HasNthOf && (childFlags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty)) != 0)
+                    || ((childFlags & NodeFlags.AttributeStyleDirty) != 0 && (scope.InvalidationFor(element) & Invalidation.AllSiblings) != 0)))
             {
                 return true;
             }
@@ -1173,6 +1175,8 @@ internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot?
     public bool HasSiblingCombinators => Rules.HasSiblingCombinators || UserAgent?.HasSiblingCombinators == true;
 
     public bool HasEmpty => Rules.HasEmpty || UserAgent?.HasEmpty == true;
+
+    public bool HasNthOf => Rules.HasNthOf || UserAgent?.HasNthOf == true;
 
     // What the element's recorded class, id and attribute changes restyle (#1615). A shadow host (:host(), ::part() of its
     // tree), a slotted element (::slotted()) and every element of a document with shadow trees (:host-context() looks at the

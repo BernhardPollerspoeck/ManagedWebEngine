@@ -139,6 +139,12 @@ internal sealed class RuleSet
     /// <summary>Some selector has a sibling combinator (+, ~) outside :has(): a restyled element restyles its following siblings.</summary>
     public bool HasSiblingCombinators { get; private set; }
 
+    /// <summary>
+    /// Some selector has :nth-child(An+B of S) or :nth-last-child(An+B of S): a child restyled for any reason (its custom
+    /// element state, a state, a class) can change the index of its siblings in both directions.
+    /// </summary>
+    public bool HasNthOf { get; private set; }
+
     /// <summary>Some selector has :empty: an inserted or removed child restyles its parent with its subtree and following siblings.</summary>
     public bool HasEmpty { get; private set; }
 
@@ -507,6 +513,7 @@ internal sealed class RuleSet
                 or PseudoClass.LastOfType or PseudoClass.OnlyOfType or PseudoClass.NthChild or PseudoClass.NthLastChild
                 or PseudoClass.NthOfType or PseudoClass.NthLastOfType:
                 NoteStructural(compound);
+                HasNthOf |= pseudo.Argument is not null;
                 NoteArgument(pseudo, position | Invalidation.AllSiblings);
                 break;
             case PseudoClass.Empty:

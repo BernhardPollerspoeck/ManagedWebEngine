@@ -172,6 +172,30 @@ public sealed class DomChangeInvalidationTests
         Assert.Equal(1, engine.RestyledElements);
     }
 
+    [Fact]
+    public void A_custom_element_defined_later_restyles_the_siblings_of_nth_child_of_defined()
+    {
+        // As WPT css/selectors/invalidation/nth-child-of-pseudo-class.html.
+        var page = new StyledDocument();
+        var list = page.Add("div");
+        page.Add(list, "not-defined");
+        var late = page.Add(list, "my-element");
+        var first = page.Add(list, "p");
+        var second = page.Add(list, "p");
+        late.CustomElementState = CustomElementState.Undefined;
+        const string Css = "p { color: rgb(255, 0, 0) } p:nth-child(odd of :defined) { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        var before = (StyledDocument.Of(first).Color, StyledDocument.Of(second).Color);
+
+        late.CustomElementState = CustomElementState.Custom;
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        var incremental = (StyledDocument.Of(first).Color, StyledDocument.Of(second).Color);
+        Styled(page, Css);
+
+        Assert.NotEqual(before, incremental);
+        Assert.Equal((StyledDocument.Of(first).Color, StyledDocument.Of(second).Color), incremental);
+    }
+
     // The page of DomChangeBenchmarks (tests/ManagedWebEngine.Benchmarks/PipelineBenchmarks.cs): a form, a list of 2000 items
     // with a bold word each, 200 paragraphs; its counts are in docs/investigations/layout-baseline.md.
     [Fact]
