@@ -23,6 +23,19 @@ public sealed class OwnEngineDomBindingTests
         """;
 
     [Fact]
+    public void Console_assert_logs_an_error_only_for_a_false_condition()
+    {
+        // Speedometer's runner asserts before it reads its result (#1614).
+        var log = Run("""
+            console.assert(true, 'no');
+            console.assert(false, 'x', 2);
+            console.assert(0);
+            """);
+
+        Assert.Equal(["Error: Assertion failed: x 2", "Error: Assertion failed"], log);
+    }
+
+    [Fact]
     public void ReplaceChildren_replaces_all_children_and_checks_the_hierarchy_first()
     {
         // ParentNode.replaceChildren (DOM standard, #1614) on an element, a document fragment and a document.
