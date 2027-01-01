@@ -10,6 +10,9 @@ public interface IStyleEngine
     /// Replaces the page's style sheets that apply to the document: user, then author sheets in document order (with the
     /// fetched targets of @import before the sheet that imports them). The style engine brings and applies its own
     /// user-agent style sheet first (#1125, design 9.3); a sheet passed with origin UserAgent still cascades as UA.
+    /// An engine may compare the sheets with those of the last call by reference (#1616): pass an unchanged sheet, and the
+    /// unchanged rules of a changed one, as the same instances, so it restyles only what the changed rules can match; new
+    /// instances of the same content restyle the whole document.
     /// </summary>
     void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
 

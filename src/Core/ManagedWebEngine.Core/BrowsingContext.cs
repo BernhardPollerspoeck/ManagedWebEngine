@@ -2953,9 +2953,10 @@ internal sealed partial class BrowsingContext : IDisposable
     private sealed record ElementSheets(string? Key, List<StyleSheet> Sheets);
 
     /// <summary>
-    /// The sheets of the document tree in tree order (#1452, #1616: from the style and link elements the document keeps): each style element's (parsed again when its text changed, a
-    /// script-inserted one on first sight) and each style sheet link's once loaded; a sheet changed through CSSOM in place of
-    /// the element's own sheet (its imports stay), a disabled sheet left out.
+    /// The sheets of the document tree in tree order (#1452; #1616: from the style and link elements the document keeps):
+    /// each style element's (parsed again when its text changed, a script-inserted one on first sight) and each style sheet
+    /// link's once loaded; a sheet changed through CSSOM in place of the element's own sheet (its imports stay), a disabled
+    /// sheet left out.
     /// </summary>
     private List<StyleSheet> CollectDocumentSheets(Document document)
     {
@@ -3006,7 +3007,8 @@ internal sealed partial class BrowsingContext : IDisposable
                 if (!cssom.Disabled)
                 {
                     sheets.AddRange(own.Take(own.Count - 1));
-                    sheets.Add(CssomSheet(cssom, cssom.BaseHref is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode));
+                    sheets.Add(CssomSheet(cssom, cssom.BaseHref is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode,
+                        own[^1]));
                 }
             }
             else
@@ -3048,13 +3050,19 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>
     /// The parsed sheet of a CSSOM sheet's rules, cached on it per version. One rule inserted or deleted since the cached
     /// version (insertRule, deleteRule) keeps the other parsed rules as they are (#1616), so the style engine sees the one
-    /// rule that changed and restyles only the elements it can match.
+    /// rule that changed and restyles only the elements it can match. <paramref name="initial"/> is the element's own parsed
+    /// sheet (from its text): the first change is compared with it and the sheet's rules before any change.
     /// </summary>
-    private StyleSheet CssomSheet(CssStyleSheet cssom, Url baseUrl, DocumentMode mode)
+    private StyleSheet CssomSheet(CssStyleSheet cssom, Url baseUrl, DocumentMode mode, StyleSheet? initial = null)
     {
         if (cssom.EngineData is CssomParse cached && cached.Version == cssom.Version)
         {
             return cached.Sheet;
+        }
+
+        if (cssom.EngineData is null && initial is not null && !cssom.IsConstructed)
+        {
+            cssom.EngineData = new CssomParse(0, initial, [.. cssom.InitialRules]);
         }
 
         var models = cssom.Rules.ToArray();

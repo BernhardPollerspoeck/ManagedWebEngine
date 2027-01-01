@@ -156,9 +156,20 @@ public abstract partial class Node : EventTarget
         MarkAncestorsChildStyleDirty();
     }
 
-    /// <summary>Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty and StateStyleDirty; called by the style engine after recomputing.</summary>
+    /// <summary>Sets RuleStyleDirty on this node and ChildStyleDirty on its ancestors (the style engine, after a sheet change).</summary>
+    public void MarkRuleStyleDirty()
+    {
+        _flags |= NodeFlags.RuleStyleDirty;
+        MarkAncestorsChildStyleDirty();
+    }
+
+    /// <summary>
+    /// Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty, StateStyleDirty and RuleStyleDirty; called by the style engine
+    /// after recomputing.
+    /// </summary>
     public void ClearStyleFlags() =>
-        _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty);
+        _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty
+            | NodeFlags.RuleStyleDirty);
 
     /// <summary>
     /// The layout's data of this node (#1478): the boxes it generated in the last layout, which the next layout keeps while the

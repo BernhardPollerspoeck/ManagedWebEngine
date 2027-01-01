@@ -95,12 +95,12 @@ public sealed class ShadowRoot : DocumentFragment
 
     /// <summary>
     /// The shadow root's style sheets may have changed (a style or link element inside it, a loaded linked sheet, its adopted
-    /// sheets): it joins the document's list that Core collects again before the next style update.
+    /// sheets): it joins the document's list that Core collects again before the next style update. The style engine marks
+    /// what the changed sheets restyle (#1616: only the elements a new rule can match, or the host's whole subtree).
     /// </summary>
     public void MarkStyleSheetsDirty()
     {
         NodeDocument.ShadowRootsWithDirtySheets.Add(this);
-        Host.MarkSubtreeStyleDirty();
         Host.MarkSelfLayoutDirty();
     }
 

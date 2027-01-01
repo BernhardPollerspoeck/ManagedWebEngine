@@ -38,13 +38,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         if (state.Updated && state.Rules is { } rules && old is not null)
         {
             var reason = ApplySheetChange(old, all, rules, state.Environment, document, state.ContainerSizes, out var rebuilt);
+            LastFullRestyleReason = reason;
             if (reason is null)
             {
                 state.Rules = rebuilt ?? rules;
                 return;
             }
-
-            LastFullRestyleReason = reason;
         }
 
         state.Rules = null;
@@ -63,13 +62,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             var reason = ApplySheetChange(old, all, rules, state.Environment, root, _documents.GetOrCreateValue(root.NodeDocument).ContainerSizes,
                 out var rebuilt);
+            LastFullRestyleReason = reason;
             if (reason is null)
             {
                 state.Rules = rebuilt ?? rules;
                 return;
             }
-
-            LastFullRestyleReason = reason;
         }
 
         state.Rules = null;
@@ -77,8 +75,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     /// <summary>
-    /// Why the last change of a tree's sheets restyled the whole tree (#1616), null before any: a sheet inserted in the middle
-    /// of the order, removed or disabled, an @import, @layer or @keyframes rule, a universal rule, ... For tests and measurements.
+    /// Why the last change of a tree's sheets restyled the whole tree (#1616): a sheet inserted in the middle of the order,
+    /// removed or disabled, an @import, @layer or @keyframes rule, a universal rule, ... Null before any change and after one
+    /// that restyled only the elements its rules can match. For tests and measurements.
     /// </summary>
     internal string? LastFullRestyleReason { get; private set; }
 
@@ -86,13 +85,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     /// Applies a change of a tree's sheets without restyling the whole tree where it can (#1616): sheets appended after the
     /// others, or rules appended to the last sheet, extend the rule set; one rule inserted into or removed from a sheet
     /// builds the rule set again (the other rules keep their relative order). Either way only the elements in the buckets
-    /// of the new or removed rules (id, class, tag) are marked dirty. Returns null when applied (<paramref name="rebuilt"/>
+    /// of the new or removed rules (id, class, tag) are marked dirty. Sheets and rules are compared by reference: the
+    /// caller passes an unchanged sheet or rule as the same instance. Returns null when applied (<paramref name="rebuilt"/>
     /// is the new rule set, or null when <paramref name="rules"/> was extended), else the reason the tree is restyled whole.
     /// </summary>
-    // The elements marked dirty only because new or removed rules can match them (#1616), until they are restyled.
-    private readonly HashSet<Element> _ruleCandidates = [];
-
-    private string? ApplySheetChange(IReadOnlyList<StyleSheet> old, IReadOnlyList<StyleSheet> now, RuleSet rules,
+    private static string? ApplySheetChange(IReadOnlyList<StyleSheet> old, IReadOnlyList<StyleSheet> now, RuleSet rules,
         StyleEnvironment environment, Node tree, Dictionary<Element, Size> containerSizes, out RuleSet? rebuilt)
     {
         rebuilt = null;
@@ -238,20 +235,15 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // Marks the elements of the tree (the document's or a shadow tree's, not the shadow trees in it) that sit in a bucket of
     // the changed rules; a changed style restyles their descendants too.
-    private void MarkCandidates(Node tree, RuleSet probe)
+    private static void MarkCandidates(Node tree, RuleSet probe)
     {
         var node = tree.FirstChild;
         while (node is not null)
         {
             if (node is Element element && probe.InBuckets(element))
             {
-                if ((element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) == 0)
-                {
-                    // Dirty only for the new rules: its following siblings need no restyle for it, as after a DOM change.
-                    _ruleCandidates.Add(element);
-                }
-
-                element.MarkStyleDirty();
+                // Only its rules changed: unlike after a DOM change, its following siblings need no restyle for it.
+                element.MarkRuleStyleDirty();
             }
 
             if (node.FirstChild is { } child)
@@ -355,6 +347,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
+
+    /// <summary>How many elements all <see cref="UpdateStyles"/> calls recomputed together (for tests across several updates).</summary>
+    internal long TotalRestyledElements { get; private set; }
 
     public bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => MediaEvaluator.Matches(media, environment);
 
@@ -540,7 +535,6 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
-        _ruleCandidates.Clear();
     }
 
     public IReadOnlyCollection<Element> GetQueryContainers(Document document)
@@ -890,7 +884,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             if (children.Current is Element element)
             {
-                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0 && !_ruleCandidates.Remove(element)
+                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
                     || (element.ChangedState & scope.SiblingStates) != ElementState.None;
                 var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, checkHas, scope, context);
                 siblingDirty |= dirty || hasChangedForSiblings;
@@ -912,9 +906,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             || (changedState & scope.AncestorStates) != ElementState.None
             || (changedState != ElementState.None && element.ShadowRoot is not null) || (has & HasPositions.Subtree) != 0;
         var changed = false;
-        if (subtree || old is null || (changedState & scope.SubjectStates) != ElementState.None || (has & HasPositions.Subject) != 0)
+        // RuleStyleDirty (#1616): the element's rules changed; its subtree follows only if its style changes.
+        if (subtree || old is null || (flags & NodeFlags.RuleStyleDirty) != 0 || (changedState & scope.SubjectStates) != ElementState.None
+            || (has & HasPositions.Subject) != 0)
         {
             RestyledElements++;
+            TotalRestyledElements++;
             var style = Compute(element, parent, scope, context);
             if (style.Style.ContainerType != ContainerType.Normal)
             {
