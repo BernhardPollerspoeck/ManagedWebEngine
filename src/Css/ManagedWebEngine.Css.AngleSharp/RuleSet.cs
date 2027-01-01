@@ -83,13 +83,14 @@ internal sealed class RuleSet
 
     /// <summary>
     /// Some selector has a sibling combinator (+, ~), a structural pseudo-class (:nth-*, :first/last/only-*) or one the matcher
-    /// derives from the element's siblings (:checked, :default, :indeterminate) outside :has(): an inserted or removed child
-    /// can restyle the other children of its parent (#1615).
+    /// derives from the element's siblings (:checked, :default, :indeterminate, :valid, :invalid, :user-valid, :user-invalid)
+    /// outside :has(): an inserted or removed child can restyle the other children of its parent (#1615).
     /// </summary>
     public bool HasStructuralRules => _structuralAnyTag || _structuralTags.Count > 0;
 
-    // The tags of the compounds with a structural pseudo-class, with :checked, :default or :indeterminate, or right of a
-    // sibling combinator; any tag for a compound without a type selector or inside a selector argument.
+    // The tags of the compounds with a structural pseudo-class, with :checked, :default, :indeterminate or a validity
+    // pseudo-class, or right of a sibling combinator; any tag for a compound without a type selector or inside a selector
+    // argument.
     private readonly HashSet<string> _structuralTags = new(StringComparer.OrdinalIgnoreCase);
     private bool _structuralAnyTag;
 
@@ -133,7 +134,8 @@ internal sealed class RuleSet
     }
 
     // The tags of the compounds whose match depends on the element's children (:empty, the validity of a form, a fieldset or a
-    // select, the first legend of a disabled fieldset); any tag for a compound without a type selector.
+    // select, the value of a textarea, the first legend of a disabled fieldset); any tag for a compound without a type
+    // selector.
     private readonly HashSet<string> _childListTags = new(StringComparer.OrdinalIgnoreCase);
     private bool _childListAnyTag;
 
@@ -174,8 +176,9 @@ internal sealed class RuleSet
 
     /// <summary>
     /// Some selector has :checked, :default, :indeterminate or a validity pseudo-class (:valid, :invalid, :user-valid,
-    /// :user-invalid), which the matcher derives from other elements of a select, a form or a radio group: a child list change or an attribute change (other than class, id and style) anywhere in a select or a form
-    /// restyles it with its subtree, an attribute change of a radio button the document's (a group without a form).
+    /// :user-invalid), which the matcher derives from other elements of a select, a form or a radio group: a child list
+    /// change or an attribute change (other than class, id and style) anywhere in a select or a form restyles it with its
+    /// subtree, an attribute change of a radio button the document's (a group without a form).
     /// </summary>
     public bool HasFormStructural { get; private set; }
 
@@ -625,8 +628,13 @@ internal sealed class RuleSet
                             NoteChildList("form");
                             NoteChildList("fieldset");
                             NoteChildList("select");
+                            NoteChildList("textarea");
                         }
 
+                        break;
+                    // A textarea without a form state takes its value from its text children.
+                    case PseudoClass.PlaceholderShown:
+                        NoteChildList(TagOf(compound) ?? "textarea");
                         break;
                     // The first legend of a disabled fieldset is not disabled, nor what it contains.
                     case PseudoClass.Disabled or PseudoClass.Enabled or PseudoClass.ReadOnly or PseudoClass.ReadWrite:

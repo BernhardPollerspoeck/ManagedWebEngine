@@ -193,6 +193,42 @@ public sealed class DomChangeInvalidationTests
     }
 
     [Fact]
+    public void Text_in_a_textarea_restyles_its_placeholder_shown()
+    {
+        var page = new StyledDocument();
+        var area = page.Add("textarea", ("placeholder", "x"));
+        const string Css = "textarea { color: rgb(255, 0, 0) } textarea:placeholder-shown { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(area).Color);
+
+        area.AppendChild(page.Document.CreateTextNode("abc"));
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(area).Color);
+        AssertSameAsFull(page, engine, Css, "text inserted into a textarea");
+
+        area.RemoveChild(area.FirstChild!);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(area).Color);
+        AssertSameAsFull(page, engine, Css, "text removed from a textarea");
+    }
+
+    [Fact]
+    public void Filling_a_required_textarea_without_a_form_restyles_an_untagged_validity_rule()
+    {
+        var page = new StyledDocument();
+        var area = page.Add("textarea", ("required", ""));
+        const string Css = "textarea { color: rgb(0, 128, 0) } :invalid { color: rgb(255, 0, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(area).Color);
+
+        area.AppendChild(page.Document.CreateTextNode("abc"));
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(area).Color);
+        AssertSameAsFull(page, engine, Css, "a required textarea filled");
+    }
+
+    [Fact]
     public void Checking_a_radio_without_a_form_restyles_its_group()
     {
         var page = new StyledDocument();
