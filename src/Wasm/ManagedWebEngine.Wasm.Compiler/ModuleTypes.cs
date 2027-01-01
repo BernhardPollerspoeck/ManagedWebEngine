@@ -260,6 +260,7 @@ internal static class ModuleTypes
             WasmHeapKind.I31 or WasmHeapKind.Struct or WasmHeapKind.Array => kind == WasmHeapKind.None,
             WasmHeapKind.Func => kind == WasmHeapKind.NoFunc,
             WasmHeapKind.Extern => kind == WasmHeapKind.NoExtern,
+            WasmHeapKind.Exn => kind == WasmHeapKind.NoExn,
             _ => false,
         };
     }
@@ -270,7 +271,7 @@ internal static class ModuleTypes
         WasmHeapKind.Concrete => module.Rtts[heap.TypeIndex].Kind == CompositeKind.Func ? WasmHeapKind.Func : WasmHeapKind.Any,
         WasmHeapKind.Func or WasmHeapKind.NoFunc => WasmHeapKind.Func,
         WasmHeapKind.Extern or WasmHeapKind.NoExtern => WasmHeapKind.Extern,
-        WasmHeapKind.Exn => WasmHeapKind.Exn,
+        WasmHeapKind.Exn or WasmHeapKind.NoExn => WasmHeapKind.Exn,
         WasmHeapKind.Any or WasmHeapKind.Eq or WasmHeapKind.I31 or WasmHeapKind.Struct or WasmHeapKind.Array or WasmHeapKind.None => WasmHeapKind.Any,
         _ => heap.Kind,
     };

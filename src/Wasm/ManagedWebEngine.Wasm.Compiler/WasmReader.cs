@@ -183,7 +183,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
 
     /// <summary>
     /// A value type: numbers, v128, the reference type shorthands (funcref, externref, exnref and those of GC: anyref,
-    /// eqref, i31ref, structref, arrayref, nullref, nullfuncref, nullexternref) and (ref ht)/(ref null ht). A type index
+    /// eqref, i31ref, structref, arrayref, nullref, nullfuncref, nullexternref, nullexnref) and (ref ht)/(ref null ht). A type index
     /// is checked against the module by the validator.
     /// </summary>
     public WasmValueType ValueType()
@@ -202,7 +202,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             0x69 => WasmValueType.ExnRef,
             0x63 => WasmValueType.Ref(Heap(), true),
             0x64 => WasmValueType.Ref(Heap(), false),
-            0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => WasmValueType.Ref(new WasmHeapType(AbstractHeap(b)), true),
+            0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 or 0x74 => WasmValueType.Ref(new WasmHeapType(AbstractHeap(b)), true),
             _ => throw Malformed("malformed value type", offset),
         };
     }
@@ -218,7 +218,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
     /// <summary>The heap type of ref.null, as the nullable reference type over it.</summary>
     public WasmValueType HeapType() => WasmValueType.Ref(Heap(), true);
 
-    /// <summary>The abstract heap type of its byte (0x6A to 0x73).</summary>
+    /// <summary>The abstract heap type of its byte (0x6A to 0x74).</summary>
     private static WasmHeapKind AbstractHeap(byte b) => b switch
     {
         0x6E => WasmHeapKind.Any,
@@ -228,6 +228,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         0x6A => WasmHeapKind.Array,
         0x71 => WasmHeapKind.None,
         0x72 => WasmHeapKind.NoExtern,
+        0x74 => WasmHeapKind.NoExn,
         _ => WasmHeapKind.NoFunc,
     };
 
@@ -247,10 +248,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             case 0x69:
                 Byte();
                 return new WasmHeapType(WasmHeapKind.Exn);
-            case 0x74:
-                // noexn, the bottom of the exception hierarchy, has no heap kind in the contract yet.
-                throw Unsupported("exception handling (noexn)", offset);
-            case 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73:
+            case 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 or 0x74:
                 Byte();
                 return new WasmHeapType(AbstractHeap(b));
         }

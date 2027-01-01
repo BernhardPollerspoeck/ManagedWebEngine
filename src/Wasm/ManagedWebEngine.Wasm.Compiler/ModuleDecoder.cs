@@ -519,8 +519,9 @@ internal static class ModuleDecoder
             throw WasmReader.Malformed("integer too large", offset);
         }
 
-        var minimum = reader.U32();
-        return flags == 1 ? new WasmLimits(minimum, reader.U32()) : new WasmLimits(minimum);
+        // Limits are u64 in the binary format of 3.0 for both address types; the validator bounds them (memory size, table size).
+        var minimum = reader.U64();
+        return flags == 1 ? new WasmLimits(minimum, reader.U64()) : new WasmLimits(minimum);
     }
 
     private static WasmGlobalType ReadGlobalType(WasmReader reader)
