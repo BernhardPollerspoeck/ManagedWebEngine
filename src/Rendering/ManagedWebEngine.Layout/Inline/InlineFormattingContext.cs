@@ -253,6 +253,10 @@ public sealed class InlineFormattingContext : IFormattingContext
                     positions.Add(text.Length);
                     text.Append('\uFFFC');
                     break;
+                case InlineItemKind.ForcedBreak:
+                    // A forced line break (a preserved line feed, br) ends a bidi paragraph, as in Chrome.
+                    text.Append('\u2029');
+                    break;
                 case InlineItemKind.Open:
                     text.Append(style.UnicodeBidi switch
                     {
