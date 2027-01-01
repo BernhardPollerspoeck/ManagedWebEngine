@@ -547,7 +547,7 @@ public sealed class Document : Node
             AddId(id, element);
         }
 
-        if (root is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link } sheetElement)
+        if (root is Element { IsStyleSheetElement: true } sheetElement)
         {
             _styleSheetElements.Add(sheetElement);
         }
@@ -565,7 +565,7 @@ public sealed class Document : Node
             RemoveId(id, element);
         }
 
-        if (root is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link } sheetElement)
+        if (root is Element { IsStyleSheetElement: true } sheetElement)
         {
             _styleSheetElements.Remove(sheetElement);
         }

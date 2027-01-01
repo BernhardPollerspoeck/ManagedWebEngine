@@ -664,6 +664,20 @@ public abstract partial class Node : EventTarget
         }
     }
 
+    // True if this node has no element and no text of some length among its children but inserted: it was :empty before.
+    private bool WasEmptyBefore(Node inserted)
+    {
+        for (var child = _firstChild; child is not null; child = child._nextSibling)
+        {
+            if (child != inserted && (child is Element || child is Text { Data.Length: > 0 }))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static void ForgetStyleSheets(Node node)
     {
         if (node is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
@@ -679,7 +693,7 @@ public abstract partial class Node : EventTarget
 
     private static bool ContainsStyleSheetElement(Node node)
     {
-        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
+        if (node is Element { IsStyleSheetElement: true })
         {
             return true;
         }
@@ -793,14 +807,15 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
+        if (node is Element { IsStyleSheetElement: true })
         {
             // #1616: a style or link element changes no other element; the style engine marks what its sheet's rules can
             // match. Its siblings are restyled with their subtrees (structural pseudo-classes, sibling combinators) and the
             // parent alone, but the parent is not marked as a whole: its following siblings (the body, for a sheet inserted
-            // into the head) are not restyled for it. A parent that was empty is no longer :empty, which its following
-            // siblings can test (#a:empty + p): then it is marked as changed, with them.
-            if (_childCount == 1)
+            // into the head) are not restyled for it. A parent that was :empty (no element and no text but the inserted
+            // element; comments and empty text do not count) no longer is, which its following siblings can test
+            // (#a:empty + p): then it is marked as changed, with them.
+            if (WasEmptyBefore(node))
             {
                 MarkStyleDirty();
             }

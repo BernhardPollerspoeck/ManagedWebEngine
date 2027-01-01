@@ -239,7 +239,8 @@ public sealed class IncrementalSheetTests
         div:nth-child(4) { background-color: rgb(6, 6, 6) }
         """;
 
-    // <p first> <div #e (empty)> <p after> <div mid><span></div> <p last>, below root; returns #e and the mid div.
+    // <p first> <div #e (a comment and empty text: :empty)> <p after> <div mid><span></div> <p last>, below root; returns #e
+    // and the mid div.
     private static (Element Empty, Element Mid) BuildStructure(Document document, Node root)
     {
         Element Add(Node parent, string name, string? id = null)
@@ -256,6 +257,9 @@ public sealed class IncrementalSheetTests
 
         Add(root, "p");
         var empty = Add(root, "div", "e");
+        // :empty with a comment and an empty text node in it: neither counts as content.
+        empty.AppendChild(document.CreateComment("placeholder"));
+        empty.AppendChild(document.CreateTextNode(string.Empty));
         Add(root, "p");
         var mid = Add(root, "div");
         Add(mid, "span");

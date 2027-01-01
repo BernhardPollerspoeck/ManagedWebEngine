@@ -56,6 +56,9 @@ public class Element : Node
     /// <summary>True if the element is in the HTML namespace (cached).</summary>
     public bool IsHtml { get; }
 
+    /// <summary>An HTML style or link element: one that can bring a style sheet into its tree (#1616).</summary>
+    internal bool IsStyleSheetElement => IsHtml && LocalName is HtmlNames.Style or HtmlNames.Link;
+
     public AttributeList Attributes { get; }
 
     /// <summary>The value of the id attribute, interned; null if there is none.</summary>
