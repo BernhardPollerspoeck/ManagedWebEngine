@@ -268,12 +268,14 @@ public enum NodeFlags : ushort
     StateStyleDirty = 1 << 4,   // an ElementState flag changed; the style engine decides what to recompute
     SelfLayoutDirty = 1 << 5,   // this node's boxes are built again (#1478)
     ChildLayoutDirty = 1 << 6,  // some flat-tree descendant has SelfLayoutDirty
+    RuleStyleDirty  = 1 << 7,   // only the rules that can match this element changed (#1616): no restyle of its siblings
 }
 
 public abstract partial class Node
 {
     public void MarkStyleDirty();            // sets StyleDirty and ChildStyleDirty on ancestors
     public void MarkSubtreeStyleDirty();
+    public void MarkRuleStyleDirty();        // sets RuleStyleDirty and ChildStyleDirty on ancestors (the style engine, #1616)
     public void ClearStyleFlags();           // called by the style engine after recomputing
     public void MarkSelfLayoutDirty(bool layout = true); // SelfLayoutDirty, ChildLayoutDirty on flat-tree ancestors, LayoutDirty on the document unless layout is false
     public void ClearLayoutFlags();          // called by the layout when it built the node's boxes
@@ -4411,3 +4413,16 @@ test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1361 of 3395*
 251 (was 182; the one left is skipped as cross-realm), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt`,
 `built-ins/String/prototype`, `built-ins/Date/prototype` and `built-ins/Array/prototype/toLocaleString` of the own engine
 unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT, en-US and ja-JP, and the own tables' ko-KR, zh-TW and en-IN).
+
+### 9.151 Incremental style sheets (#1616)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| 2.6 Dom | — | `NodeFlags.RuleStyleDirty` and `Node.MarkRuleStyleDirty()`: the rules that can match the element changed; the style engine recomputes it (its subtree only if its style changes), not its following siblings as after `StyleDirty`; `ClearStyleFlags` clears it too | a new sheet changes no element, so the sibling invalidation of a DOM change is not needed |
+| 2 Dom | Core walked the whole document for its style and link elements | `Document.StyleSheetElements()`: the HTML style and link elements of the document tree in tree order, kept as they are inserted and removed (beside the id map) | collecting the sheets without walking the document |
+| 2 Dom | — | `CssStyleSheet.InitialRules`: an element's sheet's rules as parsed from its text, before any CSSOM change | the first insertRule or deleteRule is matched with the element's own parsed sheet |
+| 2 Dom | `ShadowRoot.MarkStyleSheetsDirty()` marked the host's subtree dirty | it only lists the root for Core and marks the host's boxes; the style engine marks what the new sheets restyle | as for the document's sheets |
+| 4.3 Css | `SetStyleSheets` and `SetShadowStyleSheets` dropped the rule set and marked the whole tree dirty | both compare the sheets with those of the last call by reference: sheets appended after the others, or rules appended to the last sheet, extend the rule set; one rule inserted into or deleted from a sheet builds it again; either way only the elements in the buckets of the new or removed rules (id, class, tag) are marked (`RuleStyleDirty`). Everything else (a sheet inserted before others, removed or disabled, `@import`, `@layer`, `@keyframes`, universal rules, `:has()`, `:host`, `::slotted()`, `::part()`, a changed environment) restyles the whole tree as before. Callers pass an unchanged sheet, and the unchanged rules of a changed one, as the same instances | the ticket |
+| 4.8 Core | a CSSOM change parsed the whole sheet again | one insertRule or deleteRule since the last parse parses only the inserted rule and keeps the other parsed rules, when each CSSOM rule is the parsed rule at its index (same kind, a style rule's selector, no nesting); otherwise the whole sheet as before. The style elements of shadow trees are parsed once per text | the same instances for the style engine |
+| tests | — | Css `IncrementalSheetTests` (against a full recomputation in a fresh engine), Dom `StyleSheetElementTests`, Core `WindowApiTests.Cssom_insert_and_delete_rule_restyle_only_the_elements_the_rule_can_match` and `Cssom_rules_the_engine_drops_or_flattens_parse_the_sheet_again` | acceptance criteria |
+| — | — | not in #1616: the reason of a full restyle in the real-sites summary (no measurement ticket merged; `AngleSharpStyleEngine.LastFullRestyleReason` for tests), DOM changes, the parse cost of sheets | out of scope |

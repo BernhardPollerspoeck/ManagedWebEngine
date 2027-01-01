@@ -389,7 +389,8 @@ public sealed class WindowApiTests
             <script>
               window.s = document.getElementById('s').sheet;
               const root = document.getElementById('host').attachShadow({ mode: 'open' });
-              root.innerHTML = '<b>1</b><b>2</b><b>3</b><b>4</b><em id="e">e</em>';
+              // A style element in the shadow tree too: parsed once, it stays the same sheet for the style engine.
+              root.innerHTML = '<style>b { font-weight: bold }</style><b>1</b><b>2</b><b>3</b><b>4</b><em id="e">e</em>';
               window.c = new CSSStyleSheet();
               c.replaceSync('b { color: rgb(255, 0, 0) }');
               root.adoptedStyleSheets = [c];
@@ -439,6 +440,52 @@ public sealed class WindowApiTests
         Assert.Contains("delete rgb(255, 0, 0) rgb(255, 0, 0) rgb(0, 0, 255) rgb(255, 0, 0) rgb(255, 0, 0)", console);
         Assert.Contains("shadow rgb(255, 0, 0) rgb(255, 0, 0) rgb(0, 0, 255) rgb(255, 0, 0) rgb(0, 128, 0)", console);
         Assert.Contains("twice rgb(255, 0, 0) rgb(255, 0, 0) rgb(1, 2, 3) rgb(0, 0, 255) rgb(0, 128, 0)", console);
+    }
+
+    [Fact]
+    public async Task Cssom_rules_the_engine_drops_or_flattens_parse_the_sheet_again()
+    {
+        // #1616: the CSSOM keeps an @property rule the style engine's parser drops, and the parser flattens a nested rule
+        // into two; the indexes of the CSSOM rules then do not match the parsed rules, so deleteRule and insertRule parse the
+        // whole sheet again instead of removing or inserting the wrong parsed rule. A linked sheet's insertRule is taken
+        // alone; disabling it restyles the whole document.
+        var fillers = string.Concat(Enumerable.Repeat("<div class=\"f\">f</div>", 20));
+        await using var session = await Session.OpenAsync($$"""
+            <style id="s">@property --x { syntax: '*'; inherits: false; } .a { color: rgb(255, 0, 0); & .b { color: rgb(0, 0, 255) } }</style>
+            <link rel="stylesheet" href="/same.css">
+            <div class="a"><span class="b">b</span></div><div class="c">c</div>{{fillers}}<p id="linked">l</p>
+            <script>
+              window.s = document.getElementById('s').sheet;
+              window.linked = document.querySelector('link').sheet;
+              window.colors = () => ['.a', '.b', '.c', '#linked'].map(q => getComputedStyle(document.querySelector(q)).color).join(' ');
+            </script>
+            """);
+        var styles = session.StyleEngine!;
+
+        async Task<(long Restyled, string? Reason)> StepAsync(string name, string script)
+        {
+            var before = styles.TotalRestyledElements;
+            await session.SendAsync(new EvaluateScript(Page, 1, script + "; console.log('" + name + "', colors())", false, false, null));
+            await session.FramePixelsAsync();
+            return (styles.TotalRestyledElements - before, styles.LastFullRestyleReason);
+        }
+
+        var dropped = await StepAsync("dropped", "s.deleteRule(0)");
+        Assert.NotNull(dropped.Reason);
+        var nested = await StepAsync("nested", "s.insertRule('.c { color: rgb(0, 128, 0) }', 1)");
+        Assert.NotNull(nested.Reason);
+        var linked = await StepAsync("linked", "linked.insertRule('.c { color: rgb(0, 0, 255) }', linked.cssRules.length)");
+        Assert.Null(linked.Reason);
+        Assert.InRange(linked.Restyled, 1, 4);
+        var disabled = await StepAsync("disabled", "linked.disabled = true");
+        Assert.Equal("a sheet was removed or disabled", disabled.Reason);
+        Assert.True(disabled.Restyled >= 20, $"restyled {disabled.Restyled}");
+
+        var console = session.Console();
+        Assert.Contains("dropped rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 0, 0) rgb(1, 2, 3)", console);
+        Assert.Contains("nested rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 128, 0) rgb(1, 2, 3)", console);
+        Assert.Contains("linked rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 0, 255) rgb(1, 2, 3)", console);
+        Assert.Contains("disabled rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 128, 0) rgb(0, 0, 0)", console);
     }
 
     [Fact]
@@ -1249,7 +1296,6 @@ public sealed class WindowApiTests
 
         public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null, string engine = "jint")
         {
-            Session? session = null;
             AngleSharpStyleEngine? first = null;
             var services = Fakes.Services() with
             {
@@ -1275,7 +1321,7 @@ public sealed class WindowApiTests
                 Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
                 ScriptLimits = limits ?? ScriptLimits.Default,
             };
-            session = new Session(InProcessEngine.Start(services));
+            var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), PageUrl));
             while (await session.NextAsync() is not LoadStateChanged { State: LoadState.Complete })

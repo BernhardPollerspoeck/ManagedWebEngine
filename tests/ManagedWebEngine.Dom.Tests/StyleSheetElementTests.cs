@@ -33,9 +33,8 @@ public sealed class StyleSheetElementTests
         body.AppendChild(host);
         var root = host.AttachShadow(ShadowRootMode.Open);
         root.AppendChild(document.CreateElement("style"));
-        var svg = body.AppendChild(document.CreateElementNS(Namespaces.Svg, "style"));
+        body.AppendChild(document.CreateElementNS(Namespaces.Svg, "style"));
 
         Assert.Empty(document.StyleSheetElements());
-        body.RemoveChild(svg);
     }
 }

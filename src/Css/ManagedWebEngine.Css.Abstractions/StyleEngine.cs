@@ -26,7 +26,9 @@ public interface IStyleEngine
     /// Sets the author style sheets of a shadow tree (CSS Scoping 3): its <c>&lt;style&gt;</c> and
     /// <c>&lt;link rel=stylesheet&gt;</c> sheets in tree order, then its adopted sheets. They style the shadow tree, its host
     /// (<c>:host</c>) and the elements slotted into its slots (<c>::slotted()</c>); the document's sheets do not reach into it.
-    /// Marks the host's subtree dirty. No default implementation: an engine without it would leave every shadow tree unstyled.
+    /// Marks dirty what the changed sheets restyle: the host's subtree, or (#1616) only the elements the new or removed rules
+    /// can match; the sheets are compared with the last call's by reference as in <see cref="SetStyleSheets"/>. No default
+    /// implementation: an engine without it would leave every shadow tree unstyled.
     /// </summary>
     void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets);
 

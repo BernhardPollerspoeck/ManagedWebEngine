@@ -31,9 +31,31 @@ public sealed class IncrementalSheetTests
 
         public Document Document => Styled.Document;
 
-        public void Set(params StyleSheet[] sheets)
+        public void Set(params StyleSheet[] sheets) => Set(StyledDocument.Environment, sheets);
+
+        public void Set(StyleEnvironment environment, params StyleSheet[] sheets)
         {
             Engine.SetStyleSheets(Document, sheets);
+            Engine.UpdateStyles(Document, environment);
+        }
+
+        // A shadow root on the first div with four b elements and an em; its elements are added to Elements.
+        public ShadowRoot AttachShadow()
+        {
+            var root = Elements[0].AttachShadow(ShadowRootMode.Open);
+            for (var i = 0; i < 5; i++)
+            {
+                var element = Document.CreateElement(i == 4 ? "em" : "b");
+                root.AppendChild(element);
+                Elements.Add(element);
+            }
+
+            return root;
+        }
+
+        public void SetShadow(ShadowRoot root, params StyleSheet[] sheets)
+        {
+            Engine.SetShadowStyleSheets(root, sheets);
             Engine.UpdateStyles(Document, StyledDocument.Environment);
         }
     }
@@ -42,10 +64,27 @@ public sealed class IncrementalSheetTests
         Parser.ParseStyleSheet(css, new CssParseOptions(Url.TryParse("https://example.test/", null, out var url) ? url! : throw new InvalidOperationException(), CssOrigin.Author));
 
     // The colours of the elements after a full recomputation of the same sheets.
-    private static void AssertSameAsFull(Page page, params StyleSheet[] sheets)
+    private static void AssertSameAsFull(Page page, params StyleSheet[] sheets) => AssertSameAsFull(page, StyledDocument.Environment, sheets);
+
+    private static void AssertSameAsFull(Page page, StyleEnvironment environment, params StyleSheet[] sheets)
     {
         var fresh = new Page();
-        fresh.Set(sheets);
+        fresh.Set(environment, sheets);
+        AssertSameStyles(fresh, page);
+    }
+
+    // The same shadow root in a fresh engine with the given shadow sheets (the document's sheets as the page's).
+    private static void AssertShadowSameAsFull(Page page, StyleSheet[] documentSheets, params StyleSheet[] shadowSheets)
+    {
+        var fresh = new Page();
+        var root = fresh.AttachShadow();
+        fresh.Engine.SetShadowStyleSheets(root, shadowSheets);
+        fresh.Set(documentSheets);
+        AssertSameStyles(fresh, page);
+    }
+
+    private static void AssertSameStyles(Page fresh, Page page)
+    {
         Assert.Equal(fresh.Elements.Select(e => StyledDocument.Of(e).Color), page.Elements.Select(e => StyledDocument.Of(e).Color));
         Assert.Equal(fresh.Elements.Select(e => StyledDocument.Of(e).FontSize), page.Elements.Select(e => StyledDocument.Of(e).FontSize));
     }
@@ -156,32 +195,37 @@ public sealed class IncrementalSheetTests
     public void A_sheet_appended_to_a_shadow_root_restyles_only_the_elements_in_its_buckets()
     {
         var page = new Page();
-        var host = page.Elements[0];
-        var root = host.AttachShadow(ShadowRootMode.Open);
-        var inside = new List<Element>();
-        for (var i = 0; i < 10; i++)
-        {
-            var element = page.Document.CreateElement(i == 5 ? "em" : "b");
-            root.AppendChild(element);
-            inside.Add(element);
-        }
-
+        var root = page.AttachShadow();
+        var documentSheet = Sheet("div { color: rgb(0, 0, 255) }");
+        page.Set(documentSheet);
         var first = Sheet("b { color: red }");
-        page.Engine.SetShadowStyleSheets(root, [first]);
-        page.Engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        page.SetShadow(root, first);
+        AssertShadowSameAsFull(page, [documentSheet], first);
 
-        page.Engine.SetShadowStyleSheets(root, [first, Sheet("em { color: green }")]);
-        page.Engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        // Appended: only the em.
+        var appended = Sheet("em { color: green }");
+        page.SetShadow(root, first, appended);
         Assert.Null(page.Engine.LastFullRestyleReason);
         Assert.Equal(1, page.Engine.RestyledElements);
-        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(inside[5]).Color);
-        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(inside[4]).Color);
+        AssertShadowSameAsFull(page, [documentSheet], first, appended);
 
-        // Removed: the whole shadow tree again, with the rules of the remaining sheet.
-        page.Engine.SetShadowStyleSheets(root, [first]);
-        page.Engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        // One rule inserted into the first sheet, in the middle of the shadow root's order: only the b elements.
+        var withRule = first with { Rules = [Sheet("b { font-size: 30px }").Rules[0], .. first.Rules] };
+        page.SetShadow(root, withRule, appended);
+        Assert.Null(page.Engine.LastFullRestyleReason);
+        Assert.Equal(4, page.Engine.RestyledElements);
+        AssertShadowSameAsFull(page, [documentSheet], withRule, appended);
+
+        // A sheet inserted in the middle: the whole shadow tree.
+        var middle = Sheet("em { color: rgb(1, 2, 3) } b { color: rgb(1, 2, 3) }");
+        page.SetShadow(root, withRule, middle, appended);
+        Assert.Equal("a sheet was inserted before others", page.Engine.LastFullRestyleReason);
+        AssertShadowSameAsFull(page, [documentSheet], withRule, middle, appended);
+
+        // Removed: the whole shadow tree again, with the rules of the remaining sheets.
+        page.SetShadow(root, withRule, middle);
         Assert.Equal("a sheet was removed or disabled", page.Engine.LastFullRestyleReason);
-        Assert.NotEqual(new Color(0, 128, 0, 255), StyledDocument.Of(inside[5]).Color);
+        AssertShadowSameAsFull(page, [documentSheet], withRule, middle);
     }
 
     [Fact]
@@ -194,8 +238,10 @@ public sealed class IncrementalSheetTests
         page.Set(first, appended);
         Assert.Equal(0, page.Engine.RestyledElements);
 
-        page.Engine.UpdateStyles(page.Document, StyledDocument.Environment with { ViewportCssPx = new Size(400, 600) });
+        var narrow = StyledDocument.Environment with { ViewportCssPx = new Size(400, 600) };
+        page.Engine.UpdateStyles(page.Document, narrow);
         Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(page.Elements[3]).Color);
         Assert.True(page.Engine.RestyledElements >= page.Elements.Count);
+        AssertSameAsFull(page, narrow, first, appended);
     }
 }
