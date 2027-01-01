@@ -729,12 +729,12 @@ internal sealed partial class Realm
         {
             fullUnicode = flags.Contains('u', StringComparison.Ordinal) || flags.Contains('v', StringComparison.Ordinal);
             Set(rx, "lastIndex", 0.0, true);
-            // The built-in exec of a global RegExp with a replacement string (testharness.js escapes its URL on every
-            // assert, #1636): the same matches without building and reading a result array per match.
-            if (function is null && rx is JsRegExp { Program.HasNamedGroups: false } regExp && regExp.Flags.Contains('g', StringComparison.Ordinal)
+            // The built-in exec of a global RegExp without named groups (testharness.js escapes every assert's arguments
+            // and its URL, #1636): the same matches without building and reading a result array per match.
+            if (rx is JsRegExp { Program.HasNamedGroups: false } regExp && regExp.Flags.Contains('g', StringComparison.Ordinal)
                 && !regExp.Flags.Contains('y', StringComparison.Ordinal) && ReferenceEquals(Get(rx, "exec"), RegExpExecFunction))
             {
-                return ReplaceAllBuiltin(regExp, s, template, fullUnicode);
+                return ReplaceAllBuiltin(regExp, s, function, template, fullUnicode);
             }
         }
 
@@ -809,18 +809,16 @@ internal sealed partial class Realm
     }
 
     /// <summary>
-    /// RegExp.prototype[@@replace] for a global RegExp whose exec is the built-in one and a replacement string: the
-    /// steps of the spec's loop (lastIndex after each match, advanced past an empty one, 0 at the end, the legacy statics
-    /// of the last match) straight on the Regex. lastIndex is a writable number here, the caller has just set it to 0.
+    /// RegExp.prototype[@@replace] for a global RegExp whose exec is the built-in one and that has no named groups: the
+    /// steps of the spec's loop straight on the Regex. First every match (lastIndex after each, advanced past an empty one,
+    /// 0 after the last, the legacy statics of the last match), then the replacement of each, as the spec orders them, so
+    /// a replacer function sees the same state. lastIndex is a writable number here: the caller has just set it to 0.
     /// </summary>
-    private string ReplaceAllBuiltin(JsRegExp r, string s, string template, bool fullUnicode)
+    private string ReplaceAllBuiltin(JsRegExp r, string s, JsFunction? function, string template, bool fullUnicode)
     {
         var program = r.Program;
-        var groupCount = program.Translated.GroupCount;
-        var accumulated = new StringBuilder();
-        var nextSourcePosition = 0;
+        var matches = new List<Match>();
         var lastIndex = 0.0;
-        Match? last = null;
         while (lastIndex <= s.Length)
         {
             var match = RunRegex(program, s, (int)lastIndex);
@@ -829,13 +827,25 @@ internal sealed partial class Realm
                 break;
             }
 
-            last = match;
+            matches.Add(match);
             lastIndex = match.Index + match.Length;
             if (match.Length == 0)
             {
                 lastIndex = AdvanceStringIndex(s, lastIndex, fullUnicode);
             }
+        }
 
+        Set(r, "lastIndex", 0.0, true);
+        if (matches.Count > 0)
+        {
+            (_legacyInput, _legacySubject, _legacyMatch, _legacyProgram) = r.LegacyFeaturesEnabled ? (s, s, matches[^1], program) : (null, null, null, null);
+        }
+
+        var groupCount = program.Translated.GroupCount;
+        var accumulated = new StringBuilder();
+        var nextSourcePosition = 0;
+        foreach (var match in matches)
+        {
             var captures = new List<object>(groupCount);
             for (var i = 1; i <= groupCount; i++)
             {
@@ -843,18 +853,26 @@ internal sealed partial class Realm
                 captures.Add(group.Success ? group.Value : Undefined.Value);
             }
 
-            var replacement = GetSubstitution(match.Value, s, match.Index, captures, Undefined.Value, template);
+            string replacement;
+            if (function is not null)
+            {
+                var args = new object[groupCount + 3];
+                args[0] = match.Value;
+                captures.CopyTo(args, 1);
+                args[groupCount + 1] = (double)match.Index;
+                args[groupCount + 2] = s;
+                replacement = Operations.ToString(function.Call(Undefined.Value, args));
+            }
+            else
+            {
+                replacement = GetSubstitution(match.Value, s, match.Index, captures, Undefined.Value, template);
+            }
+
             if (match.Index >= nextSourcePosition)
             {
                 accumulated.Append(s, nextSourcePosition, match.Index - nextSourcePosition).Append(replacement);
                 nextSourcePosition = match.Index + match.Length;
             }
-        }
-
-        Set(r, "lastIndex", 0.0, true);
-        if (last is not null)
-        {
-            (_legacyInput, _legacySubject, _legacyMatch, _legacyProgram) = r.LegacyFeaturesEnabled ? (s, s, last, program) : (null, null, null, null);
         }
 
         return nextSourcePosition >= s.Length ? accumulated.ToString() : accumulated.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString();
