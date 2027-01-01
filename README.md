@@ -204,7 +204,7 @@ The full design, the contracts and the dependency graph are in [docs/architectur
 
 ## Conformance
 
-Snapshot of the committed baselines as of 2026-12-30:
+Snapshot of the committed baselines as of 2026-12-30 (WebAssembly spec: 2027-01-01, #1599):
 
 | Suite | Passed | Runs in |
 |---|---|---|

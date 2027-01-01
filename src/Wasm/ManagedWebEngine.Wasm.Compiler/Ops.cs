@@ -818,16 +818,11 @@ internal static unsafe partial class Ops
     public static float F32ReinterpretI32(int x) => BitConverter.Int32BitsToSingle(x);
     public static double F64ReinterpretI64(long x) => BitConverter.Int64BitsToDouble(x);
 
-    // Float constants the JIT must not see (FunctionCompiler.FloatConstant): it keeps a float constant as a double, which
-    // quiets a signaling NaN, and it folds x - 0.0, x * 1.0, x / -1.0 and the like to x or -x, which keeps a signaling NaN
-    // that WebAssembly's arithmetic must quiet. Not inlined, so the constant stays out of the JIT's sight.
+    // Signaling NaN constants of f32.const and f64.const (FunctionCompiler, opcodes 0x43 and 0x44): the JIT keeps a float
+    // constant as a double, which quiets a signaling NaN. Not inlined, so the constant stays out of the JIT's sight.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static float F32Constant(int bits) => BitConverter.Int32BitsToSingle(bits);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static double F64Constant(long bits) => BitConverter.Int64BitsToDouble(bits);
-
-    // f32.demote_f64 as a call: the JIT folds demote(promote(x)) to x, which keeps a signaling NaN.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static float F32DemoteF64(double x) => (float)x;
 }

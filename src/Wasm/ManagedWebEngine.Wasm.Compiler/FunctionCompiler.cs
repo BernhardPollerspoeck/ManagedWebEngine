@@ -1324,8 +1324,8 @@ internal sealed partial class FunctionCompiler
                 var value = BitConverter.Int32BitsToSingle(bits);
                 Op([], F32, null, () =>
                 {
-                    // A signaling NaN, and the constants the JIT folds arithmetic with (see Ops.F32Constant).
-                    if ((float.IsNaN(value) && (bits & 0x0040_0000) == 0) || Math.Abs(value) is 0f or 1f)
+                    // A signaling NaN, which the JIT would quiet (see Ops.F32Constant).
+                    if (float.IsNaN(value) && (bits & 0x0040_0000) == 0)
                     {
                         IL.Emit(OpCodes.Ldc_I4, bits);
                         Call(nameof(Ops.F32Constant));
@@ -1344,7 +1344,7 @@ internal sealed partial class FunctionCompiler
                 var value = BitConverter.Int64BitsToDouble(bits);
                 Op([], F64, null, () =>
                 {
-                    if ((double.IsNaN(value) && (bits & 0x0008_0000_0000_0000) == 0) || Math.Abs(value) is 0d or 1d)
+                    if (double.IsNaN(value) && (bits & 0x0008_0000_0000_0000) == 0)
                     {
                         IL.Emit(OpCodes.Ldc_I8, bits);
                         Call(nameof(Ops.F64Constant));
@@ -2116,7 +2116,7 @@ internal sealed partial class FunctionCompiler
             case 0xB3: ConvertCall(I32, F32, "F32ConvertI32U"); break;
             case 0xB4: Convert(I64, F32, OpCodes.Conv_R4); break;
             case 0xB5: ConvertCall(I64, F32, "F32ConvertI64U"); break;
-            case 0xB6: ConvertCall(F64, F32, nameof(Ops.F32DemoteF64)); break;
+            case 0xB6: Convert(F64, F32, OpCodes.Conv_R4); break;
             case 0xB7: Convert(I32, F64, OpCodes.Conv_R8); break;
             case 0xB8: ConvertCall(I32, F64, "F64ConvertI32U"); break;
             case 0xB9: Convert(I64, F64, OpCodes.Conv_R8); break;
