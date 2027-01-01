@@ -4,19 +4,24 @@ using AsDom = AngleSharp.Dom;
 
 namespace ManagedWebEngine.Html.AngleSharp;
 
-/// <summary>One depth-first walk over an AngleSharp tree, creating our nodes through the public DOM API.</summary>
-internal static class DomConverter
+/// <summary>
+/// One depth-first walk over an AngleSharp tree, creating our nodes through the public DOM API. Each element is built
+/// with its attributes, template content, shadow root and children while it is detached, and is then inserted into its
+/// parent once (#1621): the copy of a document or a fragment inserts only its top-level nodes into a connected tree,
+/// whose insertion steps (ids, scripts, frames, custom elements, mutation records) walk the subtree in tree order, as
+/// inserting each node on its own did.
+/// </summary>
+internal sealed class DomConverter(Document document, DeclarativeShadowRoots? shadowRoots, bool scriptsAlreadyStarted)
 {
-    public static void CopyChildren(AsDom.INode source, Node target, DeclarativeShadowRoots? shadowRoots = null)
+    public void CopyChildren(AsDom.INode source, Node target)
     {
-        var document = target as Document ?? target.NodeDocument;
         foreach (var child in source.ChildNodes)
         {
-            CopyNode(child, target, document, shadowRoots);
+            CopyNode(child, target);
         }
     }
 
-    public static void CopyNode(AsDom.INode source, Node parent, Document document, DeclarativeShadowRoots? shadowRoots = null)
+    public void CopyNode(AsDom.INode source, Node parent)
     {
         switch (source)
         {
@@ -26,23 +31,23 @@ internal static class DomConverter
                 {
                     // The fragment parser's declarative shadow root: the template's content becomes the root's children, the
                     // template itself is not inserted (HTML 13.2.6.4.4, "in head", a template start tag).
-                    CopyChildren(declarative.Content, attached, shadowRoots);
+                    CopyChildren(declarative.Content, attached);
                     break;
                 }
 
-                var copy = CreateElement(element, document);
-                parent.AppendChild(copy);
+                var copy = CreateElement(element);
                 if (element is IHtmlTemplateElement template && copy is TemplateElement templateCopy)
                 {
-                    CopyChildren(template.Content, templateCopy.Content, shadowRoots);
+                    CopyChildren(template.Content, templateCopy.Content);
                 }
 
                 if (element.ShadowRoot is { } shadow)
                 {
-                    CopyShadowRoot(element, shadow, copy, document, shadowRoots);
+                    CopyShadowRoot(element, shadow, copy);
                 }
 
-                CopyChildren(element, copy, shadowRoots);
+                CopyChildren(element, copy);
+                parent.AppendChild(copy);
                 break;
             case AsDom.IText text:
                 parent.AppendChild(document.CreateTextNode(text.Data));
@@ -71,7 +76,7 @@ internal static class DomConverter
 
     // AngleSharp's document parse attaches declarative shadow roots itself and drops the template; its flags come from the
     // template the parse recorded for the host. Where our DOM cannot host the root, it stays an ordinary template.
-    private static void CopyShadowRoot(AsDom.IElement element, AsDom.IShadowRoot shadow, Element copy, Document document, DeclarativeShadowRoots? shadowRoots)
+    private void CopyShadowRoot(AsDom.IElement element, AsDom.IShadowRoot shadow, Element copy)
     {
         var template = shadowRoots?.TemplateOf(element);
         var root = template is not null
@@ -79,11 +84,11 @@ internal static class DomConverter
             : copy.AttachDeclarativeShadow(shadow.Mode == AsDom.ShadowRootMode.Closed ? ShadowRootMode.Closed : ShadowRootMode.Open, false, false, false);
         if (root is not null)
         {
-            CopyChildren(shadow, root, shadowRoots);
+            CopyChildren(shadow, root);
             return;
         }
 
-        var fallback = template is not null ? CreateElement(template, document) : document.CreateElement("template");
+        var fallback = template is not null ? CreateElement(template) : document.CreateElement("template");
         if (template is null)
         {
             fallback.SetAttribute("shadowrootmode", shadow.Mode == AsDom.ShadowRootMode.Closed ? "closed" : "open");
@@ -93,11 +98,11 @@ internal static class DomConverter
         (copy is TemplateElement outer ? outer.Content : (Node)copy).AppendChild(fallback);
         if (fallback is TemplateElement fallbackTemplate)
         {
-            CopyChildren(shadow, fallbackTemplate.Content, shadowRoots);
+            CopyChildren(shadow, fallbackTemplate.Content);
         }
     }
 
-    private static Element CreateElement(AsDom.IElement source, Document document)
+    private Element CreateElement(AsDom.IElement source)
     {
         var ns = source.NamespaceUri;
         Element element;
@@ -122,6 +127,12 @@ internal static class DomConverter
                 // A foreign tag name the DOM's name rules reject (e.g. "a:" in SVG); never throw on markup.
                 element = document.CreateElementNS(ns, "_");
             }
+        }
+
+        // Scripts of markup a script parsed never run (HTML "already started"), HTML and SVG scripts alike.
+        if (scriptsAlreadyStarted && element.LocalName == "script")
+        {
+            element.ScriptStarted = true;
         }
 
         element.SourceLine = source.SourceReference?.Position.Line ?? 0;

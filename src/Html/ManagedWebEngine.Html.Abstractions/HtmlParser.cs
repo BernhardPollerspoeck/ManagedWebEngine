@@ -11,6 +11,51 @@ public interface IHtmlParser
 
     /// <summary>The HTML fragment parsing algorithm (innerHTML later; html5lib "document-fragment" tests now).</summary>
     IReadOnlyList<Node> ParseFragment(string markup, Element context, in HtmlParseOptions options);
+
+    /// <summary>
+    /// A document from a string (DOMParser, Document.parseHTMLUnsafe): the text is parsed as it is, with no encoding step;
+    /// the character set is UTF-8 and a leading U+FEFF is dropped, as the byte parse of its UTF-8 does (#1621).
+    /// </summary>
+    HtmlParseResult ParseDocument(string html, in HtmlParseOptions options)
+    {
+        var result = ParseDocument(System.Text.Encoding.UTF8.GetBytes(html), options with { TransportEncoding = "utf-8" });
+        if (options.ScriptsAlreadyStarted)
+        {
+            MarkScriptsStarted(result.Document);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The fragment parsing algorithm straight into <paramref name="target"/> (innerHTML, insertAdjacentHTML,
+    /// setHTMLUnsafe): the parsed nodes become its children, appended after any it has (#1621).
+    /// </summary>
+    void ParseFragment(string markup, Element context, DocumentFragment target, in HtmlParseOptions options)
+    {
+        foreach (var node in ParseFragment(markup, context, options))
+        {
+            if (options.ScriptsAlreadyStarted)
+            {
+                MarkScriptsStarted(node);
+            }
+
+            target.AppendChild(node);
+        }
+    }
+
+    private static void MarkScriptsStarted(Node node)
+    {
+        if (node is Element { LocalName: "script" } script)
+        {
+            script.ScriptStarted = true;
+        }
+
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            MarkScriptsStarted(child);
+        }
+    }
 }
 
 public readonly record struct HtmlParseOptions(Url DocumentUrl)
@@ -31,6 +76,12 @@ public readonly record struct HtmlParseOptions(Url DocumentUrl)
     /// fragment paths, where it stays a template. A document parse always allows them.
     /// </summary>
     public bool AllowDeclarativeShadowRoots { get; init; }
+
+    /// <summary>
+    /// Every script element of the result is "already started" (HTML): markup a script parsed (innerHTML, DOMParser, ...)
+    /// never runs its scripts, also once moved into a shown document. Set as the elements are created, no extra walk.
+    /// </summary>
+    public bool ScriptsAlreadyStarted { get; init; }
 
     /// <summary>Fill <see cref="HtmlParseResult.Errors"/>.</summary>
     public bool CollectErrors { get; init; }
