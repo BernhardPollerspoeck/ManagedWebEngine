@@ -95,18 +95,7 @@ internal sealed class NumberFormatter
         var nonZero = rest.Any(d => d != 0);
         var half = rest.Count == 0 ? -1 : rest[0] > 5 || (rest[0] == 5 && rest.Skip(1).Any(d => d != 0)) ? 1 : rest[0] == 5 ? 0 : -1;
         var lastOdd = kept.Count > 0 && kept[^1] % 2 == 1;
-        var up = RoundingMode switch
-        {
-            "ceil" => nonZero && !negative,
-            "floor" => nonZero && negative,
-            "expand" => nonZero,
-            "trunc" => false,
-            "halfCeil" => half > 0 || (half == 0 && !negative),
-            "halfFloor" => half > 0 || (half == 0 && negative),
-            "halfTrunc" => half > 0,
-            "halfEven" => half > 0 || (half == 0 && lastOdd),
-            _ => half >= 0,
-        };
+        var up = RoundsUp(nonZero, half, lastOdd, negative);
         var newExponent = exponent;
         if (keep <= 0)
         {
@@ -142,6 +131,53 @@ internal sealed class NumberFormatter
         return kept.Count == 0 ? ([], 1) : (kept, newExponent);
     }
 
+    /// <summary>Whether the rounding mode rounds away from zero: the rest is non-zero, above (1), at (0) or below (-1) the half.</summary>
+    private bool RoundsUp(bool nonZero, int half, bool lastOdd, bool negative) => RoundingMode switch
+    {
+        "ceil" => nonZero && !negative,
+        "floor" => nonZero && negative,
+        "expand" => nonZero,
+        "trunc" => false,
+        "halfCeil" => half > 0 || (half == 0 && !negative),
+        "halfFloor" => half > 0 || (half == 0 && negative),
+        "halfTrunc" => half > 0,
+        "halfEven" => half > 0 || (half == 0 && lastOdd),
+        _ => half >= 0,
+    };
+
+    /// <summary>
+    /// Rounds to a multiple of the rounding increment in units of 10^-fractionDigits, on the exact digits (ECMA-402
+    /// ToRawFixed with roundingIncrement), so 1.15 with increment 10 at two digits is 1.20, not 1.10 of the double 1.1499….
+    /// </summary>
+    private (List<int> Digits, int Exponent) RoundToIncrement(List<int> digits, int exponent, int fractionDigits, bool negative)
+    {
+        if (digits.Count == 0)
+        {
+            return ([], 1);
+        }
+
+        var mantissa = System.Numerics.BigInteger.Parse(string.Concat(digits), CultureInfo.InvariantCulture);
+        var shift = exponent - digits.Count + fractionDigits;
+        var numerator = shift >= 0 ? mantissa * System.Numerics.BigInteger.Pow(10, shift) : mantissa;
+        var denominator = (shift >= 0 ? System.Numerics.BigInteger.One : System.Numerics.BigInteger.Pow(10, -shift)) * RoundingIncrement;
+        var quotient = System.Numerics.BigInteger.DivRem(numerator, denominator, out var remainder);
+        var twice = remainder * 2;
+        var half = twice > denominator ? 1 : twice == denominator ? 0 : -1;
+        if (RoundsUp(!remainder.IsZero, half, !quotient.IsEven, negative))
+        {
+            quotient++;
+        }
+
+        var units = (quotient * RoundingIncrement).ToString(CultureInfo.InvariantCulture);
+        if (units == "0")
+        {
+            return ([], 1);
+        }
+
+        var (d, e) = Decompose(units);
+        return (d, e - fractionDigits);
+    }
+
     /// <summary>The integer and fraction digits of |x| rounded as the options say (ECMA-402 FormatNumericToString).</summary>
     public (string Integer, string Fraction) ToDigits(double x)
     {
@@ -159,12 +195,9 @@ internal sealed class NumberFormatter
 
         (List<int>, int, int MinFrac) ByFraction()
         {
-            var (d, e) = Round(digits, exponent, exponent + maxFrac, negative);
-            if (RoundingIncrement > 1 && maxFrac >= 0)
-            {
-                var scaled = Math.Round(Math.Abs(x) * Math.Pow(10, maxFrac) / RoundingIncrement, MidpointRounding.AwayFromZero) * RoundingIncrement / Math.Pow(10, maxFrac);
-                (d, e) = Decompose(scaled);
-            }
+            var (d, e) = RoundingIncrement > 1
+                ? RoundToIncrement(digits, exponent, maxFrac, negative)
+                : Round(digits, exponent, exponent + maxFrac, negative);
 
             return (d, e, minFrac);
         }
@@ -240,7 +273,7 @@ internal sealed class NumberFormatter
         var isZero = x == 0;
         if (double.IsNaN(x))
         {
-            number.Add(new Part("nan", "NaN"));
+            number.Add(new Part("nan", IntlLocales.Invariant ? "NaN" : info.NaNSymbol));
             negative = false;
         }
         else if (double.IsInfinity(x))
@@ -316,7 +349,7 @@ internal sealed class NumberFormatter
         {
             "never" => null,
             "always" => negative ? "-" : "+",
-            "exceptZero" => isZero ? null : negative ? "-" : "+",
+            "exceptZero" => isZero || double.IsNaN(x) ? null : negative ? "-" : "+",
             "negative" => negative && !isZero ? "-" : null,
             _ => negative ? "-" : null,
         };
@@ -396,6 +429,56 @@ internal sealed class NumberFormatter
         }
 
         return parts;
+    }
+
+    /// <summary>
+    /// The parts of a range (ECMA-402 PartitionNumberRangePattern) from the parts of its two ends: the same text both times
+    /// is the approximately sign before the one number; otherwise the affixes around the numbers (sign, currency, percent,
+    /// unit) are shared when both ends have the same ones and they are more than one character, as ICU's collapse heuristic
+    /// does ("+$2.90–3.10", but "$3 – $5"), and the range separator gets spaces when an affix repeats.
+    /// </summary>
+    public List<Part> RangeParts(List<Part> start, List<Part> end)
+    {
+        if (string.Concat(start.Select(p => p.Value)) == string.Concat(end.Select(p => p.Value)))
+        {
+            return [new Part("approximatelySign", "~", "shared"), .. start.Select(p => p with { Source = "shared" })];
+        }
+
+        static bool IsNumber(Part p) => p.Type is "integer" or "group" or "decimal" or "fraction" or "nan" or "infinity" or "compact"
+            or "exponentSeparator" or "exponentMinusSign" or "exponentInteger";
+        static (List<Part> Prefix, List<Part> Number, List<Part> Suffix) Split(List<Part> parts)
+        {
+            var first = parts.FindIndex(IsNumber);
+            var last = parts.FindLastIndex(IsNumber);
+            return (parts[..first], parts[first..(last + 1)], parts[(last + 1)..]);
+        }
+
+        static string Text(List<Part> parts) => string.Concat(parts.Select(p => p.Value));
+        var (startPrefix, startNumber, startSuffix) = Split(start);
+        var (endPrefix, endNumber, endSuffix) = Split(end);
+        var affixes = Text(startPrefix) + Text(startSuffix);
+        var collapse = Text(startPrefix) == Text(endPrefix) && Text(startSuffix) == Text(endSuffix) && affixes.EnumerateRunes().Count() > 1;
+        var separator = Language == "pt" ? " - " : "–";
+        if (!collapse && affixes.Length > 0 && !separator.StartsWith(' '))
+        {
+            separator = " " + separator + " ";
+        }
+
+        var result = new List<Part>();
+        if (collapse)
+        {
+            result.AddRange(startPrefix.Select(p => p with { Source = "shared" }));
+            result.AddRange(startNumber.Select(p => p with { Source = "startRange" }));
+            result.Add(new Part("literal", separator, "shared"));
+            result.AddRange(endNumber.Select(p => p with { Source = "endRange" }));
+            result.AddRange(startSuffix.Select(p => p with { Source = "shared" }));
+            return result;
+        }
+
+        result.AddRange(start.Select(p => p with { Source = "startRange" }));
+        result.Add(new Part("literal", separator, "shared"));
+        result.AddRange(end.Select(p => p with { Source = "endRange" }));
+        return result;
     }
 
     private static void AddLiteral(List<Part> parts, string? text)
@@ -641,12 +724,21 @@ internal sealed class NumberFormatter
 
     // ----- Numbering systems -----
 
+    /// <summary>The numbering systems with simple digits (ECMA-402's table of them, UTS #35): the code point of their zero.</summary>
     public static readonly Dictionary<string, int> DigitZeros = new(StringComparer.Ordinal)
     {
-        ["latn"] = '0', ["arab"] = 0x660, ["arabext"] = 0x6F0, ["bali"] = 0x1B50, ["beng"] = 0x9E6, ["deva"] = 0x966, ["fullwide"] = 0xFF10,
-        ["gujr"] = 0xAE6, ["guru"] = 0xA66, ["khmr"] = 0x17E0, ["knda"] = 0xCE6, ["laoo"] = 0xED0, ["limb"] = 0x1946, ["mlym"] = 0xD66,
-        ["mong"] = 0x1810, ["mymr"] = 0x1040, ["orya"] = 0xB66, ["tamldec"] = 0xBE6, ["telu"] = 0xC66, ["thai"] = 0xE50, ["tibt"] = 0xF20,
-        ["hanidec"] = -1,
+        ["adlm"] = 0x1E950, ["ahom"] = 0x11730, ["arab"] = 0x660, ["arabext"] = 0x6F0, ["bali"] = 0x1B50, ["beng"] = 0x9E6, ["bhks"] = 0x11C50,
+        ["brah"] = 0x11066, ["cakm"] = 0x11136, ["cham"] = 0xAA50, ["deva"] = 0x966, ["diak"] = 0x11950, ["fullwide"] = 0xFF10, ["gara"] = 0x10D40,
+        ["gong"] = 0x11DA0, ["gonm"] = 0x11D50, ["gujr"] = 0xAE6, ["gukh"] = 0x16130, ["guru"] = 0xA66, ["hmng"] = 0x16B50, ["hmnp"] = 0x1E140,
+        ["java"] = 0xA9D0, ["kali"] = 0xA900, ["kawi"] = 0x11F50, ["khmr"] = 0x17E0, ["knda"] = 0xCE6, ["krai"] = 0x16D70, ["lana"] = 0x1A80,
+        ["lanatham"] = 0x1A90, ["laoo"] = 0xED0, ["latn"] = '0', ["lepc"] = 0x1C40, ["limb"] = 0x1946, ["mathbold"] = 0x1D7CE, ["mathdbl"] = 0x1D7D8,
+        ["mathmono"] = 0x1D7F6, ["mathsanb"] = 0x1D7EC, ["mathsans"] = 0x1D7E2, ["mlym"] = 0xD66, ["modi"] = 0x11650, ["mong"] = 0x1810,
+        ["mroo"] = 0x16A60, ["mtei"] = 0xABF0, ["mymr"] = 0x1040, ["mymrepka"] = 0x116DA, ["mymrpao"] = 0x116D0, ["mymrshan"] = 0x1090,
+        ["mymrtlng"] = 0xA9F0, ["nagm"] = 0x1E4F0, ["newa"] = 0x11450, ["nkoo"] = 0x7C0, ["olck"] = 0x1C50, ["onao"] = 0x1E5F1, ["orya"] = 0xB66,
+        ["osma"] = 0x104A0, ["outlined"] = 0x1CCF0, ["rohg"] = 0x10D30, ["saur"] = 0xA8D0, ["segment"] = 0x1FBF0, ["shrd"] = 0x111D0,
+        ["sind"] = 0x112F0, ["sinh"] = 0xDE6, ["sora"] = 0x110F0, ["sund"] = 0x1BB0, ["sunu"] = 0x11BF0, ["takr"] = 0x116C0, ["talu"] = 0x19D0,
+        ["tamldec"] = 0xBE6, ["telu"] = 0xC66, ["thai"] = 0xE50, ["tibt"] = 0xF20, ["tirh"] = 0x114D0, ["tnsa"] = 0x16AC0, ["tols"] = 0x11DE0,
+        ["vaii"] = 0xA620, ["wara"] = 0x118E0, ["wcho"] = 0x1E2F0, ["hanidec"] = -1,
     };
 
     private const string Hanidec = "〇一二三四五六七八九";

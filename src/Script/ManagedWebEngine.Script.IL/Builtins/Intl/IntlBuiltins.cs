@@ -102,11 +102,14 @@ internal sealed partial class Realm
         _ => Operations.ToString(value),
     };
 
-    private JsObject IntlConstructor(JsObject intl, string name, int length, bool callable, Func<object[], JsObject, object> create)
+    /// <param name="chain">For a call without new: what it returns, from the this value and the new object (ECMA-402's ChainNumberFormat).</param>
+    private JsObject IntlConstructor(JsObject intl, string name, int length, bool callable, Func<object[], JsObject, object> create,
+        Func<object, object, object>? chain = null)
     {
         var prototype = new JsObject(ObjectPrototype);
         var constructor = new NativeFunction(this, name, length,
-            (_, a) => callable ? create(a, prototype) : throw TypeError($"Constructor Intl.{name} requires 'new'"),
+            (t, a) => !callable ? throw TypeError($"Constructor Intl.{name} requires 'new'")
+                : chain is null ? create(a, prototype) : chain(t, create(a, prototype)),
             (a, nt) => create(a, PrototypeFrom(nt, prototype)));
         constructor.DefineOwn("prototype", new PropertySlot(prototype, PropertyFlags.None));
         prototype.DefineOwn("constructor", new PropertySlot(constructor, PropertyFlags.Writable | PropertyFlags.Configurable));
@@ -297,17 +300,30 @@ internal sealed partial class Realm
 
     private void SetUpNumberFormat(JsObject intl)
     {
-        var p = _numberFormatPrototype = IntlConstructor(intl, "NumberFormat", 0, true, (a, proto) => CreateNumberFormat(A(a, 0), A(a, 1), proto));
+        var p = _numberFormatPrototype = IntlConstructor(intl, "NumberFormat", 0, true, (a, proto) => CreateNumberFormat(A(a, 0), A(a, 1), proto),
+            (t, numberFormat) =>
+            {
+                // ChainNumberFormat (ECMA-402 normative optional 15.1.1): a call on an object that inherits from NumberFormat keeps the
+                // new object under the fallback symbol and returns the object.
+                if (t is JsObject o && Operations.OrdinaryHasInstance(Get(_numberFormatPrototype, "constructor"), o))
+                {
+                    o.DefineOwnKey(IntlFallbackSymbol, new PropertySlot(numberFormat, PropertyFlags.None));
+                    return o;
+                }
+
+                return numberFormat;
+            });
+        p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.NumberFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
-            var o = This(t, "NumberFormat", "format");
+            var o = UnwrapNumberFormat(t, "format");
             var f = (NumberFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => string.Concat(NumberParts(f, A(a, 0)).Select(part => part.Value)));
         });
         Method(p, "formatToParts", 1, (t, a) => PartsArray(NumberParts((NumberFormatter)This(t, "NumberFormat", "formatToParts").State, A(a, 0)), null));
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (NumberFormatter)This(t, "NumberFormat", "resolvedOptions").State;
+            var f = (NumberFormatter)UnwrapNumberFormat(t, "resolvedOptions").State;
             var significant = f.RoundingType is "significantDigits" or "morePrecision" or "lessPrecision";
             var fraction = f.RoundingType is "fractionDigits" or "morePrecision" or "lessPrecision";
             return ResolvedObject(("locale", f.Locale), ("numberingSystem", f.NumberingSystem), ("style", f.Style), ("currency", f.Currency),
@@ -321,6 +337,48 @@ internal sealed partial class Realm
                 ("roundingPriority", f.RoundingType is "morePrecision" or "lessPrecision" ? f.RoundingType : "auto"),
                 ("trailingZeroDisplay", f.TrailingZeroDisplay));
         });
+        Method(p, "formatRange", 2, (t, a) =>
+        {
+            var f = (NumberFormatter)This(t, "NumberFormat", "formatRange").State;
+            return string.Concat(NumberRangeParts(f, A(a, 0), A(a, 1)).Select(part => part.Value));
+        });
+        Method(p, "formatRangeToParts", 2, (t, a) =>
+            PartsArray(NumberRangeParts((NumberFormatter)This(t, "NumberFormat", "formatRangeToParts").State, A(a, 0), A(a, 1)), null));
+    }
+
+    /// <summary>%Intl%.[[FallbackSymbol]]: where a NumberFormat called on an object that inherits from it keeps itself.</summary>
+    private JsSymbol IntlFallbackSymbol => _intlFallbackSymbol ??= new JsSymbol("IntlLegacyConstructedSymbol");
+
+    private JsSymbol? _intlFallbackSymbol;
+
+    /// <summary>UnwrapNumberFormat (ECMA-402 15.5.2): a NumberFormat, or the one an object inheriting from it keeps under the fallback symbol.</summary>
+    private IntlObject UnwrapNumberFormat(object thisValue, string method)
+    {
+        if (thisValue is not IntlObject { Kind: "NumberFormat" } && thisValue is JsObject o
+            && Operations.OrdinaryHasInstance(Get(_numberFormatPrototype, "constructor"), o))
+        {
+            thisValue = Get(o, IntlFallbackSymbol);
+        }
+
+        return This(thisValue, "NumberFormat", method);
+    }
+
+    /// <summary>The parts of formatRange and formatRangeToParts (ECMA-402 15.5.6 and 15.5.7).</summary>
+    private List<Part> NumberRangeParts(NumberFormatter f, object start, object end)
+    {
+        if (start is Undefined || end is Undefined)
+        {
+            throw TypeError("start and end must be defined");
+        }
+
+        var x = ToPrimitive(start, "number");
+        var y = ToPrimitive(end, "number");
+        if ((x is not System.Numerics.BigInteger && double.IsNaN(ToNumber(x))) || (y is not System.Numerics.BigInteger && double.IsNaN(ToNumber(y))))
+        {
+            throw new JsThrow(MakeError("RangeError", "Invalid number range: NaN"));
+        }
+
+        return f.RangeParts(NumberParts(f, x), NumberParts(f, y));
     }
 
     private static double ToIntlNumber(object value) => ToNumber(ToPrimitive(value, "number"));
@@ -332,11 +390,14 @@ internal sealed partial class Realm
     private static List<Part> NumberParts(NumberFormatter f, object value)
     {
         var primitive = ToPrimitive(value, "number");
-        var x = ToNumber(primitive);
-        f.ExactValue = primitive is string s && double.IsFinite(x) && f.Notation == "standard" && f.Style != "percent"
-            && DecimalLiteral().Match(s) is { Success: true } m
-            ? m.Groups[1].Value.ToUpperInvariant()
-            : null;
+        var x = primitive is System.Numerics.BigInteger big ? (double)big : ToNumber(primitive);
+        var exact = f.Notation == "standard" && f.Style != "percent";
+        f.ExactValue = primitive switch
+        {
+            System.Numerics.BigInteger b when exact => System.Numerics.BigInteger.Abs(b).ToString(CultureInfo.InvariantCulture),
+            string s when exact && double.IsFinite(x) && DecimalLiteral().Match(s) is { Success: true } m => m.Groups[1].Value.ToUpperInvariant(),
+            _ => null,
+        };
         try
         {
             return f.FormatToParts(x);
@@ -392,10 +453,16 @@ internal sealed partial class Realm
         f.DataLocale = dataLocale;
         f.NumberingSystem = keywords["nu"] ?? NumberFormatter.DefaultNumberingSystem(dataLocale);
         f.Style = GetString(options, "style", ["decimal", "percent", "currency", "unit"], "decimal")!;
+        // SetNumberFormatUnitOptions: each of currency and unit is checked for its form, then for being there, before the next option is read.
         var currency = GetString(options, "currency", null, null);
         if (currency is not null && !(currency.Length == 3 && currency.All(char.IsAsciiLetter)))
         {
             throw new JsThrow(MakeError("RangeError", "Invalid currency code : " + currency));
+        }
+
+        if (f.Style == "currency")
+        {
+            f.Currency = currency?.ToUpperInvariant() ?? throw TypeError("Currency code is required with currency style.");
         }
 
         f.CurrencyDisplay = GetString(options, "currencyDisplay", ["code", "symbol", "narrowSymbol", "name"], "symbol")!;
@@ -406,22 +473,17 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("RangeError", "Invalid unit argument for Intl.NumberFormat() '" + unit + "'"));
         }
 
-        f.UnitDisplay = GetString(options, "unitDisplay", ["short", "narrow", "long"], "short")!;
-        if (f.Style == "currency")
-        {
-            f.Currency = currency?.ToUpperInvariant() ?? throw TypeError("Currency code is required with currency style.");
-        }
-
         if (f.Style == "unit")
         {
             f.Unit = unit ?? throw TypeError("Unit is required with unit style.");
         }
 
+        f.UnitDisplay = GetString(options, "unitDisplay", ["short", "narrow", "long"], "short")!;
+
         f.Notation = GetString(options, "notation", ["standard", "scientific", "engineering", "compact"], "standard")!;
         var (minFracDefault, maxFracDefault) = f.Style switch
         {
             "currency" when f.Notation == "standard" => (NumberFormatter.CurrencyDigits(f.Currency!), NumberFormatter.CurrencyDigits(f.Currency!)),
-            "currency" => (0, 0),
             "percent" => (0, 0),
             _ => (0, 3),
         };
