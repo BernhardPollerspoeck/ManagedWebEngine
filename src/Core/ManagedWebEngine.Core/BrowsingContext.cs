@@ -2061,6 +2061,9 @@ internal sealed partial class BrowsingContext : IDisposable
         FontFaceRule face => [face],
         LayerBlockRule layer => FontFaces(layer.Rules),
         SupportsRule { Supported: true } supports => FontFaces(supports.Rules),
+        // The media rule around the sheets of a style or link element with a media attribute (ApplyMedia, #1606) and an
+        // author's media rule: their faces load whatever the media, as the element's did before.
+        MediaRule media => FontFaces(media.Rules),
         _ => Enumerable.Empty<FontFaceRule>(),
     });
 

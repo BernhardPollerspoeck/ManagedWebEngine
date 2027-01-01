@@ -260,6 +260,13 @@ internal sealed partial class DomBindings
             (t, value) => Host.SetDocumentDomain(This<Document>(t), TypeConverter.ToString(value)));
     }
 
+    // Parsed once per process: every realm with a document evaluates the same script (#1606).
+    private static readonly Prepared<Acornima.Ast.Script> AdoptedStyleSheetsPrepared =
+        Engine.PrepareScript(AdoptedStyleSheetsScript.Source, AdoptedStyleSheetsScript.SourceUrl);
+
+    /// <summary>Makes adoptedStyleSheets an observable array (#1606), over the accessors; once the realm's globals are set up.</summary>
+    internal void MakeAdoptedStyleSheetsObservable() => Engine.Call(Engine.Evaluate(AdoptedStyleSheetsPrepared));
+
     // adoptedStyleSheets of Document and ShadowRoot: a new array of the sheets, and the setter that checks and sets them;
     // AdoptedStyleSheetsScript makes them an observable array (#1606).
     private void AdoptedStyleSheets(string interfaceName, Func<JsValue, Node> root)

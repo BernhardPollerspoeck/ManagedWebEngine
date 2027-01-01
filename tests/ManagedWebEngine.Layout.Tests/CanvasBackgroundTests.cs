@@ -51,18 +51,25 @@ public sealed class CanvasBackgroundTests
     }
 
     [Fact]
-    public void The_body_background_image_paints_the_canvas_when_the_root_has_none()
+    public void The_body_background_colour_and_image_paint_the_canvas_when_the_root_has_none()
     {
         var harness = new LayoutHarness();
         Url.TryParse("https://example.test/green.png", null, out var url);
         var id = harness.Images.Add(4, 2, new Color(0, 255, 0, 255));
         harness.Images.MapUrl(url!, id);
-        harness.Body.StyleData = new ElementStyle(BlockStyle with { BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(url!) }] });
+        harness.Body.StyleData = new ElementStyle(BlockStyle with
+        {
+            BackgroundColor = White, BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(url!) }],
+        });
         harness.Add(harness.Body, "div", BlockStyle with { Height = Px(50) });
 
         var list = new PaintPhase().BuildDisplayList(harness.Layout(), new Rect(0, 0, 800, 600));
 
-        Assert.Equal(new Rect(0, 0, 800, 600), Assert.Single(list.Items.OfType<DrawImageTiled>()).Area);
+        // The body's colour goes to the canvas too, under its image layers, and its box paints neither again.
+        Assert.Equal(new FillRect(new Rect(0, 0, 800, 600), White), list.Items[0]);
+        Assert.Equal(new Rect(0, 0, 800, 600), Assert.IsType<DrawImageTiled>(list.Items[1]).Area);
+        Assert.Single(list.Items.OfType<FillRect>(), fill => fill.Color == White);
+        Assert.Single(list.Items.OfType<DrawImageTiled>());
     }
 
     [Fact]

@@ -32,22 +32,31 @@ public static class AdoptedStyleSheetsScript
                     has(t, key) { sync(t); return Reflect.has(t, key); },
                     ownKeys(t) { sync(t); return Reflect.ownKeys(t); },
                     getOwnPropertyDescriptor(t, key) { sync(t); return Reflect.getOwnPropertyDescriptor(t, key); },
+                    // WebIDL ObservableArray: an index at most the length (no holes), a length that does not grow, and
+                    // only the last index deleted; anything else does nothing and answers false.
                     set(t, key, value) {
                       sync(t);
                       if (isIndex(key)) {
+                        if (Number(key) > t.length) return false;
                         const next = t.slice();
                         next[key] = value;
                         own.set.call(root, next);
+                        return Reflect.set(t, key, value);
                       }
-                      const done = Reflect.set(t, key, value);
-                      if (key === 'length') own.set.call(root, t.slice());
-                      return done;
+                      if (key === 'length') {
+                        const length = Number(value);
+                        if (!Number.isInteger(length) || length < 0 || length > t.length) return false;
+                        own.set.call(root, t.slice(0, length));
+                      }
+                      return Reflect.set(t, key, value);
                     },
                     deleteProperty(t, key) {
                       sync(t);
-                      const done = Reflect.deleteProperty(t, key);
-                      own.set.call(root, t.filter(() => true));
-                      return done;
+                      if (!isIndex(key)) return Reflect.deleteProperty(t, key);
+                      if (Number(key) !== t.length - 1) return false;
+                      own.set.call(root, t.slice(0, -1));
+                      t.length -= 1;
+                      return true;
                     },
                   });
                   entry = { target, proxy };

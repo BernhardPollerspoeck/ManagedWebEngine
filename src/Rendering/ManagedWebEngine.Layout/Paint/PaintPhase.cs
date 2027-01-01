@@ -197,6 +197,13 @@ public sealed class PaintPhase : IPaintPhase
         // transforms and clips of the root and the body (as Chrome); their own boxes do not paint them again.
         if (backgrounds && rootElement is not null && CanvasImageOwner(rootElement) is { } canvasOwner)
         {
+            // The body's whole background goes to the canvas: its colour too, under its image layers.
+            if (canvasOwner != rootElement && canvasOwner.Style.BackgroundColor.A > 0)
+            {
+                builder.CanvasColorOwner = canvasOwner;
+                builder.Items.Add(new FillRect(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), canvasOwner.Style.BackgroundColor));
+            }
+
             builder.CanvasImageOwner = canvasOwner;
             builder.PaintCanvasImages(canvasOwner, rootElement,
                 new Point(origin.X + rootElement.Offset.X, origin.Y + rootElement.Offset.Y));
@@ -412,7 +419,7 @@ public sealed class PaintPhase : IPaintPhase
         /// <summary>False for a printed page without background graphics (#1301): no background colours and images.</summary>
         public bool PaintBackgrounds { get; init; } = true;
 
-        /// <summary>The root element's box whose background colour the canvas painted already (#1332); null if none.</summary>
+        /// <summary>The box whose background colour the canvas painted already (#1332): the root element's, or the body's with its image layers (#1606); null if none.</summary>
         public BoxFragment? CanvasColorOwner { get; set; }
 
         /// <summary>The box whose background image layers the canvas painted already (#1606): the root element's or the body's.</summary>

@@ -807,6 +807,7 @@ public sealed class WindowApiTests
         await using var session = await Session.OpenAsync("""
             <div id="wrapper" style="display: none"><div id="target" style="color: red">x</div></div>
             <style id="m" media="all">#m-target { color: rgb(255, 0, 0) }</style>
+            <style media="screen">@font-face { font-family: M; src: url(media-font.woff2) } #m-target { font-family: M }</style>
             <div id="m-target">m</div><span>s</span><div id="host"></div><i id="addEventListener"></i><i id="toString"></i>
             <script>
               console.log('named', target === document.getElementById('target'), window.wrapper === document.getElementById('wrapper'),
@@ -848,6 +849,10 @@ public sealed class WindowApiTests
               held.push(base);
               console.log('held', held === document.adoptedStyleSheets, held.length,
                 document.adoptedStyleSheets[0] === sheet, document.adoptedStyleSheets[1] === base);
+              const extra = new CSSStyleSheet();
+              held.push(extra);
+              console.log('delete', delete held[0], held.length, delete held[2], held.length, held[1] === base,
+                Reflect.set(held, '5', extra), held.length);
               console.log('shadowed', typeof window.addEventListener, typeof window.toString);
             </script>
             """, engine: engine);
@@ -859,6 +864,8 @@ public sealed class WindowApiTests
         Assert.Contains("clone rgb(0, 128, 0) rgb(0, 0, 255) color: green;", console);
         // The root's background image of the sheet a script constructed loads against the document's URL before the load event.
         Assert.Contains("https://window.test/dir/img/green.png", session.Requests);
+        // A style element's media attribute puts its rules into a media rule; its web fonts still load.
+        Assert.Contains("https://window.test/dir/media-font.woff2", session.Requests);
         Assert.Contains("media before rgb(255, 0, 0)", console);
         Assert.Contains("media after not all rgb(0, 0, 0)", console);
         Assert.Contains("adopted 0 true", console);
@@ -867,6 +874,7 @@ public sealed class WindowApiTests
         Assert.Contains("own sheet NotAllowedError", console);
         Assert.Contains("emptied 0 rgba(0, 0, 0, 0)", console);
         Assert.Contains("held true 2 true true", console);
+        Assert.Contains("delete false 3 true 2 true false 2", console);
         Assert.Contains("shadowed function function", console);
     }
 

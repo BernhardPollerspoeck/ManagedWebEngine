@@ -48,8 +48,8 @@ tests/update-readme-images.sh
 | **Printing, page 1:** `@page` size A6 with a wider `:first` margin, `@media print` showing a print-only line, no background graphics (from `PrintTests`, the printed pages of `print/article`) | **Printing, page 2:** the fixed header repeated on every page, a `break-inside: avoid` figure moved to the next page whole |
 | ![A printed page with margin boxes: a green title top left, an edition number top right, a note in the left margin and "Page 1 of 2" at the bottom](docs/images/print-margin-boxes.png) | ![A printed page with headers and footers: the date and the title at the top, the URL and "1/3" at the bottom](docs/images/print-headers-and-footers.png) |
 | **Printing, margin boxes:** `@page` margin boxes with text, `counter(page)` and `counter(pages)` in roman and decimal, their own fonts, colours and alignment, and a box of `@page :first` (from `PrintTests`, the printed pages of `print/margin-boxes`) | **Printing, headers and footers:** with `HeadersAndFooters` (the demo's "Kopf- und Fußzeilen"), the date in the host's culture and the title at the top, the URL and the page numbers at the bottom, as in Chrome (from `PrintTests`, `print/article`) |
-| ![Vertical sidebar labels and a vertical heading](docs/images/writing-modes.png) | |
-| **Writing modes:** sidebar labels in `vertical-rl` and `vertical-lr` and a vertical heading with flow-relative margins and borders (`writing-modes/sidebar-label`) | |
+| ![Vertical sidebar labels and a vertical heading](docs/images/writing-modes.png) | ![A checkerboard root background behind a card whose lines a script rewrote](docs/images/canvas-background.png) |
+| **Writing modes:** sidebar labels in `vertical-rl` and `vertical-lr` and a vertical heading with flow-relative margins and borders (`writing-modes/sidebar-label`) | **Canvas background and CSSOM:** the root element's background image over the whole canvas, a script that names its elements by id, a style element switched off with `media` "not all" and a constructed sheet pushed onto `document.adoptedStyleSheets` (`backgrounds/canvas-image`) |
 
 ## What works today
 
