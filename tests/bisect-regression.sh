@@ -49,6 +49,8 @@ if [ "${1:-}" = "--step" ]; then
       args=(--gate --only "$only" --engine il tests/data/test262 "$out" "$baseline") ;;
     test262-intl402) project=tests/ManagedWebEngine.Conformance.Test262
       args=(--gate --only "$only" --engine il --intl402 tests/data/test262 "$out" "$baseline") ;;
+    acid1) project=tests/ManagedWebEngine.Conformance.Wpt
+      args=(--gate --acid1 tests/data/acid/acid1 "$out" "$out/shots" "$baseline") ;;
     acid2) project=tests/ManagedWebEngine.Conformance.Wpt
       args=(--gate --acid2 tests/data/acid/acid2 "$out" "$out/shots" "$baseline") ;;
     acid3) project=tests/ManagedWebEngine.Conformance.Wpt
@@ -101,6 +103,7 @@ suites=("html5lib|html5lib|tests/ManagedWebEngine.Conformance.Html5Lib/baseline-
   "test262-parser|test262 syntax (own parser)|tests/ManagedWebEngine.Conformance.Test262/baseline-parser-passed.txt"
   "test262-il|test262 (own engine)|tests/ManagedWebEngine.Conformance.Test262/baseline-il-passed.txt"
   "test262-intl402|test262 intl402 (own engine)|tests/ManagedWebEngine.Conformance.Test262/baseline-intl402-passed.txt"
+  "acid1|Acid1|tests/ManagedWebEngine.Conformance.Wpt/baseline-acid1-passed.txt"
   "acid2|Acid2|tests/ManagedWebEngine.Conformance.Wpt/baseline-acid2-passed.txt"
   "acid3|Acid3|tests/ManagedWebEngine.Conformance.Wpt/baseline-acid3-passed.txt"
   "speedometer|Speedometer 3|")
