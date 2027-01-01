@@ -3060,7 +3060,9 @@ internal sealed partial class BrowsingContext : IDisposable
         var models = cssom.Rules.ToArray();
         // A constructed sheet's media (its options' or MediaList's) applies as a media rule around its rules.
         var media = cssom.IsConstructed ? cssom.ConstructedMedia.Trim() : string.Empty;
-        var parsed = cssom.EngineData is CssomParse previous && media.Length == 0 && previous.Sheet.BaseUrl == baseUrl
+        // Only one change since the cached parse: a rule's declarations changed in place as well would be missed otherwise.
+        var parsed = cssom.EngineData is CssomParse previous && previous.Version == cssom.Version - 1 && media.Length == 0
+            && previous.Sheet.BaseUrl == baseUrl
             ? OneRuleChanged(previous, models, baseUrl, mode)
             : null;
         parsed ??= ParseSheet(media.Length > 0 ? "@media " + media + " {\n" + cssom.Text + "\n}" : cssom.Text, baseUrl, mode);
