@@ -125,7 +125,7 @@ internal sealed partial class BrowsingContext : IDisposable
         }
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images,
-            UpdateStyleSheets);
+            UpdateStyleSheets, page.Performance.AddStyleUpdate);
     }
 
     // The loaded sheets of shadow trees per document: linked sheets by URL, style elements with @import by their text.
@@ -1606,6 +1606,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var styleStart = Stopwatch.GetTimestamp();
         UpdateStyleSheets(document);
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
+        _page.Performance.AddStyleUpdate(_styleEngine.LastUpdate);
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);
         _imageSelectionEnvironment = (Viewport, _page.DeviceScale);

@@ -34,7 +34,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var state = _documents.GetOrCreateValue(document);
         state.Sheets = [_userAgentSheet, .. sheets];
         state.Rules = null;
-        document.MarkSubtreeStyleDirty();
+        document.MarkSubtreeStyleDirty(FullStyleCause.StyleSheets);
     }
 
     public void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets)
@@ -44,7 +44,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var state = _shadowRoots.GetOrCreateValue(root);
         state.Sheets = [.. sheets];
         state.Rules = null;
-        root.Host.MarkSubtreeStyleDirty();
+        root.Host.MarkSubtreeStyleDirty(FullStyleCause.StyleSheets);
     }
 
     public void SetStyleAttributeFilter(Document document, Func<Element, string, bool>? allow)
@@ -133,6 +133,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
+
+    public StyleUpdateStats LastUpdate { get; private set; }
 
     public bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => MediaEvaluator.Matches(media, environment);
 
@@ -295,6 +297,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var state = _documents.GetOrCreateValue(document);
         state.Sheets ??= [_userAgentSheet];
         var full = !state.Updated || state.Environment != environment;
+        // Why the whole document is styled again (#1613): the causes the DOM noted, the first style, a new environment.
+        var causes = document.TakeFullStyleCauses();
+        causes = !state.Updated ? FullStyleCause.Initial : causes | (state.Environment != environment ? FullStyleCause.Viewport : FullStyleCause.None);
         if (state.Rules is null || state.Environment != environment)
         {
             state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = state.ContainerSizes };
@@ -318,6 +323,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
+        LastUpdate = new StyleUpdateStats(RestyledElements, causes);
     }
 
     public IReadOnlyCollection<Element> GetQueryContainers(Document document)
