@@ -672,7 +672,8 @@ internal static partial class StyleComputer
                     : ClipPathOf(value, lengths) is { } clipPath ? s.SetClipPath(clipPath) : s;
             case PropertyId.TransformOrigin:
                 return Origin(value, lengths) is var (originX, originY)
-                    ? s.SetTransformOriginX(originX).SetTransformOriginY(originY).SetTransformOriginZ(value is CssList { Items: [_, _, var originZ] } ? lengths.Px(originZ) ?? 0 : 0)
+                    ? s.SetTransformOriginX(originX).SetTransformOriginY(originY)
+                        .SetTransformOriginZ(value is CssList { Items: [_, _, var originZ] } ? lengths.Px(originZ) ?? 0 : 0)
                     : s;
             case PropertyId.Perspective:
                 return value is CssKeyword { Value: Keyword.None } ? s.SetPerspective(null)
@@ -788,7 +789,14 @@ internal static partial class StyleComputer
             case PropertyId.BreakInside:
                 return Enum<BreakInside>(value) is { } breakInside ? s.SetBreakInside(breakInside) : s;
             case PropertyId.ContainerType:
-                return value is CssCustomIdent { Value: var containerType } ? s.SetContainerType(containerType switch { "size" => ContainerType.Size, "inline-size" => ContainerType.InlineSize, _ => ContainerType.Normal, }) : s;
+                return value is CssCustomIdent { Value: var containerType }
+                    ? s.SetContainerType(containerType switch
+                    {
+                        "size" => ContainerType.Size,
+                        "inline-size" => ContainerType.InlineSize,
+                        _ => ContainerType.Normal,
+                    })
+                    : s;
             case PropertyId.ContainerName:
                 return value switch
                 {
