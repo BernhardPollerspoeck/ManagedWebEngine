@@ -1570,6 +1570,7 @@ internal sealed partial class BrowsingContext : IDisposable
         document.FocusedElement = () => input.Focused;
         document.FocusRequested = element => input.Focus(element, visible: false);
         document.IsFocusable = InputState.IsFocusable;
+        document.ClickActivation = element => _page.ActivateScriptClick(this, element);
         Selection.Attach(document);
         _selectionChangeQueued = false;
         document.SelectionChanged = SelectionChanged;

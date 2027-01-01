@@ -23,6 +23,12 @@ internal sealed partial class DomBindings
         DefineStyleAndDataset(html);
         DefinePopover(html);
         DefineFocus(html);
+        // click() (HTML 6.4.6) through the shared ClickOperations, as the own engine's (#1614).
+        Method(html, "click", 0, (t, _) =>
+        {
+            ClickOperations.Click(This<Element>(t));
+            return JsValue.Undefined;
+        });
         DefineNonce(html);
         // contentEditable and isContentEditable (HTML 6.8.1, #1385).
         Accessor(html, "contentEditable", t => ContentEditable.Get(This<Element>(t)), (t, value) =>

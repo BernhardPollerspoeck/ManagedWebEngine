@@ -23,6 +23,43 @@ public sealed class OwnEngineDomBindingTests
         """;
 
     [Fact]
+    public void ReplaceChildren_replaces_all_children_and_checks_the_hierarchy_first()
+    {
+        // ParentNode.replaceChildren (DOM standard, #1614) on an element, a document fragment and a document.
+        var log = Run("""
+            const main = document.getElementById('main');
+            const keep = main.firstElementChild;
+            main.replaceChildren(keep, 'text', document.createElement('i'));
+            log(main.childNodes.length, main.firstChild === keep, main.childNodes[1].data, main.lastChild.tagName);
+            main.replaceChildren();
+            log(main.childNodes.length);
+            const fragment = document.createDocumentFragment();
+            fragment.append('a', 'b');
+            main.replaceChildren(fragment);
+            log(main.childNodes.length, main.textContent, fragment.childNodes.length);
+            const holder = document.createDocumentFragment();
+            holder.append(document.createElement('p'));
+            holder.replaceChildren('only');
+            log(holder.childNodes.length, holder.textContent);
+            try { main.replaceChildren(document.body); } catch (e) { log(e.name, main.childNodes.length); }
+            try { document.replaceChildren(document.createElement('p')); } catch (e) { log(e.name); }
+            document.createElement('div').replaceChildren(document.createTextNode('x'));
+            log(typeof Document.prototype.replaceChildren, typeof DocumentFragment.prototype.replaceChildren, typeof Element.prototype.replaceChildren);
+            """);
+
+        Assert.Equal(
+        [
+            "3 true text I",
+            "0",
+            "2 ab 0",
+            "1 only",
+            "HierarchyRequestError 2",
+            "HierarchyRequestError",
+            "function function function",
+        ], log);
+    }
+
+    [Fact]
     public void Markup_reads_and_writes_html()
     {
         var log = Run("""

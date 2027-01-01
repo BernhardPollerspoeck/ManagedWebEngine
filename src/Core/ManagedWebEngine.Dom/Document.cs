@@ -333,6 +333,12 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>
+    /// The activation behaviour of the element a script clicked with click() (#1614), after a click no listener canceled;
+    /// set by the engine.
+    /// </summary>
+    public Action<Element>? ClickActivation { get; set; }
+
     /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
     public Func<Element?>? FocusedElement { get; set; }
 

@@ -502,6 +502,22 @@ internal sealed partial class Page
         return false;
     }
 
+    /// <summary>
+    /// The activation behaviour after <c>element.click()</c> of a script (#1614), as after a click of the mouse: a link is
+    /// followed, otherwise the control the click reaches (a label's control, a checkbox, a submit button, a summary) acts.
+    /// </summary>
+    internal void ActivateScriptClick(BrowsingContext context, Element element)
+    {
+        if (context.BaseUrl is { } baseUrl && ResolveLink(element, baseUrl) is { } link)
+        {
+            FollowLink(context, element, link);
+        }
+        else if (ClickTarget(element) is { } control)
+        {
+            Click(context, control, Modifiers.None);
+        }
+    }
+
     /// <summary>The activation behaviour of a clicked control.</summary>
     private void Click(BrowsingContext context, Element control, Modifiers modifiers)
     {

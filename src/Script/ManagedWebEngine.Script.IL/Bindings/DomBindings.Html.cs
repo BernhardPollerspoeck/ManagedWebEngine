@@ -185,9 +185,6 @@ internal sealed partial class DomBindings
         yield return new FunctionMember("@@iterator", (JsFunction)array.GetOwn("values")!.Value, Enumerable: false);
     }
 
-    // HTML's "click in progress flag" of each element whose click() runs, kept with the element for every realm that reaches it.
-    private static readonly ConditionalWeakTable<Element, object> ClicksInProgress = new();
-
     private IEnumerable<InterfaceDefinition> HtmlInterfaceDefinitions()
     {
         yield return new InterfaceDefinition("HTMLElement", "Element", 0, null,
@@ -211,29 +208,10 @@ internal sealed partial class DomBindings
                 FocusOperations.Blur(This<Element>(self));
                 return Undefined.Value;
             }),
-            // click() (HTML 6.4.6): nothing for a disabled form control or while the element's click is in progress, otherwise a
-            // synthetic click, untrusted, that bubbles, is cancelable and composed.
+            // click() (HTML 6.4.6) through the shared ClickOperations, as Jint's (#1614).
             new OperationMember("click", 0, (self, _) =>
             {
-                var element = This<Element>(self);
-                if (element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" && FormValidation.IsDisabled(element)
-                    || !ClicksInProgress.TryAdd(element, element))
-                {
-                    return Undefined.Value;
-                }
-
-                try
-                {
-                    element.DispatchEvent(new MouseEvent("click")
-                    {
-                        Bubbles = true, Cancelable = true, Composed = true, View = element.NodeDocument.DefaultView,
-                    });
-                }
-                finally
-                {
-                    ClicksInProgress.Remove(element);
-                }
-
+                ClickOperations.Click(This<Element>(self));
                 return Undefined.Value;
             }),
             // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set

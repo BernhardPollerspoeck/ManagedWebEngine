@@ -76,11 +76,6 @@ public static class MarkupOperations
     public static void ReplaceChildren(Element target, DocumentFragment fragment)
     {
         Node parent = target is TemplateElement template ? template.Content : target;
-        while (parent.FirstChild is { } child)
-        {
-            parent.RemoveChild(child);
-        }
-
-        parent.AppendChild(fragment);
+        parent.ReplaceAll(fragment);
     }
 }
