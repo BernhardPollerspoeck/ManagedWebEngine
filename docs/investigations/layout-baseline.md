@@ -233,6 +233,13 @@ dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/gi
   change made 8 recalcs instead of 5 (the live page loads differently from run to run); the longest style and layout task
   falls from 10.3 to 6.9 s.
 
+Correctness, run by hand on the branch: the WPT reftests with `--gate` against `baseline.txt` over `css/selectors/` (the
+`:has()` pages included), `css/css-lists/`, `css/css-nesting/`, `css/css-conditional/`, `css/css-content/`,
+`css/CSS2/generated-content/`, `css/CSS2/tables/` and `css/css-ui/`: no regression (one page of `css/selectors/`,
+`caret-color-visited-inheritance.html`, timed out in the batch and passes alone), 16 pages of `css/CSS2/tables/` newly
+passed. Acid2 passes with `--gate`. The reference pages: 117 of 133 unchanged; `webgpu/cube` and `webgpu/triangle` differ
+only for lack of a WebGPU adapter, the two animation pages are shot per time, 12 have no reference yet, as on `main`.
+
 ## Measure again
 
 ```
