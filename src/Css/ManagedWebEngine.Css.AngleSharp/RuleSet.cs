@@ -20,7 +20,7 @@ internal sealed class RuleSet
     private readonly Dictionary<string, Invalidation> _idInvalidation = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Invalidation> _attributeInvalidation = new(StringComparer.OrdinalIgnoreCase);
 
-    // What a change of any other attribute restyles beyond the element and its subtree: pseudo-classes such as :checked,
+    // What a change of any other attribute restyles beyond the element: pseudo-classes such as :checked,
     // :disabled or :link depend on attributes no set names.
     private Invalidation _anyAttributeInvalidation;
 
@@ -82,12 +82,14 @@ internal sealed class RuleSet
     public List<HasCompound> HasCompounds { get; } = [];
 
     /// <summary>
-    /// Some selector has a sibling combinator (+, ~) or a structural pseudo-class (:nth-*, :first/last/only-*) outside :has():
-    /// an inserted or removed child can restyle the other children of its parent (#1615).
+    /// Some selector has a sibling combinator (+, ~), a structural pseudo-class (:nth-*, :first/last/only-*) or one the matcher
+    /// derives from the element's siblings (:checked, :default, :indeterminate) outside :has(): an inserted or removed child
+    /// can restyle the other children of its parent (#1615).
     /// </summary>
     public bool HasStructuralRules => _structuralAnyTag || _structuralTags.Count > 0;
 
-    // The tags of the compounds with a structural pseudo-class or right of a sibling combinator; any tag for a compound
+    // The tags of the compounds with a structural pseudo-class, with :checked, :default or :indeterminate, or right of a
+    // sibling combinator; any tag for a compound
     // without a type selector or inside a selector argument.
     private readonly HashSet<string> _structuralTags = new(StringComparer.OrdinalIgnoreCase);
     private bool _structuralAnyTag;
@@ -170,6 +172,12 @@ internal sealed class RuleSet
 
         return null;
     }
+
+    /// <summary>
+    /// Some selector has :checked, :default or :indeterminate, which the matcher derives from other elements of a select or a
+    /// form: a child list change anywhere in a select or a form restyles it with its subtree.
+    /// </summary>
+    public bool HasFormStructural { get; private set; }
 
     /// <summary>Some selector of the set has :host-context(): it looks at the ancestors of the shadow host.</summary>
     public bool HasHostContext { get; private set; }
@@ -586,12 +594,16 @@ internal sealed class RuleSet
                 {
                     // The matcher derives them from other elements: the first option of a select, the first submit button of
                     // a form, the checked radio of a group.
+                    // Beyond the children of one parent: the select's options in other optgroups, the form's submit buttons
+                    // and radios in other containers (HasFormStructural).
                     case PseudoClass.Checked or PseudoClass.Default or PseudoClass.Indeterminate:
                         NoteStructural(compound);
+                        HasFormStructural = true;
                         break;
-                    // dir=auto looks at the element's text.
+                    // dir=auto looks at the text of the element and all its descendants, and its descendants without a dir
+                    // take its direction: whatever the compound's tag, a child list change restyles the parent's subtree.
                     case PseudoClass.Dir:
-                        NoteChildList(TagOf(compound));
+                        NoteChildList(null);
                         break;
                     case PseudoClass.Valid or PseudoClass.Invalid or PseudoClass.UserValid or PseudoClass.UserInvalid:
                         if (TagOf(compound) is { } tag)

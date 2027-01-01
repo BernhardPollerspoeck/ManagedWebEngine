@@ -124,6 +124,60 @@ public sealed class DomChangeInvalidationTests
     }
 
     [Fact]
+    public void Inserting_right_to_left_text_restyles_the_tagged_children_of_dir_auto()
+    {
+        var page = new StyledDocument();
+        var box = page.Add("div", ("dir", "auto"));
+        var span = page.Add(box, "span");
+        const string Css = "span { color: rgb(255, 0, 0) } span:dir(rtl) { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+
+        box.InsertBefore(page.Document.CreateTextNode("\u05E9\u05DC\u05D5\u05DD"), box.FirstChild);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(span).Color);
+        AssertSameAsFull(page, engine, Css, "right-to-left text inserted");
+    }
+
+    [Fact]
+    public void Inserting_an_option_into_an_earlier_optgroup_restyles_the_option_checked_by_default()
+    {
+        var page = new StyledDocument();
+        var select = page.Add("select");
+        var first = page.Add(select, "optgroup");
+        var second = page.Add(select, "optgroup");
+        var shown = page.Add(second, "option");
+        const string Css = "option { color: rgb(255, 0, 0) } option:checked { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(shown).Color);
+
+        first.AppendChild(page.Document.CreateElement("option"));
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(shown).Color);
+        AssertSameAsFull(page, engine, Css, "an option inserted into an earlier optgroup");
+    }
+
+    [Fact]
+    public void Inserting_a_submit_button_into_an_earlier_container_restyles_the_old_default_button()
+    {
+        var page = new StyledDocument();
+        var form = page.Add("form");
+        var before = page.Add(form, "div");
+        var after = page.Add(form, "div");
+        var old = page.Add(after, "button");
+        const string Css = "button { color: rgb(255, 0, 0) } button:default { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(old).Color);
+
+        before.AppendChild(page.Document.CreateElement("button"));
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(old).Color);
+        AssertSameAsFull(page, engine, Css, "a submit button inserted into an earlier container");
+    }
+
+    [Fact]
     public void Inserting_a_sibling_before_a_shadow_host_restyles_its_host_rules()
     {
         var page = new StyledDocument();

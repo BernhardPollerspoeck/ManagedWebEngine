@@ -309,7 +309,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             ContainerSizes = state.ContainerSizes,
             QueryContainers = state.QueryContainers,
-            HostContext = state.UsesHostContext,
+            UsesHostContext = state.UsesHostContext,
         };
         if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
         {
@@ -754,6 +754,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             invalidation |= Invalidation.Self | Invalidation.Subtree | (scope.HasSiblingCombinators ? Invalidation.Siblings : Invalidation.None);
         }
 
+        if (scope.HasFormStructural && (flags & NodeFlags.ChildStyleDirty) != 0 && element is { IsHtml: true, LocalName: "select" or "form" }
+            && HasChildListChangeBelow(element))
+        {
+            // :checked, :default and :indeterminate look across the select's options and the form's controls.
+            invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
         var old = ElementStyle.Of(element);
         var has = scope.Rules.HasCompounds.Count > 0
             && (forced || checkHas || old is null || (flags & (NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
@@ -799,6 +806,25 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         element.ClearChangedState();
         element.ClearChangedAttributes();
         return (has & HasPositions.Siblings) != 0 || (invalidation & Invalidation.Siblings) != 0;
+    }
+
+    // True if a child was inserted into or removed from the node or a descendant: along the ChildStyleDirty path only.
+    private static bool HasChildListChangeBelow(Node node)
+    {
+        if ((node.Flags & NodeFlags.ChildListStyleDirty) != 0)
+        {
+            return true;
+        }
+
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if ((child.Flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty)) != 0 && HasChildListChangeBelow(child))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Matches the rule set's :has() compounds against the element and returns the positions of those whose result changed
@@ -1190,7 +1216,7 @@ internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
     public bool UsesContainerUnits { get; set; }
 
     /// <summary>The rules of one of the document's shadow trees use :host-context() (#1615): a change restyles the subtree.</summary>
-    public bool HostContext { get; init; }
+    public bool UsesHostContext { get; init; }
 }
 
 /// <summary>
@@ -1214,6 +1240,8 @@ internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot?
 
     public bool HasSiblingCombinators => Rules.HasSiblingCombinators || UserAgent?.HasSiblingCombinators == true;
 
+    public bool HasFormStructural => Rules.HasFormStructural || UserAgent?.HasFormStructural == true;
+
     public bool DependsOnChildren(Element element) => Rules.DependsOnChildren(element) || UserAgent?.DependsOnChildren(element) == true;
 
     public bool HasNthOf => Rules.HasNthOf || UserAgent?.HasNthOf == true;
@@ -1224,7 +1252,7 @@ internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot?
     public Invalidation InvalidationFor(Element element, StyleContext context)
     {
         var result = Rules.InvalidationFor(element) | (UserAgent?.InvalidationFor(element) ?? Invalidation.None);
-        if (element.ShadowRoot is not null || element.AssignedSlot is not null || context.HostContext)
+        if (element.ShadowRoot is not null || element.AssignedSlot is not null || context.UsesHostContext)
         {
             result |= Invalidation.Self | Invalidation.Subtree;
         }
