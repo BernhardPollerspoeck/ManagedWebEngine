@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Script.Jint;
@@ -40,6 +42,10 @@ public sealed class PerformanceMetricsTests
         Assert.All(added.Where(t => t != task), t => Assert.Equal("", t.Source));
         Assert.Equal(server.Url("/app.js"), task.Source);
         Assert.InRange(task.DurationMs, 195, 5000);
+        Assert.InRange(task.ScriptMs, 195, task.DurationMs);
+        Assert.Contains(after.LongestTasks, t => t.Id == task.Id);
+        Assert.True(after.RestyledElements > 0);
+        Assert.Contains(after.FullStyleRecalcs, r => r.Reason == StyleRecalcReasons.Initial);
         Assert.InRange(task.StartMs, before.Counters.TimestampMs, after.Counters.TimestampMs);
         Assert.True(after.Counters.ScriptMs - before.Counters.ScriptMs >= 195);
         Assert.True(after.Counters.TaskMs - before.Counters.TaskMs >= 195);
@@ -159,6 +165,63 @@ public sealed class PerformanceMetricsTests
         }
 
         Assert.Equal(new LatencyStats(PagePerformance.LatencySamples, 1, 1, 1), Assert.Single(performance.InputLatencies()).Engine);
+    }
+
+    [Fact]
+    public void A_long_task_splits_script_style_and_layout_and_names_its_full_style_recalculations()
+    {
+        var performance = new PagePerformance();
+        var ticksPerMs = Stopwatch.Frequency / 1000;
+        performance.AddScript(40 * ticksPerMs, "http://example.test/app.js");
+        performance.AddStyleUpdate(new StyleUpdateStats(300, FullStyleCause.Insertion));
+        performance.AddStyle(TimeSpan.FromMilliseconds(15));
+        performance.AddStyleUpdate(new StyleUpdateStats(12, FullStyleCause.None));
+        performance.AddStyleUpdate(new StyleUpdateStats(300, FullStyleCause.StyleSheets | FullStyleCause.Viewport));
+        performance.AddLayout(TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(30), laidOut: true);
+        performance.EndTask(1000 * ticksPerMs, 1100 * ticksPerMs, 0, touchedInCallback: true);
+
+        var task = Assert.Single(performance.LongTasks());
+        Assert.Equal(LongTaskKind.StyleLayout, task.Kind);
+        Assert.Equal(100, task.DurationMs, 0.01f);
+        Assert.Equal(40, task.ScriptMs, 0.01f);
+        Assert.Equal(20, task.StyleMs, 0.01f);
+        Assert.Equal(30, task.LayoutMs, 0.01f);
+        Assert.Equal(612, task.RestyledElements);
+        Assert.Equal(2, task.FullStyleRecalcs);
+        Assert.Equal(StyleRecalcReasons.Insertion | StyleRecalcReasons.StyleSheets | StyleRecalcReasons.Viewport, task.FullStyleRecalcReasons);
+        Assert.Equal(612, performance.RestyledElements);
+        Assert.Equal([new(StyleRecalcReasons.StyleSheets, 1), new(StyleRecalcReasons.Viewport, 1), new FullStyleRecalcCount(StyleRecalcReasons.Insertion, 1)],
+            performance.FullStyleRecalcs());
+
+        // The next task starts with nothing of this one.
+        performance.AddScript(60 * ticksPerMs, null);
+        performance.EndTask(2000 * ticksPerMs, 2060 * ticksPerMs, 0, touchedInCallback: true);
+        var next = performance.LongTasks()[^1];
+        Assert.Equal((LongTaskKind.Script, 0f, 0f, 0L, 0, StyleRecalcReasons.None),
+            (next.Kind, next.StyleMs, next.LayoutMs, next.RestyledElements, next.FullStyleRecalcs, next.FullStyleRecalcReasons));
+    }
+
+    [Fact]
+    public void The_page_keeps_its_longest_tasks_beside_the_latest_ones()
+    {
+        var performance = new PagePerformance();
+        var ticksPerMs = Stopwatch.Frequency / 1000;
+        // Long tasks of 51 to 150 ms in a mixed order (37 and 100 have no common divisor), then one more of 131 ms, as long as
+        // the shortest kept one: the older of the two stays.
+        int[] durations = [.. Enumerable.Range(0, 100).Select(d => (d * 37) % 100 + 51), 131];
+        var start = 0L;
+        foreach (var duration in durations)
+        {
+            performance.Touch();
+            performance.EndTask(start, start, duration * ticksPerMs, touchedInCallback: false);
+            start += 1000 * ticksPerMs;
+        }
+
+        Assert.Equal(PagePerformance.MaxLongTasks, performance.LongTasks().Length);
+        Assert.Equal(durations.Length, performance.LongTasks()[^1].Id);
+        var longest = performance.LongestTasks();
+        Assert.Equal([.. Enumerable.Range(0, PagePerformance.MaxLongestTasks).Select(i => 150 - i)], longest.Select(t => (int)Math.Round(t.DurationMs)));
+        Assert.DoesNotContain(longest, t => t.Id == durations.Length);
     }
 
     private static async Task<PerformanceMetricsReported> MetricsAsync(Session session, long request)

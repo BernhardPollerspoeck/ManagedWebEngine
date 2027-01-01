@@ -174,6 +174,50 @@ public sealed class DynamicStateTests
         Assert.True(a.ParentElement!.Flags.HasFlag(NodeFlags.ChildLayoutDirty));
     }
 
+    [Fact]
+    public void Every_style_update_names_the_cause_of_a_full_recalculation_and_counts_its_restyled_elements()
+    {
+        var page = new StyledDocument();
+        var list = page.Add("ul");
+        for (var i = 0; i < 10; i++)
+        {
+            page.Add(list, "li");
+        }
+
+        var parser = new AngleSharpCssParser();
+        var engine = new AngleSharpStyleEngine(parser);
+        engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet("li { color: red }", new CssParseOptions(page.Document.Url, CssOrigin.Author))]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(new StyleUpdateStats(14, FullStyleCause.Initial), engine.LastUpdate);
+
+        // Inside the list: the list's subtree only, no full recalculation.
+        page.Add(list, "li");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(FullStyleCause.None, engine.LastUpdate.FullRecalc);
+        Assert.Equal(12, engine.LastUpdate.RestyledElements);
+
+        // Under the body: the whole body again.
+        page.Add("p");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(new StyleUpdateStats(14, FullStyleCause.Insertion), engine.LastUpdate);
+
+        page.Body.SetAttribute("class", "dark");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(FullStyleCause.Attribute, engine.LastUpdate.FullRecalc);
+
+        engine.UpdateStyles(page.Document, new StyleEnvironment(new Size(400, 600), 1));
+        Assert.Equal(FullStyleCause.Viewport, engine.LastUpdate.FullRecalc);
+
+        engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet("li { color: blue }", new CssParseOptions(page.Document.Url, CssOrigin.Author))]);
+        page.Add("p");
+        engine.UpdateStyles(page.Document, new StyleEnvironment(new Size(400, 600), 1));
+        Assert.Equal(FullStyleCause.StyleSheets | FullStyleCause.Insertion, engine.LastUpdate.FullRecalc);
+
+        // Nothing changed: nothing restyled.
+        engine.UpdateStyles(page.Document, new StyleEnvironment(new Size(400, 600), 1));
+        Assert.Equal(default, engine.LastUpdate);
+    }
+
     private static (AngleSharpStyleEngine Engine, int Restyled) Styled(StyledDocument page, string css)
     {
         var parser = new AngleSharpCssParser();
