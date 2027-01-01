@@ -801,14 +801,16 @@ public sealed class WindowApiTests
     public async Task Cssom_changes_of_clones_media_lists_and_adopted_sheets_restyle_the_page(string engine)
     {
         // The causes of the four css/cssom reftests of #1606: a clone's style attribute, a style element's MediaList, the base
-        // URL of insertRule in a constructed sheet and adoptedStyleSheets with concat and push.
+        // URL of insertRule in a constructed sheet and adoptedStyleSheets with concat and push; the pages name their elements
+        // by id as globals (named access on the window).
         await using var session = await Session.OpenAsync("""
             <div id="wrapper" style="display: none"><div id="target" style="color: red">x</div></div>
             <style id="m" media="all">#m-target { color: rgb(255, 0, 0) }</style>
             <div id="m-target">m</div><span>s</span><div id="host"></div>
             <script>
-              const wrapper = document.getElementById('wrapper'), target = document.getElementById('target');
-              const host = document.getElementById('host');
+              console.log('named', target === document.getElementById('target'), window.wrapper === document.getElementById('wrapper'),
+                'host' in window, Object.hasOwn(window, 'host'), typeof window.nothingHere, (() => host.id)());
+              try { nothingHere; } catch (e) { console.log('unnamed', e.name); }
               target.style.color = 'green';
               const clone = target.cloneNode(true);
               clone.style.color = 'blue';
@@ -822,7 +824,7 @@ public sealed class WindowApiTests
               console.log('media after', document.styleSheets[0].media.mediaText, getComputedStyle(mTarget).color);
 
               const base = new CSSStyleSheet();
-              base.insertRule(':root { background-image: url("../../images/green.png") }');
+              base.insertRule(':root { background-image: url("img/green.png") }');
               const before = document.adoptedStyleSheets;
               console.log('adopted', before.length, before === document.adoptedStyleSheets);
               document.adoptedStyleSheets.push(base);
@@ -840,12 +842,17 @@ public sealed class WindowApiTests
               try { document.adoptedStyleSheets.push(document.styleSheets[0]); } catch (e) { console.log('own sheet', e.name); }
               document.adoptedStyleSheets.length = 0;
               console.log('emptied', document.adoptedStyleSheets.length, getComputedStyle(document.querySelector('span')).backgroundColor);
+              document.adoptedStyleSheets = [base];
             </script>
             """, engine: engine);
 
         var console = session.Console();
 
+        Assert.Contains("named true true true false undefined host", console);
+        Assert.Contains("unnamed ReferenceError", console);
         Assert.Contains("clone rgb(0, 128, 0) rgb(0, 0, 255) color: green;", console);
+        // The root's background image of the sheet a script constructed loads against the document's URL before the load event.
+        Assert.Contains("https://window.test/dir/img/green.png", session.Requests);
         Assert.Contains("media before rgb(255, 0, 0)", console);
         Assert.Contains("media after not all rgb(0, 0, 0)", console);
         Assert.Contains("adopted 0 true", console);
@@ -1239,11 +1246,15 @@ public sealed class WindowApiTests
 
         public List<string> Console() => All.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
 
+        /// <summary>The URLs the page requested, in order.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; private init; } = new();
+
         public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null, string engine = "jint")
         {
+            var http = new OnePage("<!DOCTYPE html>" + html);
             var services = Fakes.Services() with
             {
-                Http = new OnePage("<!DOCTYPE html>" + html),
+                Http = http,
                 Html = new AngleSharpHtmlParser(),
                 CssParser = new AngleSharpCssParser(),
                 StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -1260,7 +1271,7 @@ public sealed class WindowApiTests
                 Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
                 ScriptLimits = limits ?? ScriptLimits.Default,
             };
-            var session = new Session(InProcessEngine.Start(services));
+            var session = new Session(InProcessEngine.Start(services)) { Requests = http.Requests };
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), PageUrl));
             while (await session.NextAsync() is not LoadStateChanged { State: LoadState.Complete })
@@ -1350,11 +1361,16 @@ public sealed class WindowApiTests
 
         public const string LateSheet = "#late { color: rgb(4, 5, 6) }";
 
+        /// <summary>The URLs of the requests, in order.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; } = new();
+
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
+            Requests.Enqueue(request.Url.Href);
             var css = request.Url.Href.Split('?')[0].EndsWith(".css", StringComparison.Ordinal);
             var moved = request.Url.Href == "https://window.test/moved.css";
             var late = request.Url.Href.EndsWith("/late.css", StringComparison.Ordinal);
+            var image = request.Url.Href.EndsWith(".png", StringComparison.Ordinal);
             var headers = new HeaderList();
             headers.Add("Content-Type", css ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
             if (moved)
@@ -1365,8 +1381,9 @@ public sealed class WindowApiTests
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
-                Status = moved ? 302 : 200,
-                StatusText = moved ? "Found" : "OK",
+                // An image is not found: the fake image decoder of the tests decodes none.
+                Status = moved ? 302 : image ? 404 : 200,
+                StatusText = moved ? "Found" : image ? "Not Found" : "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
                 Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(late ? LateSheet : css ? LinkedSheet : html)),

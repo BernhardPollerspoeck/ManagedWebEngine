@@ -139,6 +139,9 @@ internal sealed partial class BrowsingContext : IDisposable
         public readonly List<ShadowRoot> Waiting = [];
     }
 
+    /// <summary>The image URLs the document's load asked for (CollectImageUrls), so each loads once.</summary>
+    private HashSet<Url> _installedImageUrls = [];
+
     /// <summary>
     /// Hands the style engine the sheets that changed, before each style update: the document tree's (collected again in
     /// tree order when a style element or a sheet changed through CSSOM, #1452), and those of every shadow tree whose sheets
@@ -1439,6 +1442,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
+        var scriptImages = LoadScriptStyleImagesAsync(document, baseUrl, cancellationToken);
 
         // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
         // every event; their loads do not delay the load event (#1202).
@@ -1462,7 +1466,7 @@ internal sealed partial class BrowsingContext : IDisposable
             };
         }
 
-        await Task.WhenAll(images, asyncScripts);
+        await Task.WhenAll(images, scriptImages, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
         await InsertedLoadsAsync(cancellationToken);
         await FramesLoadedAsync(cancellationToken);
@@ -1612,6 +1616,7 @@ internal sealed partial class BrowsingContext : IDisposable
         _page.Autofocus(this, document);
         _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
+        _installedImageUrls = [.. imageUrls.Keys];
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken)))
             .Concat(Elements(document).Where(element => element.LocalName == HtmlNames.Object).ToList()
@@ -3093,6 +3098,19 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         return parsed;
+    }
+
+    /// <summary>
+    /// The images the styles name once the parser-blocking scripts ran (#1606): a sheet they adopted or inserted, a style
+    /// they set. The document's images were collected before its scripts; those not among them load now and delay the load
+    /// event as they do.
+    /// </summary>
+    private Task LoadScriptStyleImagesAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        UpdateStyleSheets(document);
+        _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
+        return Task.WhenAll(CollectImageUrls(document, baseUrl).Where(image => _installedImageUrls.Add(image.Key))
+            .Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken)));
     }
 
     /// <summary>An image of an img element (its crossorigin and referrerpolicy apply) or of a background (null: no-cors).</summary>

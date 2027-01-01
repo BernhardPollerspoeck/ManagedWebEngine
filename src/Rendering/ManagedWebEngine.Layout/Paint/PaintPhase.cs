@@ -181,6 +181,9 @@ public sealed class PaintPhase : IPaintPhase
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
             scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null, plan) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
+        // The root element's background images paint over the whole canvas too (CSS Backgrounds 3, §2.11.2; #1606),
+        // positioned in the root element's box.
+        builder.CanvasImageOwner = root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document });
         // The canvas background (CSS Backgrounds 3, §2.11.2; #1332): the root element's background colour covers the whole
         // canvas, so the viewport too where the document is shorter than it; the root element's box does not paint it again.
         if (backgrounds && root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document })
@@ -387,6 +390,9 @@ public sealed class PaintPhase : IPaintPhase
 
         /// <summary>The root element's box whose background colour the canvas painted already (#1332); null if none.</summary>
         public BoxFragment? CanvasColorOwner { get; set; }
+
+        /// <summary>The root element's box, whose background image layers paint over the whole canvas (#1606); null if none.</summary>
+        public BoxFragment? CanvasImageOwner { get; set; }
 
         private List<PushClip> _clips = [];
 
@@ -1102,6 +1108,13 @@ public sealed class PaintPhase : IPaintPhase
                 if (PushLayerClip(layer.Clip, borderBox, border, padding, textBox, position, ref glyphs) is not { } paintArea)
                 {
                     continue;
+                }
+
+                // The root element's layer paints the canvas: the viewport, in viewport space (scroll layers cannot hold it).
+                if (textBox is not null && textBox == CanvasImageOwner && layer.Clip != BackgroundBox.Text && !rounded)
+                {
+                    plan?.Unsupported();
+                    paintArea = viewport;
                 }
 
                 if (rounded)
