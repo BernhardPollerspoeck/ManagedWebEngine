@@ -518,8 +518,8 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     /// <summary>
-    /// Runs <paramref name="call"/>, a call of one of this realm's functions from another realm's code (a frame's event
-    /// dispatch calling the parent's listener, #1638), with this realm current, so the function's global names are its own.
+    /// Runs <paramref name="call"/>, this realm's code called from another realm's code (a frame's event dispatch calling the
+    /// parent's listener, #1638), with this realm current, so the code's global names are its own.
     /// A realm without a running job of its own gets fresh limits for it, as a job would.
     /// </summary>
     public object RunCalledFromOtherRealm(Func<object> call)

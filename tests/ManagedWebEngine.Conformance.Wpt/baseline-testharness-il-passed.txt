@@ -70,19 +70,32 @@ dom/events/Event-dispatch-bubbles-true.html	In DOMImplementation.createHTMLDocum
 dom/events/Event-dispatch-bubbles-true.html	In window.document with click event
 dom/events/Event-dispatch-bubbles-true.html	In window.document with load event
 dom/events/Event-dispatch-bubbles-true.html	In window.document.cloneNode(true)
+dom/events/Event-dispatch-click.html	basic with click()
 dom/events/Event-dispatch-click.html	basic with wrong event class
 dom/events/Event-dispatch-click.html	disabled checkbox should fire onclick
 dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior 2
 dom/events/Event-dispatch-click.html	disabled checkbox still has activation behavior
+dom/events/Event-dispatch-click.html	disabled checkbox still has activation behavior, part 2
 dom/events/Event-dispatch-click.html	disabled radio should fire onclick
 dom/events/Event-dispatch-click.html	disabled radio should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled radio still has activation behavior
 dom/events/Event-dispatch-click.html	disabled submit button should not activate
+dom/events/Event-dispatch-click.html	disabling checkbox in onclick listener shouldn't suppress onchange
+dom/events/Event-dispatch-click.html	disabling checkbox in onclick listener shouldn't suppress oninput
+dom/events/Event-dispatch-click.html	disabling radio in onclick listener shouldn't suppress onchange
+dom/events/Event-dispatch-click.html	disabling radio in onclick listener shouldn't suppress oninput
+dom/events/Event-dispatch-click.html	disconnected checkbox should be checked
 dom/events/Event-dispatch-click.html	disconnected form should not submit
+dom/events/Event-dispatch-click.html	disconnected radio should be checked
 dom/events/Event-dispatch-click.html	look at parents only when event bubbles
 dom/events/Event-dispatch-click.html	submit button should not activate if the event listener disables it
 dom/events/Event-dispatch-click.html	submit button that morphed from checkbox should not activate
 dom/events/Event-dispatch-detached-click.html	Click event can be dispatched to an element that is not in the document.
 dom/events/Event-dispatch-detached-click.html	Click event on an element not in the document
+dom/events/Event-dispatch-detached-input-and-change.html	attached checkbox should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	attached radio should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	attached to shadow dom checkbox should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	attached to shadow dom radio should emit input and change events on click().
 dom/events/Event-dispatch-detached-input-and-change.html	detached checkbox should not emit input or change events on click().
 dom/events/Event-dispatch-detached-input-and-change.html	detached checkbox should not emit input or change events on dispatchEvent(new MouseEvent('click')).
 dom/events/Event-dispatch-detached-input-and-change.html	detached radio should not emit input or change events on click().
@@ -262,7 +275,11 @@ dom/events/event-handler-attribute-replace-preserves-passive.html	Replacing a wh
 dom/events/event-handler-attribute-replace-preserves-passive.html	Replacing a wheel event handler attribute on document element via setAttribute preserves its passive flag
 dom/events/event-listener-not-fully-active-adopted-node.html	Adopting the target into a fully active iframe's document during dispatch
 dom/events/event-listener-not-fully-active-adopted-node.html	Event from a node created in a removed iframe's realm still reaches listeners in this document
+dom/events/event-listener-not-fully-active-adopted-node.html	Node created in an iframe's realm and adopted into this document, iframe removed
+dom/events/event-listener-not-fully-active-callback.html	Event handler attribute set to a function from a removed iframe
+dom/events/event-listener-not-fully-active-callback.html	Function callback from a removed iframe, with a fully active target
 dom/events/event-listener-not-fully-active-callback.html	Listener added from a removed iframe, with a fully active target and callback
+dom/events/event-listener-not-fully-active-callback.html	handleEvent() callback from a removed iframe, with a fully active target
 dom/events/event-listener-not-fully-active-target.html	AbortSignal from a removed iframe is still aborted
 dom/events/event-listener-not-fully-active-target.html	Compiled event handler content attribute on an element in a removed iframe
 dom/events/event-listener-not-fully-active-target.html	dispatchEvent() on an EventTarget in a removed iframe returns true
@@ -348,6 +365,7 @@ dom/events/passive-by-default.html	wheel listener is passive with {passive:true}
 dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLDivElement
 dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLHtmlElement
 dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for Window
+dom/events/preventDefault-during-activation-behavior.html	behavior of preventDefault during activation behavior
 dom/events/relatedTarget.window.html	Reset if target pointed to a shadow tree
 dom/events/relatedTarget.window.html	Retarget a shadow-tree relatedTarget, part 2
 dom/events/remove-all-listeners.html	Nested usage of once listeners should work.
@@ -359,7 +377,18 @@ dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY being
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY being set with the same value.
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY should fire scroll event.
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY when scrolling above maximum Scroll.
+dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	Setting and removing 'overflow' on an ancestor fires no scroll event.
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scroll event fires when scrolling, toggling display: none, and scrolling again in the same frame
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scrollend event fires when scrolling, toggling display: none, and scrolling again in the same frame
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollBy-auto	Tests scrollend event for calling scrollBy with behavior 'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollBy-smooth	Tests scrollend event for calling scrollBy with behavior 'smooth' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollTo-auto	Tests scrollend event for calling scrollTo with behavior 'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollTo-smooth	Tests scrollend event for calling scrollTo with behavior 'smooth' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollLeft-auto	Tests scrollend event for [scrollLeft] behavior:'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollLeft-smooth	Tests scrollend event for [scrollLeft] behavior:'smooth' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollTop-auto	Tests scrollend event for [scrollTop] behavior:'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollTop-smooth	Tests scrollend event for [scrollTop] behavior:'smooth' on subframe.
 dom/events/scrolling/scrollend-event-handler-content-attributes.html	Tests scrollend event is handled by event handler content attribute.
+dom/events/shadow-relatedTarget.html	relatedTarget should not leak at capturing phase, at window object.
+dom/events/shadow-relatedTarget.html	relatedTarget should not leak at target.
 dom/events/window-composed-path.html	window target has an empty path after dispatch
