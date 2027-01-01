@@ -903,10 +903,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return null;
         }
 
-        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Selection, null, null, context, out var values);
-        return new SelectionStyle(
-            values.ContainsKey(PropertyId.Color) ? computed.Color : null,
-            values.ContainsKey(PropertyId.BackgroundColor) ? computed.BackgroundColor : null);
+        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Selection, null, null, context, out var declared);
+        return new SelectionStyle(declared.Color ? computed.Color : null, declared.BackgroundColor ? computed.BackgroundColor : null);
     }
 
     // ::placeholder (#1234): only for a text control with a placeholder attribute; inherits from the control.
@@ -932,34 +930,48 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, Dictionary<PropertyId, CssValue>? overlay = null) =>
         ComputeWithVariables(element, parent, matched, pseudo, hints, styleAttribute, context, out _, overlay);
 
-    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, out Dictionary<PropertyId, CssValue> values, Dictionary<PropertyId, CssValue>? overlay = null)
-    {
-        var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
-        values = Cascade(matched, pseudo, hints, styleAttribute, out var cascadeOrder);
-        foreach (var (property, value) in overlay ?? [])
-        {
-            values[property] = value;
-            cascadeOrder[property] = CascadeKey.Overlay;
-        }
+    // The cascaded values and their cascade keys of the thread's current ComputeWithVariables (#1618), taken while it runs.
+    [ThreadStatic]
+    private static Dictionary<PropertyId, CssValue>? t_values;
 
-        VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
-        return StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder, customProperties);
+    [ThreadStatic]
+    private static Dictionary<PropertyId, CascadeKey>? t_order;
+
+    // declared: whether color and background-color are among the cascaded values (::selection takes only those).
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, out (bool Color, bool BackgroundColor) declared, Dictionary<PropertyId, CssValue>? overlay = null)
+    {
+        var values = t_values ?? [];
+        var cascadeOrder = t_order ?? [];
+        t_values = null;
+        t_order = null;
+        try
+        {
+            var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
+            CascadeWinners(matched, pseudo, hints, styleAttribute, cascadeOrder, values, null);
+            foreach (var (property, value) in overlay ?? [])
+            {
+                values[property] = value;
+                cascadeOrder[property] = CascadeKey.Overlay;
+            }
+
+            VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
+            declared = (values.ContainsKey(PropertyId.Color), values.ContainsKey(PropertyId.BackgroundColor));
+            return StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder, customProperties);
+        }
+        finally
+        {
+            values.Clear();
+            cascadeOrder.Clear();
+            t_values = values;
+            t_order = cascadeOrder;
+        }
     }
 
     // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
     // The winning declaration per property is the one with the highest cascade key. Presentational hints are author declarations
     // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
-    // order: the cascade key of each winning declaration, so a flow-relative property and the physical property it maps to are
-    // decided by cascade order once the element's writing-mode is known (CSS Logical Properties 1, §4; #1294).
-    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints,
-        DeclarationBlock? styleAttribute, out Dictionary<PropertyId, CascadeKey> order)
-    {
-        var winners = new Dictionary<PropertyId, CssValue>();
-        order = [];
-        CascadeWinners(matched, pseudo, hints, styleAttribute, order, winners, null);
-        return winners;
-    }
-
+    // The cascade keys of the winners decide between a flow-relative property and the physical property it maps to once the
+    // element's writing-mode is known (CSS Logical Properties 1, §4; #1294).
     /// <summary>
     /// The winning declaration per property in one pass over the declarations (#1618), without sorting them: its cascade key
     /// into <paramref name="keys"/>, its value into <paramref name="values"/> and its place (the index in

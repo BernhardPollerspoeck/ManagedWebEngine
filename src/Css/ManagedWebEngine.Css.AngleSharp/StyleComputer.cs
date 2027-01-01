@@ -18,6 +18,10 @@ internal static partial class StyleComputer
     [ThreadStatic]
     private static StyleBuilder? t_builder;
 
+    // The values with the flow-relative properties mapped to physical ones, of the thread's current Compute.
+    [ThreadStatic]
+    private static Dictionary<PropertyId, CssValue>? t_resolved;
+
     /// <param name="cascadeOrder">The place of each cascaded value in cascade order (higher wins): decides between a flow-relative
     /// property and the physical one it maps to; without it the flow-relative one wins.</param>
     /// <param name="customProperties">The element's custom properties, when the caller resolved them; else they inherit.</param>
@@ -26,10 +30,12 @@ internal static partial class StyleComputer
     {
         // The values collect in one builder and become one record at the end, instead of a copy of the record per property.
         var style = t_builder ?? new StyleBuilder();
+        var resolved = t_resolved ?? [];
         t_builder = null;
+        t_resolved = null;
         try
         {
-            Compute(style, element, parent, values, context, isPseudo, cascadeOrder);
+            Compute(style, element, parent, ResolveFlowRelative(values, parent, cascadeOrder, resolved), context, isPseudo);
             if (customProperties is not null)
             {
                 style.CustomProperties = customProperties;
@@ -39,12 +45,14 @@ internal static partial class StyleComputer
         }
         finally
         {
+            resolved.Clear();
             t_builder = style;
+            t_resolved = resolved;
         }
     }
 
     private static void Compute(StyleBuilder style, Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context,
-        bool isPseudo, IReadOnlyDictionary<PropertyId, CascadeKey>? cascadeOrder)
+        bool isPseudo)
     {
         var environment = context.Environment;
 
@@ -79,8 +87,8 @@ internal static partial class StyleComputer
         {
             Context = context,
         };
-        float[] borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
-        bool[] borderCurrentColor = [true, true, true, true];
+        Span<float> borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
+        Span<bool> borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
         CssValue? boxShadow = null, textShadow = null, filter = null, backdropFilter = null, listStyleImage = null;
@@ -90,7 +98,6 @@ internal static partial class StyleComputer
         var columnRuleWidth = MediumBorder;
         var columnRuleCurrentColor = true;
 
-        values = ResolveFlowRelative(values, parentStyle, cascadeOrder);
         foreach (var (property, value) in values)
         {
             if (property == PropertyId.FontSize)
@@ -1115,13 +1122,23 @@ internal static partial class StyleComputer
     // The flow-relative longhands set the physical property they map to by this element's writing-mode and direction (CSS
     // Logical Properties 1, §4), so they compute like it; of a flow-relative and a physical declaration of the same side the
     // later in cascade order wins. Without a cascade order the flow-relative one wins.
-    private static Dictionary<PropertyId, CssValue> ResolveFlowRelative(Dictionary<PropertyId, CssValue> values, ComputedStyle parentStyle,
-        IReadOnlyDictionary<PropertyId, CascadeKey>? cascadeOrder)
+    // resolved: an empty dictionary to fill, returned when a flow-relative property is among the values.
+    private static Dictionary<PropertyId, CssValue> ResolveFlowRelative(Dictionary<PropertyId, CssValue> values, ComputedStyle? parent,
+        IReadOnlyDictionary<PropertyId, CascadeKey>? cascadeOrder, Dictionary<PropertyId, CssValue> resolved)
     {
-        if (!values.Keys.Any(WritingModes.IsLogical))
+        var logical = false;
+        foreach (var property in values.Keys)
+        {
+            logical |= WritingModes.IsLogical(property);
+        }
+
+        if (!logical)
         {
             return values;
         }
+
+        // The parent's writing mode and direction, as Compute's parent style has them (the initial ones at the root).
+        var parentStyle = parent ?? ComputedStyle.Initial;
 
         var mode = !values.TryGetValue(PropertyId.WritingMode, out var modeValue) ? parentStyle.WritingMode
             : modeValue is CssWideKeyword { Value: WideKeyword.Initial } ? WritingMode.HorizontalTb
@@ -1129,7 +1146,6 @@ internal static partial class StyleComputer
         var direction = !values.TryGetValue(PropertyId.Direction, out var directionValue) ? parentStyle.Direction
             : directionValue is CssWideKeyword { Value: WideKeyword.Initial } ? Direction.Ltr
             : Enum<Direction>(directionValue) ?? parentStyle.Direction;
-        var resolved = new Dictionary<PropertyId, CssValue>(values.Count);
         foreach (var (property, value) in values)
         {
             if (!WritingModes.IsLogical(property))
