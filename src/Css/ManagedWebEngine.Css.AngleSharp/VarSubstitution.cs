@@ -132,12 +132,11 @@ internal static class VarSubstitution
     }
 
     /// <summary>
-    /// Substitutes the custom properties into every unresolved cascaded value, in place. The parsed declarations are kept in
-    /// <paramref name="cache"/> by property, substituted text, base URL and mode (#1617), so the same substitution on another
-    /// element, or on the next restyle, parses nothing.
+    /// Substitutes the custom properties into every unresolved cascaded value, in place. <paramref name="parse"/> parses the
+    /// substituted text as the value's property (the style engine keeps what it parsed, #1617).
     /// </summary>
-    public static void Substitute(Dictionary<PropertyId, CssValue> values, IReadOnlyDictionary<string, string> customProperties, ICssParser parser, DocumentMode mode,
-        LruCache<SubstitutionKey, DeclarationBlock?> cache)
+    public static void Substitute(Dictionary<PropertyId, CssValue> values, IReadOnlyDictionary<string, string> customProperties,
+        Func<CssUnresolved, string, DeclarationBlock> parse)
     {
         List<PropertyId>? unresolved = null;
         foreach (var (property, value) in values)
@@ -153,15 +152,24 @@ internal static class VarSubstitution
             return;
         }
 
+        // The longhands of one shorthand come one after the other and share its text: parse it once, also when it is too
+        // long for the engine's cache.
+        (string? Property, string? Text, Url? BaseUrl, DeclarationBlock? Block) last = default;
         foreach (var property in unresolved)
         {
             var value = (CssUnresolved)values[property];
             var text = Substitute(value.Text, name => customProperties.TryGetValue(name, out var found) ? found : null);
-            var block = text is null
-                ? null
-                : cache.GetOrAdd(new SubstitutionKey(value.Property, text, value.BaseUrl, mode), parser, static (key, parser) => key.Text.Trim().Length == 0
-                    ? null
-                    : parser.ParseDeclarations(key.Property + ": " + key.Text, new CssParseOptions(key.BaseUrl, CssOrigin.Author) { Mode = key.Mode }));
+            DeclarationBlock? block = null;
+            if (text is not null && text.AsSpan().Trim().Length > 0)
+            {
+                if (last.Property != value.Property || last.Text != text || !value.BaseUrl.Equals(last.BaseUrl))
+                {
+                    last = (value.Property, text, value.BaseUrl, parse(value, text));
+                }
+
+                block = last.Block;
+            }
+
             var result = block is null ? null : Last(block, property);
             values[property] = result is null or CssUnresolved ? Unset : result;
         }
@@ -180,9 +188,6 @@ internal static class VarSubstitution
 
         return null;
     }
-
-    /// <summary>The key of a parsed substitution: the property as written, the text with var() substituted, base URL and mode.</summary>
-    internal readonly record struct SubstitutionKey(string Property, string Text, Url BaseUrl, DocumentMode Mode);
 
     /// <summary>
     /// The text with every var() replaced by the value of its custom property, or by its fallback (itself substituted)

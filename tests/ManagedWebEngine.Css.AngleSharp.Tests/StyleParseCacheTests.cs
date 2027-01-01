@@ -40,8 +40,9 @@ public sealed class StyleParseCacheTests
 
         var engine = Style(page.Document, ":root { --c: green } td { background-color: var(--c); margin: var(--gap) }");
 
-        // One style attribute, one hint text (td align), one substitution per property text: not one parse per cell.
-        Assert.InRange(engine.DeclarationParses, 1, 6);
+        // One style attribute, one hint text (td align) and the two substitutions ("background-color: green", "margin: 4px"
+        // for its four longhands): not one parse per cell.
+        Assert.Equal(4, engine.DeclarationParses);
         Assert.All(cells, cell =>
         {
             var style = StyledDocument.Of(cell);
@@ -56,6 +57,24 @@ public sealed class StyleParseCacheTests
         page.Document.MarkSubtreeStyleDirty();
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
         Assert.Equal(parses, engine.DeclarationParses);
+    }
+
+    [Fact]
+    public void Substituted_text_too_long_for_the_cache_is_parsed_per_element_and_not_kept()
+    {
+        var page = new StyledDocument();
+        var first = page.Add("p", ("class", "long"));
+        var second = page.Add("p", ("class", "long"));
+        var family = "F" + new string('a', AngleSharpStyleEngine.MaxCachedText);
+
+        var engine = Style(page.Document, ":root { --family: " + family + " } .long { font-family: var(--family), serif }");
+
+        Assert.Equal(family, StyledDocument.Of(first).FontFamily[0]);
+        Assert.Equal(family, StyledDocument.Of(second).FontFamily[0]);
+        Assert.Equal(2, engine.DeclarationParses);
+        page.Document.MarkSubtreeStyleDirty();
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(4, engine.DeclarationParses);
     }
 
     [Fact]
@@ -219,12 +238,13 @@ public sealed class StyleParseCacheTests
     }
 
     [Fact]
-    public void Cache_keeps_its_capacity_and_drops_the_least_recently_used()
+    public void Cache_keeps_its_budgets_and_drops_the_least_recently_used()
     {
-        var cache = new LruCache<int, string>(2);
+        var cache = new LruCache<int, string>(capacity: 2, maxCost: 10, maxEntryCost: 6);
         var made = 0;
-        string Get(int key) => cache.GetOrAdd(key, 0, (k, _) => { made++; return k.ToString(System.Globalization.CultureInfo.InvariantCulture); });
+        string Get(int key, int cost = 1) => cache.GetOrAdd(key, cost, 0, (k, _) => { made++; return k.ToString(System.Globalization.CultureInfo.InvariantCulture); });
 
+        // The entry count: 1 and 2, then 3 drops 2, the least recently used.
         Get(1);
         Get(2);
         Get(1);
@@ -235,5 +255,15 @@ public sealed class StyleParseCacheTests
         Assert.Equal(3, made);
         Get(2);
         Assert.Equal(4, made);
+
+        // The cost: 2 (1) and 4 (5) fit, 5 (5) drops 2 to stay within 10; 6 (7) is too dear to keep at all.
+        Get(4, 5);
+        Get(5, 5);
+        Assert.Equal(10, cache.Cost);
+        Assert.Equal(2, cache.Count);
+        Get(6, 7);
+        Get(6, 7);
+        Assert.Equal(8, made);
+        Assert.Equal(10, cache.Cost);
     }
 }

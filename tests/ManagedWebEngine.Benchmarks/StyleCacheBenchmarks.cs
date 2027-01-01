@@ -10,8 +10,8 @@ using ManagedWebEngine.Primitives;
 namespace ManagedWebEngine.Benchmarks;
 
 /// <summary>
-/// The full cascade of a page with design tokens (#1617), as GitHub and Wikipedia have them: 300 custom properties on
-/// :root, a dark theme that redeclares them on a subtree, components whose rules use var() for nearly every property,
+/// The full cascade of a page with design tokens (#1617), as GitHub and Wikipedia have them: 600 custom properties on
+/// :root (300 colours, 300 spaces), a dark theme that redeclares them on a subtree, components whose rules use var() for nearly every property,
 /// repeated style attributes with a custom property, and table cells and list items with presentational hints.
 /// </summary>
 [MemoryDiagnoser]

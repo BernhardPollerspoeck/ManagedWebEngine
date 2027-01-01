@@ -4416,15 +4416,18 @@ unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT, en-US and ja-JP, an
 
 No contract changes; the AngleSharp style engine keeps what it parsed during a restyle:
 
-| Cache (per `AngleSharpStyleEngine`, so per page) | Key | Entries at most |
-|---|---|---|
-| Parsed `style` attributes | the attribute's text, the document's URL (base URL of `url()`) and mode | 2048 |
-| Parsed presentational hints | the hints' CSS text (e.g. of a `td align`, an `img width`, an `li type`), URL and mode | 512 |
-| Parsed `var()` substitutions | the property as written, the text with `var()` substituted, the declaration's base URL and the mode | 4096 |
+| Cache (per `AngleSharpStyleEngine`, so per page) | Key | Entries at most | Characters at most |
+|---|---|---:|---:|
+| Parsed `style` attributes | the attribute's text, the document's URL (base URL of `url()`) and mode | 2048 | 128 Ki |
+| Parsed presentational hints | the hints' CSS text (e.g. of a `td align`, an `img width`, an `li type`), URL and mode | 512 | 32 Ki |
+| Parsed `var()` substitutions | `property: text` with `var()` substituted, the declaration's base URL and the mode | 4096 | 256 Ki |
 
-The caches are fixed in size; when one is full, its least recently used entry goes (`LruCache`). A text longer than 4096
-characters is parsed without the cache, so a cache stays well below 32 MB per page (a parsed block of a few declarations
-is a few hundred bytes to a few KB). The parsed `DeclarationBlock` is an immutable record: elements with the same text share one.
+Each cache has both budgets (`LruCache`): when a new entry would pass one of them, the least recently used entries go. A
+text longer than 4096 characters is parsed every time and never kept (a `var()` value can grow without bound through
+nested substitutions); the longhands of one shorthand still share one parse per element. In the worst case the caches keep
+416 Ki characters: under 1 MB of text, and the parsed blocks, which take some tens of bytes per character at most (a
+shorthand becomes its longhands), about another 10 to 15 MB, so under the 32 MB per page the ticket set as the limit for
+asking. The parsed `DeclarationBlock` is an immutable record: elements with the same text share one.
 The caches are not thread-safe; the style engine runs on the page's engine thread (2.7).
 
 Custom properties: `ComputedStyle.CustomProperties` of the AngleSharp engine is a `CustomPropertyMap` that refers to the map of the
