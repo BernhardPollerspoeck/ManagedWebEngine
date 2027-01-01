@@ -22,6 +22,62 @@ internal static class SelectorMatcher
         selector.Slotted is null && selector.Part is null && MatchesFrom(selector, selector.Compounds.Count - 1, element, scopeHost);
 
     /// <summary>
+    /// As <see cref="Matches(ComplexSelector, Element, Element?)"/>, but first drops the selector without walking up when
+    /// <paramref name="ancestors"/>, the filter of the element's ancestors, lacks one of <paramref name="ancestorHashes"/>,
+    /// the keys the selector needs on ancestors (<see cref="AncestorFilter.HashesOf"/>).
+    /// </summary>
+    public static bool Matches(ComplexSelector selector, Element element, Element? scopeHost, AncestorFilter? ancestors, int[]? ancestorHashes) =>
+        (ancestors is null || ancestorHashes is null || ancestors.MayContainAll(ancestorHashes)) && Matches(selector, element, scopeHost);
+
+    /// <summary>
+    /// The caches of one style run (#1619): the results of :has() per anchor and argument, whether a subtree holds a match of a
+    /// one-compound relative selector, and the default button per form. Valid only while the DOM and the element states stay
+    /// as they are, which holds during a style update; <see cref="BeginRun"/> starts them, disposing its result ends them.
+    /// </summary>
+    [ThreadStatic]
+    private static RunCaches? t_run;
+
+    public static RunScope BeginRun()
+    {
+        if (t_run is not null)
+        {
+            return default;
+        }
+
+        t_run = new RunCaches();
+        return new RunScope(true);
+    }
+
+    internal readonly struct RunScope(bool owner) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (owner)
+            {
+                t_run = null;
+            }
+        }
+    }
+
+    private sealed class RunCaches
+    {
+        public readonly Dictionary<(Element, object), bool> Has = new(PairComparer.Instance);
+        public readonly Dictionary<(Element, object), bool> Subtree = new(PairComparer.Instance);
+        public readonly Dictionary<Element, Element?> DefaultButtons = new(ReferenceEqualityComparer.Instance);
+    }
+
+    // By reference: selector records compare by value, which is slow and not what a cache of one selector object needs.
+    private sealed class PairComparer : IEqualityComparer<(Element, object)>
+    {
+        public static readonly PairComparer Instance = new();
+
+        public bool Equals((Element, object) x, (Element, object) y) => ReferenceEquals(x.Item1, y.Item1) && ReferenceEquals(x.Item2, y.Item2);
+
+        public int GetHashCode((Element, object) obj) =>
+            HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Item1), System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Item2));
+    }
+
+    /// <summary>
     /// A ::part() selector of the tree <paramref name="host"/> is in (<paramref name="scopeHost"/> is that tree's host, or
     /// <paramref name="host"/> itself for <c>:host::part()</c> in its own shadow tree): the host matches the compounds and
     /// <paramref name="part"/>, an element of the host's shadow tree whose part names the caller checked, matches the
@@ -168,12 +224,30 @@ internal static class SelectorMatcher
     // relative selector goes down further).
     private static bool MatchesHas(SelectorList argument, Element anchor)
     {
+        if (t_run is not { } run)
+        {
+            return MatchesHasUncached(argument, anchor);
+        }
+
+        if (!run.Has.TryGetValue((anchor, argument), out var result))
+        {
+            result = MatchesHasUncached(argument, anchor);
+            run.Has[(anchor, argument)] = result;
+        }
+
+        return result;
+    }
+
+    private static bool MatchesHasUncached(SelectorList argument, Element anchor)
+    {
         foreach (var relative in argument.Selectors)
         {
             var leading = relative.Leading ?? Combinator.Descendant;
             if (leading is Combinator.Child or Combinator.Descendant)
             {
-                if (AnyDescendant(anchor, relative, anchor))
+                if (leading == Combinator.Descendant && relative.Compounds.Count == 1
+                    ? SubtreeMatches(anchor, relative)
+                    : AnyDescendant(anchor, relative, anchor, MaxDepth(relative)))
                 {
                     return true;
                 }
@@ -184,7 +258,7 @@ internal static class SelectorMatcher
             var downwards = relative.Combinators.Any(c => c is Combinator.Child or Combinator.Descendant);
             for (var sibling = anchor.NextElementSibling; sibling is not null; sibling = sibling.NextElementSibling)
             {
-                if (MatchesFrom(relative, relative.Compounds.Count - 1, sibling, null, anchor) || (downwards && AnyDescendant(sibling, relative, anchor)))
+                if (MatchesFrom(relative, relative.Compounds.Count - 1, sibling, null, anchor) || (downwards && AnyDescendant(sibling, relative, anchor, MaxDepth(relative))))
                 {
                     return true;
                 }
@@ -199,17 +273,72 @@ internal static class SelectorMatcher
         return false;
     }
 
-    private static bool AnyDescendant(Element root, ComplexSelector relative, Element anchor)
+    private static bool AnyDescendant(Element root, ComplexSelector relative, Element anchor, int depth)
     {
+        if (depth <= 0)
+        {
+            return false;
+        }
+
         for (var child = root.FirstElementChild; child is not null; child = child.NextElementSibling)
         {
-            if (MatchesFrom(relative, relative.Compounds.Count - 1, child, null, anchor) || AnyDescendant(child, relative, anchor))
+            if (MatchesFrom(relative, relative.Compounds.Count - 1, child, null, anchor) || AnyDescendant(child, relative, anchor, depth - 1))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    // How deep below the search root a subject of the relative selector can sit: without a descendant combinator (leading
+    // one included) only one level per child combinator, so the search stops there instead of running through the content.
+    private static int MaxDepth(ComplexSelector relative)
+    {
+        if ((relative.Leading ?? Combinator.Descendant) == Combinator.Descendant)
+        {
+            return int.MaxValue;
+        }
+
+        var depth = relative.Leading == Combinator.Child ? 1 : 0;
+        foreach (var combinator in relative.Combinators)
+        {
+            if (combinator == Combinator.Descendant)
+            {
+                return int.MaxValue;
+            }
+
+            if (combinator == Combinator.Child)
+            {
+                depth++;
+            }
+        }
+
+        return depth;
+    }
+
+    // :has(compound): some descendant of root matches the one compound. Within a style run the answer of each element's
+    // subtree is kept, so the anchors of one subtree share the walk instead of each running through it again.
+    private static bool SubtreeMatches(Element root, ComplexSelector relative)
+    {
+        var run = t_run;
+        if (run is not null && run.Subtree.TryGetValue((root, relative), out var cached))
+        {
+            return cached;
+        }
+
+        var result = false;
+        for (var child = root.FirstElementChild; child is not null && !result; child = child.NextElementSibling)
+        {
+            result = MatchesCompound(relative.Compounds[0], child) || SubtreeMatches(child, relative);
+        }
+
+        if (run is not null)
+        {
+            run.Subtree[(root, relative)] = result;
+        }
+
+        return result;
     }
 
     // The parent element; for a top element of the scope's shadow tree its host, past the host nothing.
@@ -251,11 +380,28 @@ internal static class SelectorMatcher
             return hostSelector;
         }
 
+        // The cheap keys first, :has() last: it searches the content, and most elements fail the compound's tag, class or id.
+        var has = false;
         foreach (var simple in compound.Simple)
         {
-            if (!MatchesSimple(simple, element))
+            if (simple is PseudoClassSelector { Kind: PseudoClass.Has })
+            {
+                has = true;
+            }
+            else if (!MatchesSimple(simple, element))
             {
                 return false;
+            }
+        }
+
+        if (has)
+        {
+            foreach (var simple in compound.Simple)
+            {
+                if (simple is PseudoClassSelector { Kind: PseudoClass.Has } && !MatchesSimple(simple, element))
+                {
+                    return false;
+                }
             }
         }
 
@@ -470,8 +616,28 @@ internal static class SelectorMatcher
             return false;
         }
 
-        return FormValidation.Descendants(form.NodeDocument)
-            .FirstOrDefault(e => IsSubmitButton(e) && FormValidation.FormOwner(e) == form) == element;
+        return DefaultButton(form) == element;
+    }
+
+    // The form's default button: its first submit button in tree order. Without an id no control outside the form can name
+    // it with its form attribute, so only the form's own descendants are searched; with one the document is, once per form
+    // and style run.
+    private static Element? DefaultButton(Element form)
+    {
+        var run = t_run;
+        if (run is not null && run.DefaultButtons.TryGetValue(form, out var cached))
+        {
+            return cached;
+        }
+
+        Node root = form.GetAttribute("id") is { Length: > 0 } ? form.NodeDocument : form;
+        var button = FormValidation.Descendants(root).FirstOrDefault(e => IsSubmitButton(e) && FormValidation.FormOwner(e) == form);
+        if (run is not null)
+        {
+            run.DefaultButtons[form] = button;
+        }
+
+        return button;
     }
 
     private static bool IsSubmitButton(Element element) => element.IsHtml && (element.LocalName == "button"
@@ -666,6 +832,11 @@ internal static class SelectorMatcher
     // The 1-based position of the element among its siblings in one direction, counting only the filtered ones.
     private static int CountSiblings(Element element, bool backwards, bool sameType, SelectorList? of)
     {
+        if (of is null)
+        {
+            return ChildIndexes.Of(element, backwards, sameType);
+        }
+
         var count = 1;
         for (var sibling = backwards ? element.PreviousElementSibling : element.NextElementSibling;
              sibling is not null;

@@ -134,23 +134,27 @@ internal sealed class RuleSet
         }
     }
 
-    public List<MatchedRule> Match(Element element, Element? scopeHost = null)
+    /// <summary>
+    /// The rules matching <paramref name="element"/>; <paramref name="ancestors"/>, the filter of its ancestors, drops those
+    /// that need an ancestor key none of them has.
+    /// </summary>
+    public List<MatchedRule> Match(Element element, Element? scopeHost = null, AncestorFilter? ancestors = null)
     {
         var result = new List<MatchedRule>();
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(Lookup(_byId, id, quirks), element, result, this, scopeHost);
+            AddMatches(Lookup(_byId, id, quirks), element, result, this, scopeHost, ancestors);
         }
 
         var classes = element.ClassList;
         for (var i = 0; i < classes.Count; i++)
         {
-            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this, scopeHost);
+            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this, scopeHost, ancestors);
         }
 
-        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost);
-        AddMatches(_universal, element, result, this, scopeHost);
+        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost, ancestors);
+        AddMatches(_universal, element, result, this, scopeHost, ancestors);
 
         // A rule can be found twice (two classes of one element); keep it once.
         return result.Count < 2 ? result : result.Distinct().ToList();
@@ -167,7 +171,8 @@ internal sealed class RuleSet
         return map.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList();
     }
 
-    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost)
+    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost,
+        AncestorFilter? ancestors)
     {
         if (candidates is null)
         {
@@ -176,7 +181,7 @@ internal sealed class RuleSet
 
         foreach (var candidate in candidates)
         {
-            if (SelectorMatcher.Matches(candidate.Selector, element, scopeHost)
+            if (SelectorMatcher.Matches(candidate.Selector, element, scopeHost, ancestors, candidate.AncestorHashes)
                 && (!set.HasContainerRules || candidate.Containers is not { } containers
                     || ContainerEvaluator.Matches(containers, element, set.ContainerSizes, set._environment)))
             {
@@ -228,6 +233,7 @@ internal sealed class RuleSet
 
     private void Index(MatchedRule rule)
     {
+        rule = rule with { AncestorHashes = AncestorFilter.HashesOf(rule.Selector) };
         NoteStates(rule.Selector);
         NoteHas(rule.Selector, nested: false);
         var rightmost = rule.Selector.Compounds[^1].Simple;

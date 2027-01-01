@@ -309,7 +309,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             ContainerSizes = state.ContainerSizes,
             QueryContainers = state.QueryContainers,
+            Ancestors = new AncestorFilter(),
         };
+        using var run = SelectorMatcher.BeginRun();
         if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
         {
             UpdateChildren(document, null, full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0,
@@ -413,10 +415,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     // :host rules and its slot's ::slotted() rules.
     private List<MatchedRule> MatchRules(Element element, StyleScope scope, StyleContext context)
     {
-        var matched = scope.Rules.Match(element, scope.Root?.Host);
+        var ancestors = context.Ancestors ?? AncestorFilter.ForAncestorsOf(element);
+        var matched = scope.Rules.Match(element, scope.Root?.Host, ancestors);
         if (scope.UserAgent is { } userAgent)
         {
-            matched.InsertRange(0, userAgent.Match(element));
+            matched.InsertRange(0, userAgent.Match(element, null, ancestors));
         }
 
         if (!element.NodeDocument.HasShadowRoots)
@@ -683,7 +686,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var old = ElementStyle.Of(element);
         var has = scope.Rules.HasCompounds.Count > 0
             && (forced || checkHas || old is null || (flags & (NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
-            ? CheckHas(element, scope.Rules)
+            ? CheckHas(element, scope.Rules, first: old is null)
             : HasPositions.None;
         var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
             || (changedState & scope.AncestorStates) != ElementState.None
@@ -716,7 +719,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         if (subtree || changed || (flags & NodeFlags.ChildStyleDirty) != 0)
         {
             // A changed parent style can change inherited values and em-based lengths of every child.
+            context.Ancestors?.Push(element);
             UpdateChildren(element, ElementStyle.Of(element)!.Style, subtree || changed, scope, context);
+            context.Ancestors?.Pop();
         }
 
         element.ClearStyleFlags();
@@ -725,33 +730,66 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // Matches the rule set's :has() compounds against the element and returns the positions of those whose result changed
-    // since the last check (none on the first check: the element is styled then anyway).
-    private HasPositions CheckHas(Element element, RuleSet rules)
+    // since the last check (none on the first check: the element is styled then anyway). The results are bits on the stack;
+    // only an element that matched some compound keeps them (one holder, reused on later checks), so the common element that
+    // matches none allocates nothing (#1619).
+    private HasPositions CheckHas(Element element, RuleSet rules, bool first)
     {
         var compounds = rules.HasCompounds;
-        var matches = new bool[compounds.Count];
+        var words = (compounds.Count + 63) >> 6;
+        var matches = words <= 4 ? stackalloc ulong[4] : new ulong[words];
+        matches = matches[..words];
+        matches.Clear();
+        var any = false;
         for (var i = 0; i < compounds.Count; i++)
         {
-            matches[i] = SelectorMatcher.MatchesCompound(compounds[i].Compound, element);
+            if (SelectorMatcher.MatchesCompound(compounds[i].Compound, element))
+            {
+                matches[i >> 6] |= 1UL << (i & 63);
+                any = true;
+            }
         }
 
+        _hasMatches.TryGetValue(element, out var previous);
         var changed = HasPositions.None;
-        if (_hasMatches.TryGetValue(element, out var previous) && previous.Rules == rules)
+        // No holder: the element matched none of the compounds the last time.
+        if (!first && (previous is null || previous.Rules == rules))
         {
-            for (var i = 0; i < matches.Length; i++)
+            for (var i = 0; i < compounds.Count; i++)
             {
-                if (matches[i] != previous.Matches[i])
+                var now = (matches[i >> 6] & (1UL << (i & 63))) != 0;
+                var before = previous is not null && (previous.Matches[i >> 6] & (1UL << (i & 63))) != 0;
+                if (now != before)
                 {
                     changed |= compounds[i].Positions;
                 }
             }
         }
 
-        _hasMatches.AddOrUpdate(element, new HasMatches(rules, matches));
+        if (previous is not null)
+        {
+            previous.Rules = rules;
+            if (previous.Matches.Length != words)
+            {
+                previous.Matches = new ulong[words];
+            }
+
+            matches.CopyTo(previous.Matches);
+        }
+        else if (any)
+        {
+            _hasMatches.Add(element, new HasMatches { Rules = rules, Matches = matches.ToArray() });
+        }
+
         return changed;
     }
 
-    private sealed record HasMatches(RuleSet Rules, bool[] Matches);
+    private sealed class HasMatches
+    {
+        public required RuleSet Rules { get; set; }
+
+        public required ulong[] Matches { get; set; }
+    }
 
     public IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name)
     {
@@ -1082,6 +1120,9 @@ internal readonly record struct MatchedRule(ComplexSelector Selector, Declaratio
 
     public StyleSheet? Sheet => Source?.Sheet;
 
+    /// <summary>The keys the selector needs on ancestors of its subject, for the ancestor filter (#1619); null without any.</summary>
+    public int[]? AncestorHashes { get; init; }
+
     /// <summary>The @container rules the rule sits in (#1242), outermost first; null outside any.</summary>
     public IReadOnlyList<ContainerRule>? Containers => Source?.Containers;
 }
@@ -1108,6 +1149,12 @@ internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
 
     /// <summary>Set when a container query unit was resolved, so a container's new size restyles its subtree.</summary>
     public bool UsesContainerUnits { get; set; }
+
+    /// <summary>
+    /// The filter of the ancestors of the element being styled, kept by the style traversal (#1619); null outside it, where
+    /// the rules of an element are matched with a filter built from its own ancestors.
+    /// </summary>
+    public AncestorFilter? Ancestors { get; init; }
 }
 
 /// <summary>

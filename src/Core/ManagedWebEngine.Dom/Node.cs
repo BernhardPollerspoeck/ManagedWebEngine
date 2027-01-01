@@ -57,6 +57,12 @@ public abstract partial class Node : EventTarget
 
     public bool HasChildNodes => _firstChild is not null;
 
+    /// <summary>
+    /// The style engine's cache of the element children's positions (for :nth-child and its kin, #1619): written only by
+    /// the style engine, dropped on every insertion and removal of a child.
+    /// </summary>
+    public object? ChildIndexCache { get; set; }
+
     /// <summary>The children, as a struct enumerable without allocation.</summary>
     public ChildNodeEnumerable ChildNodes => new(this);
 
@@ -755,6 +761,7 @@ public abstract partial class Node : EventTarget
         }
 
         _childCount++;
+        ChildIndexCache = null;
         if (_document.HasLiveRanges)
         {
             // The live range steps of "insert" (DOM standard): offsets after the new child's index move up by one.
@@ -853,6 +860,7 @@ public abstract partial class Node : EventTarget
         var oldShadowRoot = _document.HasShadowRoots ? GetRoot() as ShadowRoot : null;
         var previous = child._previousSibling;
         var next = child._nextSibling;
+        ChildIndexCache = null;
         if (previous is null)
         {
             _firstChild = next;
