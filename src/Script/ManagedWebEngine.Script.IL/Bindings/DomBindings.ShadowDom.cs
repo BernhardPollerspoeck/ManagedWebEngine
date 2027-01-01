@@ -33,14 +33,14 @@ internal sealed partial class DomBindings
             {
                 var root = This<ShadowRoot>(self);
                 WebIdl.Require(args, 1, "ShadowRoot", "setHTMLUnsafe");
-                ReplaceAll(root, Host.ParseFragment(WebIdl.DomString(args[0]), root.Host, allowDeclarativeShadowRoots: true));
+                root.ReplaceAll(Host.ParseFragment(WebIdl.DomString(args[0]), root.Host, allowDeclarativeShadowRoots: true));
                 return Undefined.Value;
             }),
             new OperationMember("getHTML", 0, (self, args) => GetHtml(This<ShadowRoot>(self), args, "ShadowRoot")),
             new AttributeMember("innerHTML", self => Host.SerializeNode(This<ShadowRoot>(self), includeNode: false), (self, value) =>
             {
                 var root = This<ShadowRoot>(self);
-                ReplaceAll(root, Host.ParseFragment(NullToEmpty(value), root.Host));
+                root.ReplaceAll(Host.ParseFragment(NullToEmpty(value), root.Host));
             }),
             new AttributeMember("adoptedStyleSheets", self =>
             {
@@ -161,7 +161,7 @@ internal sealed partial class DomBindings
             var target = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "setHTMLUnsafe");
             var context = target is TemplateElement template ? (Node)template.Content : target;
-            ReplaceAll(context, Host.ParseFragment(WebIdl.DomString(args[0]), target, allowDeclarativeShadowRoots: true));
+            context.ReplaceAll(Host.ParseFragment(WebIdl.DomString(args[0]), target, allowDeclarativeShadowRoots: true));
             return Undefined.Value;
         }),
         new OperationMember("getHTML", 0, (self, args) => GetHtml(This<Element>(self), args, "Element")),
@@ -191,16 +191,6 @@ internal sealed partial class DomBindings
             Document.FireSlotChanges();
             return Undefined.Value;
         }));
-    }
-
-    private static void ReplaceAll(Node parent, DocumentFragment fragment)
-    {
-        while (parent.FirstChild is { } child)
-        {
-            parent.RemoveChild(child);
-        }
-
-        parent.AppendChild(fragment);
     }
 
     /// <summary>GetHTMLOptions: serializableShadowRoots (boolean) and shadowRoots (a sequence of ShadowRoot).</summary>

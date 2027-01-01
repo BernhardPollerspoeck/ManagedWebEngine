@@ -503,18 +503,36 @@ internal sealed partial class Page
     }
 
     /// <summary>
-    /// The activation behaviour after <c>element.click()</c> of a script (#1614), as after a click of the mouse: a link is
-    /// followed, otherwise the control the click reaches (a label's control, a checkbox, a submit button, a summary) acts.
+    /// The activation behaviour of <paramref name="target"/>, the activation target of a script's <c>element.click()</c> no
+    /// listener canceled (#1614; the checkbox, radio and label steps are the bindings' own, ClickOperations): a link is followed,
+    /// a submit or reset button, a summary or a popover invoker acts as after a click of the mouse. The engine's own pages get
+    /// nothing (the actions of the warning pages are the user's), and a file input asks for files only with transient
+    /// activation (as in Chrome).
     /// </summary>
-    internal void ActivateScriptClick(BrowsingContext context, Element element)
+    internal void ActivateScriptClick(BrowsingContext context, Element target)
     {
-        if (context.BaseUrl is { } baseUrl && ResolveLink(element, baseUrl) is { } link)
+        if (context.UrlWarning is not null || context.CertificateWarning is not null || context.UserAgentMaskWarning is not null)
         {
-            FollowLink(context, element, link);
+            return;
         }
-        else if (ClickTarget(element) is { } control)
+
+        if (target.LocalName is HtmlNames.A or HtmlNames.Area)
         {
-            Click(context, control, Modifiers.None);
+            if (context.BaseUrl is { } baseUrl && ResolveLink(target, baseUrl) is { } link)
+            {
+                FollowLink(context, target, link);
+            }
+        }
+        else if (target.LocalName == "input" && Forms.InputType(target) == "file")
+        {
+            if (!Forms.IsDisabled(target) && HasTransientActivation)
+            {
+                RequestFiles(context, target);
+            }
+        }
+        else
+        {
+            Click(context, target, Modifiers.None);
         }
     }
 

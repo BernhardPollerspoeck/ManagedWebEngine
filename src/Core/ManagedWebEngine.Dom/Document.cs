@@ -334,8 +334,9 @@ public sealed class Document : Node
     }
 
     /// <summary>
-    /// The activation behaviour of the element a script clicked with click() (#1614), after a click no listener canceled;
-    /// set by the engine.
+    /// The engine's activation behaviour of the activation target of a script's click() (#1614: a link, a submit or reset
+    /// button, a summary, a file input), after a click no listener canceled; set by the engine. Checkbox, radio and label are
+    /// the bindings' own steps.
     /// </summary>
     public Action<Element>? ClickActivation { get; set; }
 
