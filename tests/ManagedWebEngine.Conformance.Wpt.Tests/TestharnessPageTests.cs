@@ -51,6 +51,13 @@ public sealed class TestharnessPageTests
         }
     }
 
+    [Theory]
+    [InlineData("The script ran longer than the time limit and was stopped.", true)]
+    [InlineData("The script ran longer than 5 s and was stopped.", true)]
+    [InlineData("Uncaught TypeError: x is not a function", false)]
+    public void The_time_limit_stop_of_either_engine_is_recognised(string text, bool expected) =>
+        Assert.Equal(expected, RenderWorker.IsScriptTimeLimitStop(text));
+
     private static string RepositoryRoot()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
