@@ -172,6 +172,54 @@ public sealed class DomChangeInvalidationTests
         Assert.Equal(1, engine.RestyledElements);
     }
 
+    // The page of DomChangeBenchmarks (tests/ManagedWebEngine.Benchmarks/PipelineBenchmarks.cs): a form, a list of 2000 items
+    // with a bold word each, 200 paragraphs; its counts are in docs/investigations/layout-baseline.md.
+    [Fact]
+    public void The_dom_change_benchmark_restyles_the_changed_item_only()
+    {
+        const string Css = "body { font-family: sans-serif; } li { padding: 2px 4px; border-bottom: 1px solid #ddd; } "
+            + ".active { color: #c00; font-weight: bold; } input { width: 300px; }";
+        var page = new StyledDocument();
+        var label = page.Add(page.Add("form"), "label");
+        page.Add(label, "input", ("id", "field"), ("type", "text"), ("value", ""));
+        var list = page.Add("ul", ("id", "list"));
+        Element? middle = null;
+        for (var i = 0; i < 2000; i++)
+        {
+            var item = i == 1000 ? page.Add(list, "li", ("id", "middle")) : page.Add(list, "li");
+            item.AppendChild(page.Document.CreateTextNode($"Item {i} with a "));
+            page.Add(item, "b").AppendChild(page.Document.CreateTextNode("few"));
+            middle ??= i == 1000 ? item : null;
+        }
+
+        for (var i = 0; i < 200; i++)
+        {
+            var paragraph = page.Add("p");
+            page.Add(paragraph, "b");
+            page.Add(paragraph, "i");
+        }
+
+        var engine = Styled(page, Css);
+
+        // ClassToggle: the item and its bold word, which inherits the colour and the weight.
+        middle!.SetAttribute("class", "active");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(2, engine.RestyledElements);
+        middle.SetAttribute("class", "");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(2, engine.RestyledElements);
+
+        // ListInsert: the inserted item; removing it again restyles nothing.
+        var inserted = page.Document.CreateElement("li");
+        inserted.AppendChild(page.Document.CreateTextNode("Inserted item"));
+        list.InsertBefore(inserted, middle);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(1, engine.RestyledElements);
+        list.RemoveChild(inserted);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(0, engine.RestyledElements);
+    }
+
     // body > div.list#list > six p, each with a span (the first with class a); two divs, one empty, one with a span.
     private static StyledDocument Page(out Element[] items, out Element[] boxes)
     {

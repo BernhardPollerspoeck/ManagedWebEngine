@@ -209,3 +209,31 @@ tests/run-benchmarks.sh artifacts/benchmarks-1 --filter '*DomChange*'
 
 Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`
 under "Style and layout" and in `results.json` (`evidence.layout` of every engine result); the benchmarks in `summary.md`.
+
+## After the fine style invalidation (#1615)
+
+The style engine's count of restyled elements (`AngleSharpStyleEngine.RestyledElements`) per change on the page of
+`DomChangeBenchmarks` (a form, 2000 list items with a bold word each, 200 paragraphs with two inline elements each),
+measured with `DomChangeInvalidationTests.The_dom_change_benchmark_restyles_the_changed_item_only`
+(`tests/ManagedWebEngine.Css.AngleSharp.Tests`), which builds the same page and sheet; before on `main` at `09ea03281`,
+after on the ticket branch. The counts do not depend on the machine.
+
+| Change | Restyled before | Restyled after |
+|---|---:|---:|
+| ClassToggle (`active` on) | 2000 | 2 |
+| ClassToggle (`active` off) | 2000 | 2 |
+| ListInsert (the item inserted) | 4602 | 1 |
+| ListInsert (the item removed) | 4601 | 0 |
+
+- Before, a class switch restyled the item with its subtree and every following item with its subtree (the sibling
+  rule), about 1000 items and their bold words; an insert or a removal restyled the list with all its items and the 200
+  paragraphs after it.
+- After, the class switch restyles the item (`.active` is a subject) and its bold word, which inherits the new colour and
+  weight; the inserted item is styled alone, a removal restyles nothing: the page has no structural rule (`:nth-*`,
+  `:first/last/only-*`, `+`, `~`) that could match a list item (the user-agent sheet's `summary:first-of-type` counts only
+  where a summary is among the children), no `:empty` and no `:has()`.
+- Still coarse: an attribute other than class, id and style restyles the element with its subtree (presentational hints,
+  `:lang()`, `:dir()` and `:disabled` look at ancestors), its siblings only as the sets ask; in a document with shadow trees
+  a class, id or attribute change restyles the element's subtree (`:host()`, `:host-context()`, `::slotted()`); sheet
+  changes restyle everything (their own ticket).
+- The benchmark times were not measured again for this ticket.
