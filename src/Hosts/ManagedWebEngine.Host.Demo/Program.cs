@@ -8,7 +8,7 @@ namespace ManagedWebEngine.Host.Demo;
 /// without a URL the built-in start page opens. The engine runs in renderer processes (#1488, the renderer program, one per
 /// page), sandboxed (Windows: the AppContainer; Linux: namespaces, seccomp filter and Landlock) unless --no-sandbox turns it off
 /// (to debug the renderer), and with a memory limit per renderer; with --in-process it runs in the demo's own process.
-/// --script-engine il runs the pages on the own JavaScript engine (Script.IL, #1473), jint (the default) on Jint.
+/// --script-engine jint runs the pages on Jint (#1473), il (the default since #1498) on the own JavaScript engine Script.IL.
 /// </summary>
 internal static class Program
 {

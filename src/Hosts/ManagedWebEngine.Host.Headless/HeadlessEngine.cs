@@ -52,14 +52,14 @@ public static class HeadlessEngine
     /// <paramref name="userAgent"/> replaces <see cref="UserAgent"/>, e.g. to name the languages (#1295).
     /// <paramref name="httpCache"/> replaces the in-memory HTTP cache, e.g. with a <see cref="FileHttpCache"/> the caller opens
     /// and disposes (#1431).
-    /// <paramref name="ownScriptEngine"/> runs the pages on the own JavaScript engine (Script.IL) instead of Jint, the default
-    /// (#1473; its DOM bindings are still being built).
+    /// <paramref name="ownScriptEngine"/> runs the pages on the own JavaScript engine (Script.IL), the default since #1498; false
+    /// runs them on Jint (#1473).
     /// <paramref name="fakeCaptureDevices"/> gives getUserMedia the test camera and microphone (#1506, GStreamer's test device on
     /// Linux); without it the engine has no capture devices.
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
         TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null,
-        IHttpCache? httpCache = null, bool ownScriptEngine = false, bool fakeCaptureDevices = false)
+        IHttpCache? httpCache = null, bool ownScriptEngine = true, bool fakeCaptureDevices = false)
     {
         userAgent ??= UserAgent;
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
@@ -130,11 +130,11 @@ public static class HeadlessEngine
     /// page's phase timings before its frames (<see cref="NavigationTimingsReported"/>, #1487). As in
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
     /// With <paramref name="cacheFolder"/> the network process keeps the HTTP cache on disk in that folder (#1431).
-    /// <paramref name="ownScriptEngine"/> runs the renderer's pages on the own JavaScript engine (#1473).
+    /// <paramref name="ownScriptEngine"/> runs the renderer's pages on the own JavaScript engine (#1473; the default since #1498), false on Jint.
     /// <paramref name="fakeCaptureDevices"/> gives the media process the test camera and microphone instead of the system's (#1505).
     /// </summary>
     public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null,
-        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false, bool fakeCaptureDevices = false)
+        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = true, bool fakeCaptureDevices = false)
     {
         List<string> arguments = ["--no-caret-blink"];
         if (timings)

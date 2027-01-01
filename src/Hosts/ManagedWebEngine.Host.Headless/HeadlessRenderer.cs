@@ -61,7 +61,7 @@ public static class HeadlessRenderer
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
         TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null,
-        string? pdfPath = null, bool ownScriptEngine = false)
+        string? pdfPath = null, bool ownScriptEngine = true)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);

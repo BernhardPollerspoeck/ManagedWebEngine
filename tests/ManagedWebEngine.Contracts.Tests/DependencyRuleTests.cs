@@ -284,7 +284,7 @@ public sealed class DependencyRuleTests
         var own = Projects["ManagedWebEngine.Script.IL"];
         Assert.Equal(["ManagedWebEngine.Script.Abstractions", SharedBindings, "ManagedWebEngine.Script.Parser"], own.ProjectReferences.Order());
         Assert.Empty(own.PackageReferences);
-        // #1473: only composition roots choose it (the script engine option); Jint stays the default engine.
+        // #1473: only composition roots choose it (the script engine option); the default engine since #1498, Jint stays selectable.
         Assert.All(Projects.Values.Where(p => p.ProjectReferences.Contains("ManagedWebEngine.Script.IL")), p => Assert.True(p.IsHost, p.Name));
     }
 

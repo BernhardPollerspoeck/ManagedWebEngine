@@ -32,7 +32,7 @@ var printConsole = false;
 var printTimings = false;
 TimeSpan? animationTime = null;
 var outOfProcess = false;
-var ownScriptEngine = false;
+var ownScriptEngine = true;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -74,7 +74,7 @@ for (var i = 1; i < args.Length; i++)
             outOfProcess = true;
             break;
         case "--script-engine" when hasValue && args[i + 1] is "il" or "jint":
-            // The own JavaScript engine (Script.IL) instead of Jint, the default (#1473).
+            // Jint instead of the own JavaScript engine (Script.IL), the default since #1498 (#1473).
             ownScriptEngine = args[++i] == "il";
             break;
         default:
@@ -151,7 +151,7 @@ static async Task<int> ServeAsync(string[] args)
     var width = 1024;
     var height = 768;
     var outOfProcess = false;
-    var ownScriptEngine = false;
+    var ownScriptEngine = true;
     for (var i = 1; i < args.Length; i++)
     {
         if (args[i] == "--out-of-process")
@@ -162,7 +162,7 @@ static async Task<int> ServeAsync(string[] args)
 
         if (args[i] == "--script-engine" && i + 1 < args.Length && args[i + 1] is "il" or "jint")
         {
-            // The own JavaScript engine (Script.IL) instead of Jint, the default (#1473).
+            // Jint instead of the own JavaScript engine (Script.IL), the default since #1498 (#1473).
             ownScriptEngine = args[++i] == "il";
             continue;
         }

@@ -54,12 +54,12 @@ internal static class RendererEngine
     /// (#1565); null for none.
     /// </param>
     /// <param name="timings">Receives the pages' phase timings for the host (#1487); null measures nothing for it.</param>
-    /// <param name="ownScriptEngine">The own JavaScript engine (Script.IL) instead of Jint (#1473, <c>--script-engine il</c>).</param>
+    /// <param name="ownScriptEngine">The own JavaScript engine (Script.IL), the default since #1498; false runs Jint (#1473, <c>--script-engine jint</c>).</param>
     /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
         bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null,
         MediaClient? media = null, ManagedWebEngine.UrlCheck.IUrlCheck? urlCheck = null, BroadcastRelay? broadcasts = null,
-        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false, string? captureIdSalt = null,
+        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = true, string? captureIdSalt = null,
         StorageRelay? storageEvents = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
@@ -113,7 +113,7 @@ internal static class RendererEngine
             // Web Audio (#1510): the managed renderer; a real-time context plays through the media backend's audio output.
             WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             VectorImages = new SvgImageDecoder(),
-            // Jint, or with --script-engine il the own engine (#1473).
+            // The own engine (#1498), or with --script-engine jint Jint (#1473).
             Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             AnimationTime = animationTime,
             SiteIsolation = siteIsolation,

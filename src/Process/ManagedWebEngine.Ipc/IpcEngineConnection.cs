@@ -234,7 +234,7 @@ public sealed class IpcEngineConnection : IEngineConnection
                 "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
             .. processBrokerChannel,
             "--user-agent", IpcSerializer.SerializeUserAgent(options?.UserAgent ?? new UserAgentOptions()),
-            .. options?.OwnScriptEngine == true ? (string[])["--script-engine", "il"] : [],
+            "--script-engine", options?.OwnScriptEngine == false ? "jint" : "il",
             .. options is not null ? (string[])["--capture-id-salt", options.CaptureIdSalt] : [],
             .. options?.UrlCheck is null ? [] : (string[])["--url-check"],
             .. rendererArguments ?? []])

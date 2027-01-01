@@ -36,7 +36,7 @@ var caretBlinks = true;
 TimeSpan? animationTime = null;
 var siteIsolation = false;
 var testHooks = false;
-var ownScriptEngine = false;
+var ownScriptEngine = true;
 var urlCheck = false;
 var timings = false;
 string? captureIdSalt = null;
@@ -82,7 +82,7 @@ for (var i = 0; i < args.Length; i++)
             mediaProcess = true;
             break;
         case "--script-engine" when hasValue && args[i + 1] is "il" or "jint":
-            // The script engine of the pages (#1473): the own engine (Script.IL) or Jint, the default.
+            // The script engine of the pages (#1473): the own engine (Script.IL), the default since #1498, or Jint.
             ownScriptEngine = args[++i] == "il";
             break;
         case "--system-fonts":
