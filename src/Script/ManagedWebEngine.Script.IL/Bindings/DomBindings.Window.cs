@@ -74,6 +74,42 @@ internal sealed class ComputedStyleData(Element element, string? pseudoElement)
 }
 
 /// <summary>
+/// The window's named properties object (HTML 7.2.2.3, WebIDL 3.7.4): its own properties are the elements of the
+/// document by their id, looked up on every access (the document's id map), writable and configurable, as Chrome has them.
+/// Only ids: the names of embed, form, img and object elements are not looked up.
+/// </summary>
+internal sealed class WindowProperties : JsObject
+{
+    private readonly Func<string, object?> _named;
+
+    public WindowProperties(JsObject? prototype, Func<string, object?> named) : base(prototype)
+    {
+        _named = named;
+        // Every access goes through the overridden internal methods, as for a proxy.
+        IsProxy = true;
+    }
+
+    protected override bool IsExoticStorage => true;
+
+    public override PropertySlot? GetOwn(string key) =>
+        base.GetOwn(key) ?? (key.Length > 0 && _named(key) is { } value ? new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable) : null);
+
+    public override PropertySlot? GetOwnKey(object key) => key is string name ? GetOwn(name) : base.GetOwnKey(key);
+
+    public override bool HasProperty(object key) => GetOwnKey(key) is not null || (Prototype is { } parent && Operations.HasProperty(parent, key));
+
+    public override object Get(object key, object receiver)
+    {
+        if (GetOwnKey(key) is { } slot)
+        {
+            return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value : slot.Value;
+        }
+
+        return Prototype is { } parent ? Operations.GetFrom(parent, key, receiver) : Undefined.Value;
+    }
+}
+
+/// <summary>
 /// The window (HTML 7.2, #1475): the global object is the wrapper of <see cref="Window"/>, its prototype Window.prototype
 /// below EventTarget.prototype, and the window's members are its own properties (WebIDL [Global]): window, self, the frame
 /// links, location, history, navigator, screen, the viewport, the timers, requestAnimationFrame, requestIdleCallback, the
@@ -98,6 +134,10 @@ internal sealed partial class DomBindings
     {
         var global = Realm.GlobalObject;
         global.Prototype = _prototypes["Window"];
+        // Named access on the window (HTML 7.2.2.3, #1606): the named properties object between Window.prototype and
+        // EventTarget.prototype, so an element's id resolves as a global name after the window's own members.
+        _prototypes["Window"].Prototype = new WindowProperties(_prototypes["Window"].Prototype,
+            name => Document.GetElementById(name) is { } element ? Wrap(element) : null);
         Window.AddEventListener("resize", new MediaQueryUpdate(this));
         var location = Wrap(new LocationData());
         var history = Wrap(new HistoryData());
