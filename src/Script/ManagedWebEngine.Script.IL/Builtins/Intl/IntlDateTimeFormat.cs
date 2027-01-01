@@ -17,6 +17,9 @@ internal sealed class DateTimeFormatter
     public string NumberingSystem = "latn";
     public string TimeZoneId = "UTC";
     public TimeZoneInfo Zone = TimeZoneInfo.Utc;
+
+    /// <summary>The offset of an offset time zone ("+15:30") in minutes; null for a named zone, which <see cref="Zone"/> holds.</summary>
+    public int? OffsetMinutes;
     public string? HourCycle;
     public string? Weekday, Era, Year, Month, Day, DayPeriod, Hour, Minute, Second, TimeZoneName;
     public int? FractionalSecondDigits;
@@ -147,6 +150,8 @@ internal sealed class DateTimeFormatter
                 "medium" when Language == "en" => Tokenize(info.LongDatePattern.Replace("MMMM", "MMM", StringComparison.Ordinal))
                     is var t ? Reduce(t, (f, n) => !(f == 'd' && n >= 3)) : [],
                 "medium" => Tokenize(Language == "de" ? "dd.MM.yyyy" : info.ShortDatePattern),
+                // CLDR's short date of en and de has a two-digit year (M/d/yy, dd.MM.yy); .NET's has four.
+                _ when Language is "en" or "de" => Tokenize(info.ShortDatePattern.Replace("yyyy", "yy", StringComparison.Ordinal)),
                 _ => Tokenize(info.ShortDatePattern),
             };
         }
@@ -210,7 +215,8 @@ internal sealed class DateTimeFormatter
             });
             if (token.Field == 's' && FractionalSecondDigits is { } digits)
             {
-                result.Add(('\0', 0, Culture.NumberFormat.NumberDecimalSeparator));
+                // The decimal separator of the numbering system: arab and arabext have their own (CLDR's symbols).
+                result.Add(('\0', 0, NumberingSystem is "arab" or "arabext" ? "\u066B" : NumberingSystem == "latn" ? Culture.NumberFormat.NumberDecimalSeparator : "."));
                 result.Add(('f', digits, string.Empty));
             }
         }
@@ -276,7 +282,7 @@ internal sealed class DateTimeFormatter
     public List<Part> FormatToParts(double tv)
     {
         var info = Culture.DateTimeFormat;
-        var local = LocalTime(Zone, tv);
+        var local = tv + Offset(tv);
         var digits = new NumberFormatter { NumberingSystem = NumberingSystem };
         string Number(double value, int width) => digits.Transliterate(((long)value).ToString(CultureInfo.InvariantCulture).PadLeft(width, '0'));
         var parts = new List<Part>();
@@ -304,7 +310,8 @@ internal sealed class DateTimeFormatter
                     5 => info.MonthNames[month][..1],
                     _ => (hasDay ? info.MonthGenitiveNames : info.MonthNames)[month],
                 }),
-                'y' => new Part("year", count == 2 ? Number(((YearFromTime(local) % 100) + 100) % 100, 2) : Number(YearFromTime(local), 1)),
+                'y' => new Part("year", count == 2 ? Number(((YearFromTime(local) % 100) + 100) % 100, 2)
+                    : Number(Era is not null && YearFromTime(local) <= 0 ? 1 - YearFromTime(local) : YearFromTime(local), 1)),
                 'h' => new Part("hour", Number(cycle switch { "h11" => hour % 12, _ => hour % 12 == 0 ? 12 : hour % 12 }, count)),
                 'H' => new Part("hour", Number(cycle == "h24" && hour == 0 ? 24 : hour, count)),
                 'm' => new Part("minute", Number(MinFromTime(local), 2)),
@@ -320,9 +327,11 @@ internal sealed class DateTimeFormatter
         return parts;
     }
 
+    private double Offset(double tv) => OffsetMinutes is { } minutes ? minutes * 60000.0 : OffsetAt(Zone, tv);
+
     private string ZoneName(double tv, string style)
     {
-        var offset = OffsetAt(Zone, tv);
+        var offset = Offset(tv);
         var minutes = (long)Math.Round(offset / 60000);
         var sign = minutes < 0 ? "-" : "+";
         var absolute = Math.Abs(minutes);
@@ -332,7 +341,7 @@ internal sealed class DateTimeFormatter
         }
 
         var shortOffset = minutes == 0 ? "GMT" : $"GMT{sign}{absolute / 60}" + (absolute % 60 != 0 ? $":{absolute % 60:00}" : string.Empty);
-        if (TimeZoneId is "UTC" or "Etc/UTC" or "Etc/GMT")
+        if (OffsetMinutes is null && Zone == TimeZoneInfo.Utc)
         {
             return style is "long" or "longGeneric" ? "Coordinated Universal Time" : "UTC";
         }
@@ -401,38 +410,58 @@ internal sealed class DateTimeFormatter
         return ids;
     });
 
+    /// <summary>UTC and the names that link to it in tzdata, in their spelling.</summary>
+    public static readonly string[] UtcNames = ["UTC", "Etc/UTC", "Etc/GMT", "GMT", "Etc/UCT", "UCT", "Etc/Zulu", "Zulu", "Etc/Universal", "Universal",
+        "Etc/Greenwich", "Greenwich", "GMT0", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0", "GMT+0", "GMT-0"];
+
+    /// <summary>An offset time zone ("+01", "+0130", "-01:30", hours below 24) with its normalised id ("+01:30") and minutes; null otherwise.</summary>
+    public static (string Id, int Minutes)? ParseOffset(string name)
+    {
+        if (name.Length < 3 || name[0] is not ('+' or '-'))
+        {
+            return null;
+        }
+
+        var sign = name[0] == '-' ? -1 : 1;
+        var body = name[1..].Replace(":", string.Empty, StringComparison.Ordinal);
+        if (body.Length is not (2 or 4) || !body.All(char.IsAsciiDigit) || !(name.Length == 3 || name.Length == 5 && !name.Contains(':') || name.Length == 6 && name[3] == ':'))
+        {
+            return null;
+        }
+
+        var hours = int.Parse(body[..2], CultureInfo.InvariantCulture);
+        var minutes = body.Length == 4 ? int.Parse(body[2..], CultureInfo.InvariantCulture) : 0;
+        if (hours > 23 || minutes > 59)
+        {
+            return null;
+        }
+
+        var total = sign * (hours * 60 + minutes);
+        return ($"{(total < 0 ? "-" : "+")}{hours:00}:{minutes:00}", total);
+    }
+
     /// <summary>The canonical IANA id and the zone of a time zone name or offset ("+01:00"); null when it is not one.</summary>
     public static (string Id, TimeZoneInfo Zone)? FindZone(string name)
     {
         if (name.Length is >= 3 && name[0] is '+' or '-')
         {
-            var sign = name[0] == '-' ? -1 : 1;
-            var body = name[1..].Replace(":", string.Empty, StringComparison.Ordinal);
-            if (body.Length is 2 or 4 && body.All(char.IsAsciiDigit) && (name.Length == 3 || name.Length == 5 && !name.Contains(':') || name.Length == 6 && name[3] == ':'))
+            if (ParseOffset(name) is not { } offset)
             {
-                var hours = int.Parse(body[..2], CultureInfo.InvariantCulture);
-                var minutes = body.Length == 4 ? int.Parse(body[2..], CultureInfo.InvariantCulture) : 0;
-                if (hours <= 23 && minutes <= 59)
-                {
-                    var offset = new TimeSpan(hours, minutes, 0) * sign;
-                    var id = $"{(sign < 0 && offset != TimeSpan.Zero ? "-" : "+")}{hours:00}:{minutes:00}";
-                    try
-                    {
-                        return (id, TimeZoneInfo.CreateCustomTimeZone(id, offset, id, id));
-                    }
-                    catch (ArgumentException)
-                    {
-                        // .NET takes offsets up to ±14:00 only.
-                        return null;
-                    }
-                }
+                return null;
             }
 
-            return null;
+            try
+            {
+                return (offset.Id, TimeZoneInfo.CreateCustomTimeZone(offset.Id, TimeSpan.FromMinutes(offset.Minutes), offset.Id, offset.Id));
+            }
+            catch (ArgumentException)
+            {
+                // .NET takes offsets up to ±14:00 only.
+                return null;
+            }
         }
 
-        var upper = name.ToUpperInvariant();
-        if (upper is "UTC" or "ETC/UTC" or "ETC/GMT" or "GMT" or "ETC/UCT" or "UCT" or "ETC/ZULU" or "ZULU" or "ETC/UNIVERSAL" or "UNIVERSAL" or "ETC/GREENWICH" or "GREENWICH" or "GMT0" or "ETC/GMT0" or "ETC/GMT+0" or "ETC/GMT-0" or "GMT+0" or "GMT-0")
+        if (UtcNames.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
         {
             return ("UTC", TimeZoneInfo.Utc);
         }
