@@ -171,6 +171,30 @@ public sealed class OwnEngineDomBindingTests
         Assert.Equal(["replaced", "IndexSizeError", "TypeError", "TypeError", "InvalidStateError"], log);
     }
 
+    [Fact]
+    public void Select_options_lists_the_option_children_and_those_of_its_optgroups_live()
+    {
+        // select.options (#1607): an option in another element of the select is not in the list.
+        var log = Run("""
+            const select = document.createElement('select');
+            const a = document.createElement('option');
+            a.textContent = 'a';
+            select.appendChild(a);
+            const group = document.createElement('optgroup');
+            select.appendChild(group);
+            const b = document.createElement('option');
+            b.textContent = 'b';
+            group.appendChild(b);
+            select.appendChild(document.createElement('div')).appendChild(document.createElement('option'));
+            const options = select.options;
+            log(options.length, options[0].textContent, options[1].textContent, options === select.options);
+            select.appendChild(document.createElement('option'));
+            log(options.length);
+            """);
+
+        Assert.Equal(["2 a b true", "3"], log);
+    }
+
     private static List<string> Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();
