@@ -31,7 +31,7 @@ internal sealed class NetworkBindings
         var streamsNative = NewObject();
         Set(streamsNative, "compressor", 1, args => Codec(StreamCodec.Compressor(Str(args, 0))));
         Set(streamsNative, "decompressor", 1, args => Codec(StreamCodec.Decompressor(Str(args, 0))));
-        var streams = realm.RunBindingScript(StreamsScript.Source, StreamsScript.SourceUrl, [streamsNative]);
+        var streams = Streams = (JsObject)realm.RunBindingScript(StreamsScript.Source, StreamsScript.SourceUrl, [streamsNative]);
 
         var native = NewObject();
         native.DefineOwn("baseUrl", new PropertySlot(_documentUrl?.Href ?? documentUrl, PropertyFlags.All));
@@ -70,17 +70,23 @@ internal sealed class NetworkBindings
             realm.Host.RevokeObjectUrl(Str(args, 0));
             return Undefined.Value;
         });
-        // setFormValue(internals, value, state) of ElementInternals (#1572). The files of a file input and a form's entries
-        // work on form controls, which the own engine does not bind yet, so no value reaches them.
+        // setFormValue(internals, value, state) of ElementInternals (#1572), and the files of a file input and a form's
+        // entries (#1640, as in Jint).
         Set(native, "setFormValue", 3, SetFormValue);
-        foreach (var name in (string[])["inputFiles", "formEntries", "setInputFiles", "formAssociatedEntries"])
-        {
-            Set(native, name, 2, _ => throw Operations.TypeError("Illegal invocation"));
-        }
+        Set(native, "inputFiles", 2, InputFiles);
+        Set(native, "setInputFiles", 2, SetInputFiles);
+        Set(native, "formEntries", 2, FormEntries);
+        Set(native, "formAssociatedEntries", 1, FormAssociatedEntries);
 
         DefineDataTransferNatives(native);
         realm.RunBindingScript(NetworkScript.Source, NetworkScript.SourceUrl, [native, streams]);
     }
+
+    /// <summary>
+    /// The operations of the streams' script the other bindings use (isStreamObject, transferKind, transfer, receive,
+    /// useMessageChannel): the structured clone transfers streams with them (#1640), as Jint's StreamsBindings.
+    /// </summary>
+    public JsObject Streams { get; }
 
     // ----- Requests -----
 
@@ -386,6 +392,85 @@ internal sealed class NetworkBindings
         JsArrayBuffer buffer => buffer.Data.AsSpan(0, buffer.ByteLength).ToArray(),
         _ => throw Operations.TypeError("Illegal invocation"),
     };
+
+    private static readonly ConditionalWeakTable<IReadOnlyList<SelectedFile>, object> FileListStamps = [];
+    private static long _lastFileListStamp;
+
+    /// <summary>
+    /// inputFiles(input, stamp): the files chosen for a file input (#1273) as [stamp, [[name, type, lastModified, bytes,
+    /// relativePath], ...]], or null when the input's files are still those of <c>stamp</c>, so its FileList stays the same
+    /// object until the choice changes (as Jint's).
+    /// </summary>
+    private object InputFiles(object[] args)
+    {
+        if (WebIdl.Arg(args, 0) is not HostObject { Target: Element input })
+        {
+            return null!;
+        }
+
+        IReadOnlyList<SelectedFile> files = input.FormState?.Files ?? [];
+        var stamp = files.Count == 0 ? 0L : (long)FileListStamps.GetValue(files, _ => Interlocked.Increment(ref _lastFileListStamp));
+        if (WebIdl.Arg(args, 1) is double known && (long)known == stamp)
+        {
+            return null!;
+        }
+
+        return Runtime.CreateArray([(double)stamp, Runtime.CreateArray([.. files.Select(file =>
+            Runtime.CreateArray([file.Name, file.Type, (double)file.LastModified, Binary(file.Bytes), file.RelativePath]))])]);
+    }
+
+    /// <summary>setInputFiles(input, [[name, type, lastModified, bytes, relativePath], ...]): the files of a FileList a script assigned.</summary>
+    private object SetInputFiles(object[] args)
+    {
+        if (WebIdl.Arg(args, 0) is not HostObject { Target: Element input } || WebIdl.Arg(args, 1) is not JsArray entries)
+        {
+            return Undefined.Value;
+        }
+
+        var files = new List<SelectedFile>();
+        foreach (var entry in Items(entries))
+        {
+            var file = Items(entry).ToArray();
+            files.Add(new SelectedFile(Operations.ToString(file[0]), Operations.ToString(file[1]), (long)Operations.ToNumber(file[2]),
+                FromBinary(Operations.ToString(file[3])), Operations.ToString(file[4])));
+        }
+
+        input.GetOrCreateFormState(string.Empty).Files = files;
+        return Undefined.Value;
+    }
+
+    /// <summary>
+    /// formEntries(form, submitter): the engine's entry list of the form (#1315) as [[name, value], ...], a file entry as
+    /// [name, value, [name, type, lastModified, bytes, relativePath]] (as Jint's).
+    /// </summary>
+    private object FormEntries(object[] args)
+    {
+        if (WebIdl.Arg(args, 0) is not HostObject { Target: Element form })
+        {
+            return Runtime.CreateArray([]);
+        }
+
+        var submitter = WebIdl.Arg(args, 1) is HostObject { Target: Element element } ? element : null;
+        return Runtime.CreateArray([.. _realm.Host.FormEntryList(form, submitter).Select(entry => entry.File is { } file
+            ? Runtime.CreateArray([entry.Name, entry.Value,
+                Runtime.CreateArray([file.Name, file.Type, (double)file.LastModified, Binary(file.Bytes), file.RelativePath])])
+            : Runtime.CreateArray([entry.Name, entry.Value]))]);
+    }
+
+    /// <summary>
+    /// formAssociatedEntries(element): null for an element that is no form-associated custom element, else the entries it adds
+    /// to new FormData(form), each [name, string] or [name, [name, type, lastModified, bytes]] (#1307, as Jint's).
+    /// </summary>
+    private static object FormAssociatedEntries(object[] args)
+    {
+        if (WebIdl.Arg(args, 0) is not HostObject { Target: Element element } || !FormValidation.IsFormAssociatedCustomElement(element))
+        {
+            return null!;
+        }
+
+        IReadOnlyList<FormEntry> entries = FormValidation.IsDisabled(element) ? [] : element.Internals!.Entries();
+        return Runtime.CreateArray([.. entries.Select(entry => Runtime.CreateArray([entry.Name, entry.File is { } file ? FileEntry(file) : entry.Value]))]);
+    }
 
     /// <summary>
     /// setFormValue(internals, value, state) of ElementInternals: each of value and state is null, a string, ['file',

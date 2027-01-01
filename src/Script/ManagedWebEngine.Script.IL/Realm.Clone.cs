@@ -58,6 +58,7 @@ internal sealed partial class Realm
     {
         var buffers = new List<JsArrayBuffer>();
         var ports = new List<IScriptMessagePort>();
+        var streams = new List<(JsObject Stream, ClonedStream Cloned)>();
         var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
         foreach (var entry in transfer)
         {
@@ -73,9 +74,25 @@ internal sealed partial class Realm
                 continue;
             }
 
+            if (entry is JsObject stream && _streams is not null
+                && Operations.Call(Get(_streams, "transferKind"), _streams, [stream], "transferKind") is string kind)
+            {
+                // A ReadableStream, WritableStream or TransformStream (Streams Standard, #1640, as in Jint): checked here,
+                // transferred only once the value is serialized (below), so a failed clone leaves the stream as it was.
+                if (memo.ContainsKey(stream))
+                {
+                    throw CloneError("A stream is listed more than once in the transfer list.");
+                }
+
+                var cloned = new ClonedStream(kind);
+                streams.Add((stream, cloned));
+                memo[stream] = cloned;
+                continue;
+            }
+
             if (entry is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
             {
-                throw CloneError("Only distinct ArrayBuffers that are not detached and MessagePorts can be transferred by the own engine.");
+                throw CloneError("Only distinct ArrayBuffers that are not detached, MessagePorts and streams can be transferred by the own engine.");
             }
 
             buffers.Add(buffer);
@@ -90,6 +107,15 @@ internal sealed partial class Realm
         foreach (var buffer in buffers)
         {
             buffer.Detach();
+        }
+
+        // Each stream travels as the other end of a message channel it is piped through here (two for a TransformStream),
+        // and comes back as a stream on that port in the other realm.
+        foreach (var (stream, cloned) in streams)
+        {
+            var pair = Operations.Call(Get(_streams!, "transfer"), _streams!, [stream], "transfer");
+            cloned.Port = Messaging?.PortOf(Get(pair, "port"));
+            cloned.WritablePort = Messaging?.PortOf(Get(pair, "writablePort"));
         }
 
         return data;
@@ -219,6 +245,10 @@ internal sealed partial class Realm
                 memo[value] = clonedArray;
                 AddEnumerableProperties(array, clonedArray.Properties, memo);
                 return clonedArray;
+            case JsObject stream when _streams is not null
+                && Operations.ToBoolean(Operations.Call(Get(_streams, "isStreamObject"), _streams, [stream], "isStreamObject")):
+                // The streams' objects are platform objects that are not serializable; a stream only travels transferred.
+                throw CloneError($"{ToDisplay(value)} could not be cloned.");
             case JsObject key when key.GetType() == typeof(JsObject) && Crypto?.Serialize(key, item => SerializeValue(item, memo)) is { } cryptoKey:
                 // A CryptoKey (#1494): its type, extractable, algorithm, usages and material.
                 return memo[value] = cryptoKey;
@@ -333,6 +363,14 @@ internal sealed partial class Realm
                 return array;
             case ClonedCryptoKey cryptoKey:
                 return memo[value] = Crypto?.Deserialize(cryptoKey, item => Deserialize(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
+            case ClonedStream stream:
+                if (_streams is null || Messaging is null || stream.Port is null)
+                {
+                    throw CloneError("A stream could not be recreated.");
+                }
+
+                return memo[value] = Operations.Call(Get(_streams, "receive"), _streams,
+                    [stream.Kind, Messaging.CreatePort(stream.Port), stream.WritablePort is { } writable ? Messaging.CreatePort(writable) : Undefined.Value], "receive");
             case ClonedObject clonedObject:
                 var obj = new JsObject(ObjectPrototype);
                 memo[value] = obj;

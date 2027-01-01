@@ -102,6 +102,9 @@ internal sealed partial class Realm : IScriptRealm
             }
 
             InstallMessaging();
+            // Transferable streams (#1640): the streams pipe a transferred stream through a MessageChannel, as in Jint.
+            _streams = Bindings.DataTransfers.Streams;
+            RunBindingScript("(streams) => { streams.useMessageChannel(MessageChannel); }", "managedwebengine:transferable-streams", [_streams]);
             // As in Jint, the canvas, WebGPU, WebGL, traversal, animations and media belong to the window: a worker's realm has no Document to wrap.
             if (options.Worker is null)
             {
@@ -151,6 +154,9 @@ internal sealed partial class Realm : IScriptRealm
                 "managedwebengine:cross-origin-isolation", [options.CrossOriginIsolated]);
         }
     }
+
+    // The streams' operations of a window or worker realm, for the structured clone of a transferred stream; null otherwise.
+    private readonly JsObject? _streams;
 
     // The WebAssembly API of a window, worker or worklet realm with the host's WebAssembly engine; null otherwise.
     private readonly WasmBindings? _wasm;
