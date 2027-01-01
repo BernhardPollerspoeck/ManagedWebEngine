@@ -198,6 +198,28 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## After incremental style sheets (#1616)
+
+A sheet appended at the end of the order, or one rule inserted or deleted through CSSOM, no longer drops the rule set and
+restyles the whole document: the rule set is extended (or built again for a rule inside the order) and only the elements in
+the buckets of the new or removed rules (id, class, tag) are restyled. A sheet inserted in the middle, removed or disabled,
+`@import`, `@layer`, `@keyframes`, universal, `:has()` and shadow-crossing rules still restyle the whole tree; the style
+engine keeps the reason (`LastFullRestyleReason`, for tests; the real-sites summary has no column for it yet). The document
+keeps its style and link elements as they are inserted and removed, so collecting its sheets no longer walks the document.
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia and heise> <folder> --layout-metrics`,
+main (09ea03281) then the branch, one run each, back to back on the same 2 cores with nothing else running:
+
+| Site | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| wikipedia | 6 → 6 | 8215 → 7798 | 5 → 5 | 5393 → 5294 | 5 → 5 | 19295 → 19383 | 12438 → 12537 |
+| heise | 11 → 11 | 7644 → 7216 | 9 → 9 | 3088 → 3142 | 8 → 8 | 13267 → 13038 | 7940 → 7697 |
+
+The number of recalculations stays, and their time changes within the noise of one run. So the six long recalculations of
+wikipedia are not sheets appended at the end: they come from DOM changes (the ticket for exact invalidation on DOM changes),
+from sheets that arrive before others (linked sheets and their @import targets load in any order, which restyles the whole
+document), or from the first styling of the page. Which of these it is needs the reason in the measurement.
+
 ## Measure again
 
 ```
