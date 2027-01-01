@@ -14,7 +14,10 @@
   }
 
   // The harness gives up after 8 s, before the runner's 10 s per page, so slow pages still report their subtests.
-  setup({ timeout_multiplier: 0.8 });
+  // No output (#1639), as WPT's own runner (wptrunner) sets it: the runner reads the console line, not the page, and with
+  // output testharness.js records every assert and appends a results table with a row per assert (about 49,000 rows on
+  // some webaudio pages), which alone took longer than the runner's 10 s per page.
+  setup({ timeout_multiplier: 0.8, output: false });
   function subtest(test) {
     return { name: String(test.name), status: test.status, message: test.message === null ? null : String(test.message) };
   }
