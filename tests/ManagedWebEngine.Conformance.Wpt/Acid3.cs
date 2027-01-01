@@ -8,6 +8,9 @@ using ManagedWebEngine.Host.Headless;
 
 namespace ManagedWebEngine.Conformance.Wpt;
 
+/// <summary>The result of one Acid3 subtest (pass, fail or not run) and the message the page logged for a failed one.</summary>
+internal sealed record Acid3Subtest(string Result, string Message);
+
 /// <summary>The state of the Acid3 page: how many subtests ran (<see cref="Index"/>) of <see cref="Total"/>, the score and its log.</summary>
 internal sealed record Acid3State(int Index, int Total, int Score, string Log);
 
@@ -44,8 +47,7 @@ internal static partial class Acid3
         }
 
         var total = state?.Total ?? 100;
-        var results = Results(state, total);
-        var failures = state is null ? new SortedDictionary<int, string>() : Failures(state.Log);
+        var subtests = Results(state, total);
         var line = Line(state, error);
         var section = new StringBuilder()
             .Append("## Acid3\n\n")
@@ -53,13 +55,12 @@ internal static partial class Acid3
             .Append(CultureInfo.InvariantCulture, $"`{Page}` of `tests/data/acid/acid3` from the local server (no network), at {width}x{height}, scale 1, ")
             .Append(CultureInfo.InvariantCulture, $"read once every subtest ran or after {TimeLimit.TotalSeconds:0} s. A failing Acid3 does not fail the run. ")
             .Append("Per subtest: `acid3/results.tsv`; the causes of the failures: `tests/data/acid/acid3/README.md`, \"Current state\".\n\n");
-        var notPassed = results.Where(entry => entry.Value != BaselineGate.Pass).ToList();
+        var notPassed = subtests.Where(entry => entry.Value.Result != BaselineGate.Pass).ToList();
         if (notPassed.Count > 0)
         {
             section.Append("| Subtest | Result | Message |\n|---|---|---|\n");
-            foreach (var (test, result) in notPassed)
+            foreach (var (test, (result, message)) in notPassed)
             {
-                var message = failures.GetValueOrDefault(int.Parse(test[5..], CultureInfo.InvariantCulture), string.Empty);
                 section.Append(CultureInfo.InvariantCulture, $"| {test} | {result} | {message.Replace("|", "\\|", StringComparison.Ordinal)} |\n");
             }
 
@@ -71,14 +72,15 @@ internal static partial class Acid3
             : $"Final view: `screenshots/acid/{TestPng}` not written.\n\n");
 
         var tsv = new StringBuilder("test\tresult\tmessage\n");
-        foreach (var (test, result) in results)
+        foreach (var (test, (result, message)) in subtests)
         {
-            var message = failures.GetValueOrDefault(int.Parse(test[5..], CultureInfo.InvariantCulture), string.Empty);
             tsv.Append(test).Append('\t').Append(result).Append('\t').Append(message.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');
         }
 
+        // Complete only when every subtest ran: a run the time limit or an engine fault ended early writes no baseline.
+        var results = subtests.ToDictionary(entry => entry.Key, entry => entry.Value.Result, StringComparer.Ordinal);
         var (gateSection, exitCode) = BaselineGate.Finish(gateOptions ?? GateOptions.None, baselineFile, resultsFolder, results, _ => true,
-            complete: state is not null, state?.Score ?? 0, total);
+            complete: state is { } finished && finished.Index >= finished.Total, state?.Score ?? 0, total);
         section.Append(gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), tsv.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
@@ -87,14 +89,14 @@ internal static partial class Acid3
     }
 
     /// <summary>
-    /// The report line: "Acid3: N of 100." once every subtest ran, with the subtests not reached when the time limit ended the
-    /// run first, and "Acid3: did not run (reason)." when the page gave no state.
+    /// The report line: "Acid3: N of 100." once every subtest ran; with the subtests not reached when the time limit or an
+    /// engine error (<paramref name="error"/>) ended the run first; "Acid3: did not run (reason)." when the page gave no state.
     /// </summary>
     public static string Line(Acid3State? state, string? error) => state switch
     {
         null => $"Acid3: did not run ({error ?? "no state"}).",
         { Index: var index, Total: var total } when index < total => string.Create(CultureInfo.InvariantCulture,
-            $"Acid3: {state.Score} of {total} ({total - index} subtests not reached within {TimeLimit.TotalSeconds:0} s)."),
+            $"Acid3: {state.Score} of {total} ({total - index} subtests not reached: {error ?? $"the time limit of {TimeLimit.TotalSeconds:0} s passed"})."),
         _ => string.Create(CultureInfo.InvariantCulture, $"Acid3: {state.Score} of {state.Total}."),
     };
 
@@ -114,19 +116,19 @@ internal static partial class Acid3
     }
 
     /// <summary>
-    /// The result of every subtest ("test 00" to "test 99"): passed, failed (named in the log), or not run (not reached
+    /// The result of every subtest ("test 00" to "test 99"): passed, failed (named in the log, with its message), or not run (not reached
     /// before the time limit, or every one when the page gave no state).
     /// </summary>
-    public static SortedDictionary<string, string> Results(Acid3State? state, int total)
+    public static SortedDictionary<string, Acid3Subtest> Results(Acid3State? state, int total)
     {
         var failures = state is null ? [] : Failures(state.Log);
-        var results = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var results = new SortedDictionary<string, Acid3Subtest>(StringComparer.Ordinal);
         for (var i = 0; i < total; i++)
         {
             results[string.Create(CultureInfo.InvariantCulture, $"test {i:00}")] =
-                state is null || i >= state.Index ? BaselineGate.NotRun
-                : failures.ContainsKey(i) ? BaselineGate.Fail
-                : BaselineGate.Pass;
+                state is null || i >= state.Index ? new Acid3Subtest(BaselineGate.NotRun, string.Empty)
+                : failures.TryGetValue(i, out var message) ? new Acid3Subtest(BaselineGate.Fail, message)
+                : new Acid3Subtest(BaselineGate.Pass, string.Empty);
         }
 
         return results;
@@ -223,7 +225,7 @@ internal static partial class Acid3
         }
 
         var png = frame is { } last ? PngEncoder.Encode(last.Pixels, last.Width, last.Height, last.Stride) : null;
-        return (state, png, state is null ? error ?? "the page gave no state within the time limit" : null);
+        return (state, png, state is null ? error ?? "the page gave no state within the time limit" : error);
     }
 
     [GeneratedRegex(@"^Test (\d+) failed: (.*)$", RegexOptions.Multiline)]

@@ -24,25 +24,26 @@ public sealed class Acid3Tests
         var results = Acid3.Results(new Acid3State(Index: 70, Total: 100, Score: 68, Log), 100);
 
         Assert.Equal(100, results.Count);
-        Assert.Equal("pass", results["test 00"]);
-        Assert.Equal("pass", results["test 12"]);
-        Assert.Equal("fail", results["test 07"]);
-        Assert.Equal("fail", results["test 69"]);
-        Assert.Equal("not run", results["test 70"]);
-        Assert.Equal("not run", results["test 99"]);
+        Assert.Equal(new Acid3Subtest("pass", ""), results["test 00"]);
+        Assert.Equal(new Acid3Subtest("pass", ""), results["test 12"]);
+        Assert.Equal(new Acid3Subtest("fail", "wrong nodeType"), results["test 07"]);
+        Assert.Equal(new Acid3Subtest("fail", "timeout -- could be a networking issue"), results["test 69"]);
+        Assert.Equal(new Acid3Subtest("not run", ""), results["test 70"]);
+        Assert.Equal(new Acid3Subtest("not run", ""), results["test 99"]);
     }
 
     [Fact]
     public void Without_a_state_no_subtest_ran()
     {
-        Assert.All(Acid3.Results(null, 100).Values, result => Assert.Equal("not run", result));
+        Assert.All(Acid3.Results(null, 100).Values, subtest => Assert.Equal("not run", subtest.Result));
     }
 
     [Fact]
     public void The_line_names_the_score_and_the_subtests_not_reached()
     {
         Assert.Equal("Acid3: 98 of 100.", Acid3.Line(new Acid3State(100, 100, 98, Log), null));
-        Assert.Equal("Acid3: 68 of 100 (30 subtests not reached within 90 s).", Acid3.Line(new Acid3State(70, 100, 68, Log), null));
+        Assert.Equal("Acid3: 68 of 100 (30 subtests not reached: the time limit of 90 s passed).", Acid3.Line(new Acid3State(70, 100, 68, Log), null));
+        Assert.Equal("Acid3: 68 of 100 (30 subtests not reached: Engine fault: boom).", Acid3.Line(new Acid3State(70, 100, 68, Log), "Engine fault: boom"));
         Assert.Equal("Acid3: did not run (Engine fault: boom).", Acid3.Line(null, "Engine fault: boom"));
     }
 
