@@ -15,6 +15,7 @@ internal sealed partial class DomBindings
     private readonly ConditionalWeakTable<Node, NodeListData> _childNodes = new();
     private readonly ConditionalWeakTable<Node, HtmlCollectionData> _children = new();
     private readonly ConditionalWeakTable<Element, HtmlCollectionData> _options = new();
+    private readonly ConditionalWeakTable<Document, HtmlCollectionData> _images = new();
     private readonly ConditionalWeakTable<Element, TokenListData> _classLists = new();
     private readonly ConditionalWeakTable<Element, NamedNodeMapData> _attributeMaps = new();
     private readonly ConditionalWeakTable<Element, Dictionary<int, AttrData>> _attrs = new();
@@ -116,6 +117,9 @@ internal sealed partial class DomBindings
         new AttributeMember("head", self => Wrap(This<Document>(self).Head)),
         new AttributeMember("body", self => Wrap(This<Document>(self).Body)),
         new AttributeMember("doctype", self => Wrap(This<Document>(self).Doctype)),
+        // document.images (HTML 3.1.3): the document's img elements as a live HTMLCollection, as Jint's (#1638).
+        new AttributeMember("images", self => Wrap(_images.GetValue(This<Document>(self),
+            document => new HtmlCollectionData(document, childrenOnly: false, static element => element is { IsHtml: true, LocalName: "img" })))),
         new AttributeMember("title", self => This<Document>(self).Title, (self, value) => This<Document>(self).Title = WebIdl.DomString(value)),
         new AttributeMember("URL", self => This<Document>(self).Url.Href),
         new AttributeMember("documentURI", self => This<Document>(self).Url.Href),
@@ -123,6 +127,8 @@ internal sealed partial class DomBindings
         new AttributeMember("currentScript", self => Wrap(This<Document>(self).CurrentScript)),
         // The engine's focused element retargeted against the document, or the body (HTML 6.6.5), as Jint's (#1571).
         new AttributeMember("activeElement", self => Wrap(FocusOperations.ActiveElement(This<Document>(self)))),
+        // The realm's window for its document, null for any other (HTML 7.2.2.1), as Jint's (#1638).
+        new AttributeMember("defaultView", self => This<Document>(self) == Document ? Operations.Get(Realm.GlobalObject, "window") : null!),
         // The window's Location for the realm's document, null for any other (HTML 7.2.4), as Jint's.
         new AttributeMember("location", self => This<Document>(self) == Document ? Operations.Get(Realm.GlobalObject, "location") : null!,
             (self, value) =>

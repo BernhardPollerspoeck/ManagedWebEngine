@@ -57,7 +57,7 @@ internal sealed partial class DomBindings
         {
             var range = This<DomRange>(self);
             WebIdl.Require(args, 2, "Range", "compareBoundaryPoints");
-            var source = args[1] is HostObject { Target: DomRange other } wrapper && wrapper.Bindings == this
+            var source = args[1] is HostObject { Target: DomRange other } wrapper && Reaches(wrapper)
                 ? other
                 : throw Operations.TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
             // WebIDL unsigned short: modulo 2^16.
@@ -197,7 +197,7 @@ internal sealed partial class DomBindings
     private DomRange RangeArg(object[] args, string operation)
     {
         WebIdl.Require(args, 1, "Selection", operation);
-        return args[0] is HostObject { Target: DomRange range } wrapper && wrapper.Bindings == this
+        return args[0] is HostObject { Target: DomRange range } wrapper && Reaches(wrapper)
             ? range
             : throw Operations.TypeError($"Failed to execute '{operation}' on 'Selection': parameter 1 is not of type 'Range'.");
     }
