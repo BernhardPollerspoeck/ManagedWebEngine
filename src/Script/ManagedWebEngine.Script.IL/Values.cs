@@ -538,12 +538,17 @@ internal class JsObject
     public virtual IEnumerable<string> OwnKeys()
     {
         var keys = StoredKeys.ToList();
+        if (!keys.Exists(IsIndex))
+        {
+            return keys;
+        }
+
         var indices = keys.Where(IsIndex).OrderBy(k => uint.Parse(k, System.Globalization.CultureInfo.InvariantCulture)).ToList();
         return indices.Concat(keys.Where(k => !IsIndex(k)));
     }
 
     public static bool IsIndex(string key) =>
-        key.Length > 0 && key.Length <= 10 && (key == "0" || key[0] != '0') && key.All(char.IsAsciiDigit)
+        key.Length > 0 && key.Length <= 10 && char.IsAsciiDigit(key[0]) && (key == "0" || key[0] != '0') && key.All(char.IsAsciiDigit)
         && uint.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var index) && index != uint.MaxValue;
 
     /// <summary>[[DefineOwnProperty]] of an ordinary object, without the validation (callers check).</summary>

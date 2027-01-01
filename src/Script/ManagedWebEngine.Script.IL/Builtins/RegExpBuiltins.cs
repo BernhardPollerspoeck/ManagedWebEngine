@@ -194,7 +194,7 @@ internal sealed partial class Realm
         {
             Getter(p, name, name, t => t switch
             {
-                JsRegExp r => r.Flags.Contains(flag, StringComparison.Ordinal),
+                JsRegExp r => r.Flags.Contains(flag, StringComparison.Ordinal) ? Operations.True : Operations.False,
                 _ when ReferenceEquals(t, RegExpPrototype) => Undefined.Value,
                 _ => throw TypeError($"RegExp.prototype.{name} getter called on non-RegExp object"),
             });
@@ -297,9 +297,9 @@ internal sealed partial class Realm
     {
         var p = pattern is Undefined ? string.Empty : Operations.ToString(pattern);
         var f = flags is Undefined ? string.Empty : Operations.ToString(flags);
-        foreach (var (c, i) in f.Select((c, i) => (c, i)))
+        for (var i = 0; i < f.Length; i++)
         {
-            if (!"dgimsuvy".Contains(c, StringComparison.Ordinal) || f.IndexOf(c, StringComparison.Ordinal) != i)
+            if (!"dgimsuvy".Contains(f[i], StringComparison.Ordinal) || f.IndexOf(f[i], StringComparison.Ordinal) != i)
             {
                 throw SyntaxError($"Invalid flags supplied to RegExp constructor '{f}'");
             }
@@ -312,7 +312,9 @@ internal sealed partial class Realm
             throw SyntaxError($"Invalid flags supplied to RegExp constructor '{f}'");
         }
 
-        if (JavaScriptParser.ValidateRegExp(p, unicode, sets) is { } error)
+        // A pattern the realm has a program of for the same flags was validated already (a literal by the parser, any other
+        // by this check; String.prototype.split constructs a splitter on every call, #1636), so only a new one is validated.
+        if (!_regExpCache.ContainsKey(f + "/" + p) && JavaScriptParser.ValidateRegExp(p, unicode, sets) is { } error)
         {
             throw SyntaxError($"Invalid regular expression: /{p}/{f}: {error}");
         }

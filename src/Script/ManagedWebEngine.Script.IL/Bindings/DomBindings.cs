@@ -13,13 +13,14 @@ internal sealed partial class DomBindings
 {
     private readonly Dictionary<string, JsObject> _prototypes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsFunction> _interfaces = new(StringComparer.Ordinal);
-    private readonly WrapperCache _wrappers = new();
+    private readonly WrapperCache _wrappers;
 
     /// <summary>The network bindings, whose DataTransfer a ClipboardEvent's clipboardData is (#1494); set once they exist.</summary>
     public NetworkBindings? DataTransfers { get; set; }
 
     public DomBindings(Realm realm, Document document, bool worker = false)
     {
+        _wrappers = new WrapperCache(this);
         Realm = realm;
         Document = document;
         // The window is a plain event target of the DOM (Document.DefaultView); the global object stands for it in script.

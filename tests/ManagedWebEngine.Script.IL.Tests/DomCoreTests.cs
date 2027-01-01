@@ -46,6 +46,38 @@ public sealed class DomCoreTests
     }
 
     [Fact]
+    public void A_node_keeps_one_wrapper_in_its_slot_or_beside_a_slot_another_engine_holds()
+    {
+        object foreign = new();
+        Document? tree = null;
+        Assert.Equal("true|7|true|true|true|true", Run("""
+            const div = document.createElement('div');
+            div.mark = 7;
+            document.body.append(div);
+            console.log(document.body.firstChild === div);
+            console.log(document.body.firstChild.mark);
+            document.head.mark = 'head';
+            console.log(document.head === document.documentElement.firstChild && document.head.mark === 'head');
+            const event = new Event('x');
+            let seen = null;
+            document.body.addEventListener('x', e => { seen = e; });
+            document.body.dispatchEvent(event);
+            console.log(seen === event);
+            const target = new EventTarget();
+            target.addEventListener('y', function () { console.log(this === target); });
+            target.dispatchEvent(new Event('y'));
+            console.log(document.createElement('p') !== document.createElement('p'));
+            """, document =>
+        {
+            tree = document;
+            // The head's slot is held by another engine's wrapper (Jint's bindings keep theirs there too).
+            document.DocumentElement!.FirstChild!.ScriptWrapper = foreign;
+        }));
+        Assert.Same(foreign, tree!.DocumentElement!.FirstChild!.ScriptWrapper);
+        Assert.NotNull(tree.Body!.FirstChild!.ScriptWrapper);
+    }
+
+    [Fact]
     public void CreateEvent_makes_an_uninitialized_event_of_the_legacy_interface_name_that_initEvent_initializes() =>
         // As Jint's (DOM standard 4.5, #1582): the name is ASCII case-insensitive, an unknown one throws NotSupportedError.
         Assert.Equal("Event||false|InvalidStateError|true|true|true|1|true|false|CustomEvent|MouseEvent|true|KeyboardEvent|NotSupportedError", Run("""

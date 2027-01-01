@@ -59,6 +59,8 @@ public sealed class RegExpTests
     [InlineData(@"/a/gimsuyd.flags + ',' + new RegExp('a/b', 'v').source + ',' + String(new RegExp('')) + ',' + RegExp.prototype.global", "dgimsuy,a\\/b,/(?:)/,undefined")]
     [InlineData(@"(function () { try { new RegExp('(', ''); } catch (e) { return e.name; } })() + ',' + (function () { try { new RegExp('a', 'gg'); } catch (e) { return e.name; } })()", "SyntaxError,SyntaxError")]
     [InlineData(@"Object.prototype.toString.call(/a/) + ',' + (/a/ !== /a/) + ',' + (RegExp(/x/g) instanceof RegExp)", "[object RegExp],true,true")]
+    [InlineData(@"(function () { var ok = new RegExp('{', '').test('{'); try { new RegExp('{', 'u'); } catch (e) { return ok + ',' + e.name; } })() + ',' + /{/.test('{')", "true,SyntaxError,true")]
+    [InlineData(@"(/a/g.global === true) + ',' + (/a/.global === false) + ',' + typeof /a/y.sticky + ',' + 'a1b2'.split(/\d/).length + ',' + 'a1b2'.split(/\d/).length", "true,true,boolean,3,3")]
     public void TheRegExpObject(string expression, string expected) => Assert.Equal(expected, Eval(expression));
 
     [Theory]
