@@ -46,10 +46,10 @@ internal static class DemoEngine
     public static UserAgentOptions UserAgent { get; } = new();
 
     /// <summary>
-    /// The pages run on the own JavaScript engine (Script.IL), the default since #1498; false runs them on Jint, the demo's
-    /// <c>--script-engine jint</c> (#1473), in process and in the renderers. Set before the first engine starts.
+    /// The pages run on the own JavaScript engine (Script.IL) instead of Jint, the default: the demo's <c>--script-engine il</c>
+    /// (#1473), in process and in the renderers. Set before the first engine starts.
     /// </summary>
-    public static bool OwnScriptEngine { get; set; } = true;
+    public static bool OwnScriptEngine { get; set; }
 
     /// <summary>
     /// The media process lists the test camera and the test microphone instead of the system's devices: the demo's
@@ -167,7 +167,7 @@ internal static class DemoEngine
             // The system's device monitor starts with the page's first use, not with every window.
             Capture = OperatingSystem.IsLinux() ? new LazyCaptureBackend(() => GStreamerCaptureBackend.Create(testDevice: FakeCaptureDevices)) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
-            // The own engine (#1498), or with --script-engine jint Jint (#1473).
+            // Jint, or with --script-engine il the own engine (#1473).
             Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             UrlCheck = urlCheck,
         };
@@ -276,14 +276,14 @@ internal static class DemoEngine
     /// <summary>
     /// The demo windows' arguments <c>[--in-process | --no-sandbox] [--script-engine il|jint] [--fake-capture-devices]
     /// [url-or-file]</c>: --in-process (#1488: the engine in the window's own process; renderer processes are the default, so
-    /// --out-of-process, the old option, does nothing), --no-sandbox, --script-engine il|jint (#1473: jint runs the pages on Jint;
-    /// the own JavaScript engine Script.IL is the default since #1498), --fake-capture-devices (#1505: the media process's test camera and
+    /// --out-of-process, the old option, does nothing), --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own
+    /// JavaScript engine; Jint stays the default), --fake-capture-devices (#1505: the media process's test camera and
     /// microphone) and the start address, the first other non-empty argument (null: the start page).
     /// </summary>
     internal static (bool InProcess, bool Sandbox, bool OwnScriptEngine, bool FakeCaptureDevices, string? StartUrl) ParseArguments(
         IReadOnlyList<string> args)
     {
-        bool inProcess = false, sandbox = true, ownScriptEngine = true, fakeCaptureDevices = false;
+        bool inProcess = false, sandbox = true, ownScriptEngine = false, fakeCaptureDevices = false;
         string? startUrl = null;
         for (var i = 0; i < args.Count; i++)
         {
@@ -301,8 +301,8 @@ internal static class DemoEngine
                     fakeCaptureDevices = true;
                     break;
                 case "--script-engine":
-                    // Its value is the next argument; anything but jint (il, an unknown value, none) keeps Script.IL.
-                    ownScriptEngine = !(i + 1 < args.Count && args[++i] == "jint");
+                    // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
+                    ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
                     break;
                 case { Length: > 0 } address when startUrl is null:
                     startUrl = address;
