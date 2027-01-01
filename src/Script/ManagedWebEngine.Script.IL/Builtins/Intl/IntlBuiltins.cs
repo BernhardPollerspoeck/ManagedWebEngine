@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using static ManagedWebEngine.Script.IL.IntlLocales;
 using static ManagedWebEngine.Script.IL.Operations;
 
@@ -307,7 +308,12 @@ internal sealed partial class Realm
                 // new object under the fallback symbol and returns the object.
                 if (t is JsObject o && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
                 {
-                    o.DefineOwnKey(IntlFallbackSymbol, new PropertySlot(numberFormat, PropertyFlags.None));
+                    // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
+                    if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(numberFormat, PropertyFlags.None)))
+                    {
+                        throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
+                    }
+
                     return o;
                 }
 
@@ -377,7 +383,7 @@ internal sealed partial class Realm
 
         var x = ToPrimitive(start, "number");
         var y = ToPrimitive(end, "number");
-        if ((x is not System.Numerics.BigInteger && double.IsNaN(ToNumber(x))) || (y is not System.Numerics.BigInteger && double.IsNaN(ToNumber(y))))
+        if ((x is not BigInteger && double.IsNaN(ToNumber(x))) || (y is not BigInteger && double.IsNaN(ToNumber(y))))
         {
             throw new JsThrow(MakeError("RangeError", "Invalid number range: NaN"));
         }
@@ -394,12 +400,13 @@ internal sealed partial class Realm
     private static List<Part> NumberParts(NumberFormatter f, object value)
     {
         var primitive = ToPrimitive(value, "number");
-        var x = primitive is System.Numerics.BigInteger big ? (double)big : ToNumber(primitive);
+        var x = primitive is BigInteger big ? (double)big : ToNumber(primitive);
         var exact = f.Notation == "standard" && f.Style != "percent";
+        // The exact digits also of a value beyond the double's range (10n ** 400n, "1e400"): the formatter takes them, not ∞.
         f.ExactValue = primitive switch
         {
-            System.Numerics.BigInteger b when exact => System.Numerics.BigInteger.Abs(b).ToString(CultureInfo.InvariantCulture),
-            string s when exact && double.IsFinite(x) && DecimalLiteral().Match(s) is { Success: true } m => m.Groups[1].Value.ToUpperInvariant(),
+            BigInteger b when exact => BigInteger.Abs(b).ToString(CultureInfo.InvariantCulture),
+            string s when exact && DecimalLiteral().Match(s) is { Success: true } m => m.Groups[1].Value.ToUpperInvariant(),
             _ => null,
         };
         try

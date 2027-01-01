@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace ManagedWebEngine.Script.IL;
@@ -48,8 +49,8 @@ internal sealed class NumberFormatter
     private string Language => IntlLocales.Language(DataLocale);
 
     /// <summary>
-    /// The key of the own CLDR tables (#1604): zh-Hant for Traditional Chinese (a Hant script or Taiwan, Hong Kong, Macao),
-    /// en-IN for Indian English, the language otherwise.
+    /// The key of every own CLDR table of the formatter (#1604): zh-Hant for Traditional Chinese (the Hant script, or Taiwan,
+    /// Hong Kong and Macao without a script; zh-Hans-HK stays zh), en-IN for Indian English, the language otherwise.
     /// </summary>
     private string DataKey
     {
@@ -58,7 +59,7 @@ internal sealed class NumberFormatter
             var subtags = DataLocale.Split('-');
             return subtags[0] switch
             {
-                "zh" when subtags.Any(t => t is "Hant" or "TW" or "HK" or "MO") => "zh-Hant",
+                "zh" when subtags.Contains("Hant") || (!subtags.Contains("Hans") && subtags.Any(t => t is "TW" or "HK" or "MO")) => "zh-Hant",
                 "en" when subtags.Contains("IN") => "en-IN",
                 var language => language,
             };
@@ -174,11 +175,11 @@ internal sealed class NumberFormatter
             return ([], 1);
         }
 
-        var mantissa = System.Numerics.BigInteger.Parse(string.Concat(digits), CultureInfo.InvariantCulture);
+        var mantissa = BigInteger.Parse(string.Concat(digits), CultureInfo.InvariantCulture);
         var shift = exponent - digits.Count + fractionDigits;
-        var numerator = shift >= 0 ? mantissa * System.Numerics.BigInteger.Pow(10, shift) : mantissa;
-        var denominator = (shift >= 0 ? System.Numerics.BigInteger.One : System.Numerics.BigInteger.Pow(10, -shift)) * RoundingIncrement;
-        var quotient = System.Numerics.BigInteger.DivRem(numerator, denominator, out var remainder);
+        var numerator = shift >= 0 ? mantissa * BigInteger.Pow(10, shift) : mantissa;
+        var denominator = (shift >= 0 ? BigInteger.One : BigInteger.Pow(10, -shift)) * RoundingIncrement;
+        var quotient = BigInteger.DivRem(numerator, denominator, out var remainder);
         var twice = remainder * 2;
         var half = twice > denominator ? 1 : twice == denominator ? 0 : -1;
         if (RoundsUp(!remainder.IsZero, half, !quotient.IsEven, negative))
@@ -294,7 +295,7 @@ internal sealed class NumberFormatter
             number.Add(new Part("nan", info.NaNSymbol));
             negative = false;
         }
-        else if (double.IsInfinity(x))
+        else if (double.IsInfinity(x) && ExactValue is null)
         {
             number.Add(new Part("infinity", "∞"));
         }
@@ -376,7 +377,7 @@ internal sealed class NumberFormatter
             sign = "+";
         }
 
-        var accounting = Style == "currency" && CurrencySign == "accounting" && sign == "-" && Language is "en" or "ja" or "ko" or "zh";
+        var accounting = Style == "currency" && CurrencySign == "accounting" && sign == "-" && DataKey is "en" or "en-IN" or "ja" or "ko" or "zh" or "zh-Hant";
         if (sign is not null && !accounting)
         {
             parts.Add(new Part(sign == "-" ? "minusSign" : "plusSign", sign == "-" ? info.NegativeSign : info.PositiveSign));
@@ -451,56 +452,101 @@ internal sealed class NumberFormatter
 
     /// <summary>
     /// The parts of a range (ECMA-402 PartitionNumberRangePattern) from the parts of its two ends: the same text both times
-    /// is the approximately sign before the one number; otherwise the affixes around the numbers (sign, currency, percent,
-    /// unit) are shared when both ends have the same ones and they are more than one character, as ICU's collapse heuristic
-    /// does ("+$2.90–3.10", but "$3 – $5"), and the range separator gets spaces when an affix repeats.
+    /// is the approximately sign before the one number; otherwise ICU's collapse heuristic: the unit is shared when both
+    /// ends have the same, the sign, currency and percent too when they are the same and longer than one character
+    /// ("+$2.90–3.10", "3–5m", but "$3 – $5" and "-10 – -5°C"), and the range separator gets spaces when one of them repeats.
     /// </summary>
     public List<Part> RangeParts(List<Part> start, List<Part> end)
     {
         if (string.Concat(start.Select(p => p.Value)) == string.Concat(end.Select(p => p.Value)))
         {
             // CLDR's approximatelySign: ≈ in German, 約 in Japanese, ~ otherwise.
-            var approximately = Language switch { "de" => "≈", "ja" => "約", _ => "~" };
+            var approximately = DataKey switch { "de" => "≈", "ja" => "約", _ => "~" };
             return [new Part("approximatelySign", approximately, "shared"), .. start.Select(p => p with { Source = "shared" })];
         }
 
         static bool IsNumber(Part p) => p.Type is "integer" or "group" or "decimal" or "fraction" or "nan" or "infinity" or "compact"
             or "exponentSeparator" or "exponentMinusSign" or "exponentInteger";
-        static (List<Part> Prefix, List<Part> Number, List<Part> Suffix) Split(List<Part> parts)
+
+        // ICU's modifiers: the outer one is the unit with the space beside it, the middle one the rest of the affixes (sign,
+        // currency, percent, the accounting parentheses). The unit before the number comes first, the one after it last.
+        static Sides Split(List<Part> parts)
         {
             var first = parts.FindIndex(IsNumber);
             var last = parts.FindLastIndex(IsNumber);
-            return (parts[..first], parts[first..(last + 1)], parts[(last + 1)..]);
+            var prefix = parts[..first];
+            var suffix = parts[(last + 1)..];
+            var outerPrefixEnd = prefix.FindLastIndex(p => p.Type == "unit") + 1;
+            if (outerPrefixEnd > 0 && outerPrefixEnd < prefix.Count && prefix[outerPrefixEnd].Type == "literal")
+            {
+                outerPrefixEnd++;
+            }
+
+            var outerSuffixStart = suffix.FindIndex(p => p.Type == "unit");
+            if (outerSuffixStart < 0)
+            {
+                outerSuffixStart = suffix.Count;
+            }
+            else if (outerSuffixStart > 0 && suffix[outerSuffixStart - 1].Type == "literal")
+            {
+                outerSuffixStart--;
+            }
+
+            return new Sides(prefix[..outerPrefixEnd], prefix[outerPrefixEnd..], parts[first..(last + 1)], suffix[..outerSuffixStart], suffix[outerSuffixStart..]);
         }
 
         static string Text(List<Part> parts) => string.Concat(parts.Select(p => p.Value));
-        var (startPrefix, startNumber, startSuffix) = Split(start);
-        var (endPrefix, endNumber, endSuffix) = Split(end);
-        var affixes = Text(startPrefix) + Text(startSuffix);
-        var collapse = Text(startPrefix) == Text(endPrefix) && Text(startSuffix) == Text(endSuffix) && affixes.EnumerateRunes().Count() > 1;
-        // CLDR's range pattern: "{0} - {1}" in Portuguese, "{0}～{1}" in Japanese, "{0}–{1}" otherwise.
-        var separator = Language switch { "pt" => " - ", "ja" => "～", _ => "–" };
-        if (!collapse && affixes.Length > 0 && !separator.StartsWith(' '))
+        var x = Split(start);
+        var y = Split(end);
+        var collapseOuter = Text(x.OuterPrefix) == Text(y.OuterPrefix) && Text(x.OuterSuffix) == Text(y.OuterSuffix);
+        var middle = Text(x.MiddlePrefix) + Text(x.MiddleSuffix);
+        // ICU's heuristic (UNUM_RANGE_COLLAPSE_AUTO): the middle one only when the outer one is shared and it is longer than
+        // one character ("+$2.90–3.10", but "$3 – $5" and "-10 – -5°C").
+        var collapseMiddle = collapseOuter && Text(x.MiddlePrefix) == Text(y.MiddlePrefix) && Text(x.MiddleSuffix) == Text(y.MiddleSuffix)
+            && middle.EnumerateRunes().Count() > 1;
+        var outer = Text(x.OuterPrefix) + Text(x.OuterSuffix);
+        // CLDR's range pattern: "{0} - {1}" in Portuguese, "{0}～{1}" in Japanese, "{0}–{1}" otherwise; spaces around it when a
+        // modifier repeats.
+        var separator = DataKey switch { "pt" => " - ", "ja" => "～", _ => "–" };
+        var repeats = (!collapseMiddle && (middle.Length > 0 || Text(y.MiddlePrefix).Length + Text(y.MiddleSuffix).Length > 0))
+            || (!collapseOuter && (outer.Length > 0 || Text(y.OuterPrefix).Length + Text(y.OuterSuffix).Length > 0));
+        if (repeats && !separator.StartsWith(' '))
         {
             separator = " " + separator + " ";
         }
 
+        static IEnumerable<Part> As(IEnumerable<Part> parts, string source) => parts.Select(p => p with { Source = source });
         var result = new List<Part>();
-        if (collapse)
+        if (!collapseOuter)
         {
-            result.AddRange(startPrefix.Select(p => p with { Source = "shared" }));
-            result.AddRange(startNumber.Select(p => p with { Source = "startRange" }));
+            result.AddRange(As(start, "startRange"));
             result.Add(new Part("literal", separator, "shared"));
-            result.AddRange(endNumber.Select(p => p with { Source = "endRange" }));
-            result.AddRange(startSuffix.Select(p => p with { Source = "shared" }));
+            result.AddRange(As(end, "endRange"));
             return result;
         }
 
-        result.AddRange(start.Select(p => p with { Source = "startRange" }));
-        result.Add(new Part("literal", separator, "shared"));
-        result.AddRange(end.Select(p => p with { Source = "endRange" }));
+        result.AddRange(As(x.OuterPrefix, "shared"));
+        if (collapseMiddle)
+        {
+            result.AddRange(As(x.MiddlePrefix, "shared"));
+            result.AddRange(As(x.Number, "startRange"));
+            result.Add(new Part("literal", separator, "shared"));
+            result.AddRange(As(y.Number, "endRange"));
+            result.AddRange(As(x.MiddleSuffix, "shared"));
+        }
+        else
+        {
+            result.AddRange(As([.. x.MiddlePrefix, .. x.Number, .. x.MiddleSuffix], "startRange"));
+            result.Add(new Part("literal", separator, "shared"));
+            result.AddRange(As([.. y.MiddlePrefix, .. y.Number, .. y.MiddleSuffix], "endRange"));
+        }
+
+        result.AddRange(As(x.OuterSuffix, "shared"));
         return result;
     }
+
+    /// <summary>The parts of one end of a range: the outer affixes (the unit), the middle ones and the number between them.</summary>
+    private readonly record struct Sides(List<Part> OuterPrefix, List<Part> MiddlePrefix, List<Part> Number, List<Part> MiddleSuffix, List<Part> OuterSuffix);
 
     private static void AddLiteral(List<Part> parts, string? text)
     {
@@ -587,7 +633,7 @@ internal sealed class NumberFormatter
             "de" => longForm
                 ? [(0, null, null), (3, " Tausend", null), (6, " Millionen", " Million"), (9, " Milliarden", " Milliarde"), (12, " Billionen", " Billion")]
                 : [(0, null, null), (6, " Mio.", null), (9, " Mrd.", null), (12, " Bio.", null)],
-            "ja" or "zh" => [(0, null, null), (4, "万", null), (8, Language == "ja" ? "億" : "亿", null), (12, "兆", null)],
+            "ja" or "zh" => [(0, null, null), (4, "万", null), (8, DataKey == "ja" ? "億" : "亿", null), (12, "兆", null)],
             "zh-Hant" => [(0, null, null), (4, "萬", null), (8, "億", null), (12, "兆", null)],
             "ko" => [(0, null, null), (3, "천", null), (4, "만", null), (8, "억", null), (12, "조", null)],
             "en-IN" => longForm
@@ -636,7 +682,7 @@ internal sealed class NumberFormatter
         }
 
         // CLDR's symbol of the US dollar in Korean and Chinese (#1604); .NET knows a currency's symbol only in its own region.
-        if (code == "USD" && Language is "ko" or "zh")
+        if (code == "USD" && DataKey is "ko" or "zh" or "zh-Hant")
         {
             return "US$";
         }

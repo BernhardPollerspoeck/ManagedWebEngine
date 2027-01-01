@@ -60,6 +60,12 @@ public sealed class NumberFormatTests
               var legacy = Intl.NumberFormat.call(Object.create(Intl.NumberFormat.prototype), locale);
               console.log(legacy instanceof Intl.NumberFormat, legacy.resolvedOptions().locale, legacy.format(1.5) === new Intl.NumberFormat(locale).format(1.5));
               console.log(Object.prototype.toString.call(new Intl.NumberFormat(locale)));
+              // DefinePropertyOrThrow: the fallback symbol is not configurable, a second call on the same object throws.
+              var target = Object.create(Intl.NumberFormat.prototype);
+              Intl.NumberFormat.call(target, locale);
+              try { Intl.NumberFormat.call(target, locale); } catch (e) { console.log(e.name); }
+              // A BigInt beyond the double's range keeps its digits.
+              console.log(new Intl.NumberFormat(locale, { useGrouping: false }).format(10n ** 400n).length);
             });
             """);
         Assert.Equal("""
@@ -69,18 +75,24 @@ public sealed class NumberFormatTests
             0 3
             true de-AT true
             [object Intl.NumberFormat]
+            TypeError
+            401
             en-US
             TypeError
             RangeError
             0 3
             true en-US true
             [object Intl.NumberFormat]
+            TypeError
+            401
             ja-JP
             TypeError
             RangeError
             0 3
             true ja-JP true
             [object Intl.NumberFormat]
+            TypeError
+            401
             """.ReplaceLineEndings("\n"), output);
     }
 
@@ -142,6 +154,12 @@ public sealed class NumberFormatTests
             console.log(new Intl.NumberFormat('en-US', { style: 'percent' }).formatRange(0.1, 0.25));
             // CLDR's approximately signs and the Japanese range separator (#1604).
             console.log(eur.formatRange(2.9, 3.1), new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 }).formatRange(2.9, 3.1), new Intl.NumberFormat('ja-JP').formatRange(3, 5));
+            // The unit is shared on its own, a one-character sign repeats (ICU): -10 – -5°C, not -10–5°C.
+            var celsius = new Intl.NumberFormat('en-US', { style: 'unit', unit: 'celsius', unitDisplay: 'narrow' });
+            var km = function (options) { return new Intl.NumberFormat('en-US', Object.assign({ style: 'unit', unit: 'kilometer' }, options)); };
+            console.log(celsius.formatRange(-10, -5), '|', km({ signDisplay: 'always' }).formatRange(3, 5), '|', km({ unitDisplay: 'narrow' }).formatRange(3, 5), '|', km({}).formatRange(-3, 5));
+            console.log(parts(celsius.formatRangeToParts(-10, -5)));
+            console.log(new Intl.NumberFormat('de-AT', { style: 'unit', unit: 'hour', unitDisplay: 'long' }).formatRange(1, 3));
             try { usd.formatRange(NaN, 1); } catch (e) { console.log(e.name); }
             try { usd.formatRange(1); } catch (e) { console.log(e.name); }
             """);
@@ -153,6 +171,9 @@ public sealed class NumberFormatTests
             € 3–5 1 234,5–5 678
             10% – 25%
             ≈€ 3 約3 3～5
+            -10 – -5°C | +3 – +5 km | 3–5km | -3 – 5 km
+            minusSign:-:startRange|integer:10:startRange|literal: – :shared|minusSign:-:endRange|integer:5:endRange|unit:°C:shared
+            1 Stunde – 3 Stunden
             RangeError
             TypeError
             """.ReplaceLineEndings("\n"), output);

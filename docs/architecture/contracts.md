@@ -4384,12 +4384,12 @@ globalization and the specification's own rules (37 tests; the 69th, `proto-from
 |---|---|---|
 | Option order (SetNumberFormatUnitOptions) | 2 | `currency` is checked for its form and then for being there before `currencyDisplay` is read, `unit` likewise before `unitDisplay`: `{ style: 'currency', unit: 'test' }` is a TypeError, `{ style: 'unit', currency: 'test' }` a RangeError. |
 | Currency digits outside the standard notation | 1 | The currency's minor units are the default only in the standard notation; otherwise 0 to 3 as for decimals (compact: 0 to 0 by the rounding priority). |
-| Legacy construction (normative optional ChainNumberFormat, UnwrapNumberFormat) | 3 | `Intl.NumberFormat.call(o)` on an object that inherits from NumberFormat keeps the new object under %Intl%.[[FallbackSymbol]] (`Symbol("IntlLegacyConstructedSymbol")`, not writable, enumerable or configurable) and returns `o`; `format` and `resolvedOptions` unwrap it. |
+| Legacy construction (normative optional ChainNumberFormat, UnwrapNumberFormat) | 3 | `Intl.NumberFormat.call(o)` on an object that inherits from %Intl.NumberFormat% keeps the new object under %Intl%.[[FallbackSymbol]] (`Symbol("IntlLegacyConstructedSymbol")`, not writable, enumerable or configurable; DefinePropertyOrThrow, so a second call on the same object is a TypeError) and returns `o`; `format` and `resolvedOptions` unwrap it. |
 | `Symbol.toStringTag` | 2 | `"Intl.NumberFormat"`, configurable. |
 | signDisplay with NaN | 8 | `exceptZero` gives NaN no sign, `always` a plus sign. |
 | Rounding increment | 3 | On the exact decimal digits (BigInteger), not on the double: 1.15 with increment 10 at two digits is 1.20. |
 | Numbering systems | 1 | All 78 simple-digit systems of ECMA-402's table (adlm … wcho; hanidec as before). |
-| formatRange, formatRangeToParts | 17 | PartitionNumberRangePattern: TypeError for an undefined end, RangeError for NaN, BigInt and exact decimal strings; the same text both times is `~` (approximatelySign) before it; the affixes (sign, currency, percent, unit) are shared when both ends have the same ones and they are longer than one character (ICU's heuristic: `$3 – $5`, `+$2.90–3.10`), the separator `–` (pt: ` - `) gets spaces when an affix repeats; `source` is `startRange`, `endRange` or `shared`. |
+| formatRange, formatRangeToParts | 17 | PartitionNumberRangePattern: TypeError for an undefined end, RangeError for NaN, BigInt and exact decimal strings; the same text both times is the approximately sign before it; otherwise ICU's collapse heuristic with its two modifiers: the outer one (the unit and the space beside it) is shared when both ends have the same, the middle one (sign, currency, percent, the accounting parentheses) only then and when it is the same and longer than one character (`$3 – $5`, `+$2.90–3.10`, `3–5km`, `-10 – -5°C`, `-3 – 5 km`); the separator gets spaces when a modifier repeats; `source` is `startRange`, `endRange` or `shared`. A BigInt or decimal string beyond the double's range keeps its digits (not `∞`). |
 
 Solved with own small CLDR tables, as decided in the ticket's thread on 01.01.2027 (31 tests; .NET's `NumberFormatInfo`
 has none of this data, except the NaN of zh-TW):
@@ -4402,12 +4402,12 @@ has none of this data, except the NaN of zh-TW):
 | NaN in zh-TW | 6 | Not a table: .NET lists Traditional Chinese only as `zh-Hant-TW`, so `zh-TW` fell back to `zh`. The locale lookup (`IntlLocales.BestAvailable`) now takes a language and region that .NET lists only with a script as it is (zh-TW, zh-CN, sr-RS); its culture has `非數值`. |
 
 Also from CLDR: the approximately sign (`≈` in de, `約` in ja, `~` otherwise) and the range separator (`～` in ja, ` - ` in
-pt, `–` otherwise). The tables key on `zh-Hant` for a Hant script or Taiwan, Hong Kong and Macao, `en-IN`, or the
-language. The notice is in THIRD-PARTY-NOTICES (Unicode CLDR, Unicode-3.0). Full CLDR data is not in the engine (its own
+pt, `–` otherwise). Every own table of the formatter (units, compact notation, accounting, `US$`, approximately sign,
+range separator) keys on `NumberFormatter.DataKey`: `zh-Hant` for the Hant script, or Taiwan, Hong Kong and Macao without
+a script (`zh-Hans-HK` stays `zh`), `en-IN`, or the language. The notice is in THIRD-PARTY-NOTICES (Unicode CLDR, Unicode-3.0). Full CLDR data is not in the engine (its own
 ticket if needed).
 
 test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1361 of 3395** passed (was 1293), NumberFormat 250 of
 251 (was 182; the one left is skipped as cross-realm), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt`,
 `built-ins/String/prototype`, `built-ins/Date/prototype` and `built-ins/Array/prototype/toLocaleString` of the own engine
-unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT,
-en-US, ja-JP).
+unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT, en-US and ja-JP, and the own tables' ko-KR, zh-TW and en-IN).
