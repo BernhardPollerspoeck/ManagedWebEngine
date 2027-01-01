@@ -201,7 +201,7 @@ reset its memory. The gate of the nightly run is as exposed to these kills on `m
 ## Style through a builder, cascade without sorting (#1618)
 
 Measured on 2027-01-01 in the agent container (8 logical cores): `main` at `09ea03281` against the ticket branch of #1618 at
-`5f8abc858`, one run each of `tests/run-benchmarks.sh <folder> --filter '*PipelineBenchmarks.Style*' '*DomChangeBenchmarks*'`
+`9bedce442`, one run each of `tests/run-benchmarks.sh <folder> --filter '*PipelineBenchmarks.Style*' '*DomChangeBenchmarks*'`
 (the short job), nothing else running. One run each: read the times as a direction; the allocations hardly vary between runs.
 
 What changed: `StyleComputer` collects an element's values in a mutable `StyleBuilder` (one property per init property of
@@ -209,35 +209,57 @@ What changed: `StyleComputer` collects an element's values in a mutable `StyleBu
 more at the end of `Compute`; the custom properties go in before that one record is built. The cascade finds the winner
 per property in one pass, by the highest cascade key (origin and importance, context, style attribute, layer, specificity,
 order, place in the block), instead of a sorted list of tuples per element and again per pseudo-element; the cascaded values,
-their keys, the flow-relative mapping and the matched rules sit in dictionaries and a list reused per thread.
-`RuleSet.Match` fills that list without LINQ (a rule sits in one bucket; only a class named twice is looked up once).
-`Equals` of two `ComputedStyle` records already stops at the first different property (the compiler's record equality).
+their keys, the flow-relative mapping, the matched rules and the text of the presentational hints sit in buffers reused per
+thread. `RuleSet.Match` fills that list without LINQ (a rule sits in one bucket; only a class named twice is looked up once).
+`Equals` of two `ComputedStyle` records stops at the first different property (the compiler's record equality); it had
+allocated 336 bytes per comparison because `GridTrackList.Equals` compared the two `auto` track lists item by item with
+LINQ even when they were the same object, and now returns at once for the same object.
 
 `PipelineBenchmarks.Style`, the full cascade of a page:
 
 | Page | main: mean | main: allocated | #1618: mean | #1618: allocated | Allocated, #1618 / main |
 |---|---:|---:|---:|---:|---:|
-| generated/table-2000-rows | 167.8 ms | 319.0 MB | 83.6 ms | 41.9 MB | 0.13 |
-| generated/paragraphs-10000 | 170.6 ms | 283.5 MB | 129.6 ms | 84.8 MB | 0.30 |
-| generated/rules-5000 | 11.4 ms | 10.0 MB | 8.6 ms | 4.3 MB | 0.43 |
-| generated/deep-nesting-200 | 2.4 ms | 2.9 MB | 1.0 ms | 0.75 MB | 0.26 |
-| scroll/fixed-height-table | 7.2 ms | 5.1 MB | 1.4 ms | 0.94 MB | 0.19 |
-| basics/article | 0.61 ms | 0.44 MB | 0.24 ms | 0.19 MB | 0.43 |
-| All 142 pages, sum | 435.6 ms | 706 MB | 265.3 ms | 165 MB | 0.23 |
+| generated/table-2000-rows | 167.8 ms | 319.0 MB | 65.5 ms | 17.9 MB | 0.06 |
+| generated/paragraphs-10000 | 170.6 ms | 283.5 MB | 123.3 ms | 51.5 MB | 0.18 |
+| generated/deep-nesting-200 | 2.4 ms | 2.9 MB | 1.1 ms | 0.48 MB | 0.16 |
+| scroll/fixed-height-table | 7.2 ms | 5.1 MB | 1.3 ms | 0.55 MB | 0.11 |
+| generated/rules-5000 | 11.4 ms | 10.0 MB | 9.2 ms | 3.6 MB | 0.36 |
+| basics/article | 0.61 ms | 0.44 MB | 0.23 ms | 0.16 MB | 0.37 |
+| All 142 pages, sum | 435.6 ms | 706 MB | 238.0 ms | 101 MB | 0.14 |
 
-The median page allocates 0.44 of before and takes 0.62 of the time. On small pages a fixed part that is no per-element cost
-weighs more (the rule set and the parsed sheets of the benchmark's style update); the large generated pages show the cost per
-element: 2,000 table rows from 319 to 42 MB, 10,000 paragraphs from 29 KB to 8.7 KB per paragraph.
+Per restyled element, on the pages with many elements: 10,000 paragraphs (30,000 elements: p, b, i) from 9.7 KB to 1.8 KB,
+2,000 table rows (10,000 elements: a row and its four cells) from about 33 KB to 1.8 KB. The median page allocates 0.38 of before and
+takes 0.56 of the time: on a small page the fixed part of a style update weighs more than its few elements (the benchmark's
+style update builds the rule set of the user-agent and author sheets again); `rules-5000` is mostly that rule set.
+
+What one restyled element allocates now, measured with `GC.GetAllocatedBytesForCurrentThread` around the steps of
+`AngleSharpStyleEngine.Compute` (a page of 3,000 paragraphs with b and i, user-agent sheet only, Debug build, about 1.9 KB
+in all):
+
+| Part | Bytes per element |
+|---|---:|
+| The `ComputedStyle` record itself (about 200 properties) | 1,400 |
+| Matching the rules (`SelectorMatcher`, the user-agent rules) | 224 |
+| The rest of `StyleComputer.Compute` (lengths, lists of single values) | about 170 |
+| `ElementStyle` | 72 |
+| `VarSubstitution.Substitute` | 32 |
+| Cascade, presentational hints, pseudo-element checks, comparison with the old style | 0 |
+
+Before the rework of this ticket, the same page took 3.3 KB per element after the builder: the matcher's `foreach` over the
+compounds' list interface (an enumerator per compound tested, 550 bytes), the comparison with the old style (336 bytes, see
+above), the specificity computed per declaration with enumerators (106 bytes), a `StringBuilder` of the presentational hints
+(104 bytes), closures of the pseudo-element checks and an empty dictionary for a missing keyframe overlay. The record is the
+floor as long as its public form stays (#1618 keeps it; grouped fields would be a change of the contract).
 
 `DomChangeBenchmarks` (the page of "Micro-benchmarks" above):
 
 | Change | main: mean | main: allocated | #1618: mean | #1618: allocated |
 |---|---:|---:|---:|---:|
-| Typing | 6.1 ms | 0.51 MB | 2.8 ms | 0.51 MB |
-| ListInsert | 188.7 ms | 163.1 MB | 147.5 ms | 116.8 MB |
-| ClassToggle | 148.5 ms | 29.5 MB | 156.1 ms | 7.9 MB |
+| Typing | 6.1 ms | 0.51 MB | 6.8 ms | 0.51 MB |
+| ListInsert | 188.7 ms | 163.1 MB | 170.0 ms | 111.0 MB |
+| ClassToggle | 148.5 ms | 29.5 MB | 118.1 ms | 5.3 MB |
 
-ClassToggle restyles the 2000 list items: its allocation falls to a quarter, its time stays (the style update is not the
+ClassToggle restyles the 2000 list items: its allocation falls to 0.18, its time by a fifth (the style update is not the
 larger part of it). Typing restyles nothing. ListInsert's allocation is mostly layout (the 1000 items after the insert).
 
 ## Measure again

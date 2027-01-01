@@ -984,15 +984,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         }
     }
 
-    // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
-    // The winning declaration per property is the one with the highest cascade key. Presentational hints are author declarations
-    // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
-    // The cascade keys of the winners decide between a flow-relative property and the physical property it maps to once the
-    // element's writing-mode is known (CSS Logical Properties 1, §4; #1294).
     /// <summary>
-    /// The winning declaration per property in one pass over the declarations (#1618), without sorting them: its cascade key
-    /// into <paramref name="keys"/>, its value into <paramref name="values"/> and its place (the index in
-    /// <paramref name="matched"/> and in its block) into <paramref name="sources"/>.
+    /// The winning declaration per property (CSS Cascade 5, 6.1), in one pass over the declarations without sorting them
+    /// (#1618): the one with the highest <see cref="CascadeKey"/>. Presentational hints are author declarations with specificity
+    /// 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them. The winner's key goes into
+    /// <paramref name="keys"/> (it decides between a flow-relative property and the physical one it maps to once the
+    /// writing-mode is known, CSS Logical Properties 1, §4; #1294), its value into <paramref name="values"/> and its place (the
+    /// index in <paramref name="matched"/> and in its block) into <paramref name="sources"/>.
     /// </summary>
     private static void CascadeWinners(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute,
         Dictionary<PropertyId, CascadeKey> keys, Dictionary<PropertyId, CssValue>? values, Dictionary<PropertyId, (int Source, int Index)>? sources)
