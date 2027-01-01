@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using static ManagedWebEngine.Script.IL.IntlLocales;
 using static ManagedWebEngine.Script.IL.Operations;
 
@@ -102,14 +103,14 @@ internal sealed partial class Realm
         _ => Operations.ToString(value),
     };
 
+    /// <param name="chain">For a call without new: what it returns, from the this value and the new object (ECMA-402's ChainNumberFormat).</param>
     private JsObject IntlConstructor(JsObject intl, string name, int length, bool callable, Func<object[], JsObject, object> create,
-        Func<object, JsFunction, object, object>? chain = null)
+        Func<object, object, object>? chain = null)
     {
         var prototype = new JsObject(ObjectPrototype);
-        NativeFunction constructor = null!;
-        constructor = new NativeFunction(this, name, length,
+        var constructor = new NativeFunction(this, name, length,
             (t, a) => !callable ? throw TypeError($"Constructor Intl.{name} requires 'new'")
-                : chain is null ? create(a, prototype) : chain(t, constructor, create(a, prototype)),
+                : chain is null ? create(a, prototype) : chain(t, create(a, prototype)),
             (a, nt) => create(a, PrototypeFrom(nt, prototype)));
         constructor.DefineOwn("prototype", new PropertySlot(prototype, PropertyFlags.None));
         prototype.DefineOwn("constructor", new PropertySlot(constructor, PropertyFlags.Writable | PropertyFlags.Configurable));
@@ -300,17 +301,36 @@ internal sealed partial class Realm
 
     private void SetUpNumberFormat(JsObject intl)
     {
-        var p = _numberFormatPrototype = IntlConstructor(intl, "NumberFormat", 0, true, (a, proto) => CreateNumberFormat(A(a, 0), A(a, 1), proto));
+        var p = _numberFormatPrototype = IntlConstructor(intl, "NumberFormat", 0, true, (a, proto) => CreateNumberFormat(A(a, 0), A(a, 1), proto),
+            (t, numberFormat) =>
+            {
+                // ChainNumberFormat (ECMA-402 normative optional 15.1.1): a call on an object that inherits from NumberFormat keeps the
+                // new object under the fallback symbol and returns the object.
+                if (t is JsObject o && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
+                {
+                    // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
+                    if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(numberFormat, PropertyFlags.None)))
+                    {
+                        throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
+                    }
+
+                    return o;
+                }
+
+                return numberFormat;
+            });
+        _numberFormatConstructor = Get(p, "constructor");
+        p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.NumberFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
-            var o = This(t, "NumberFormat", "format");
+            var o = UnwrapNumberFormat(t, "format");
             var f = (NumberFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => string.Concat(NumberParts(f, A(a, 0)).Select(part => part.Value)));
         });
         Method(p, "formatToParts", 1, (t, a) => PartsArray(NumberParts((NumberFormatter)This(t, "NumberFormat", "formatToParts").State, A(a, 0)), null));
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (NumberFormatter)This(t, "NumberFormat", "resolvedOptions").State;
+            var f = (NumberFormatter)UnwrapNumberFormat(t, "resolvedOptions").State;
             var significant = f.RoundingType is "significantDigits" or "morePrecision" or "lessPrecision";
             var fraction = f.RoundingType is "fractionDigits" or "morePrecision" or "lessPrecision";
             return ResolvedObject(("locale", f.Locale), ("numberingSystem", f.NumberingSystem), ("style", f.Style), ("currency", f.Currency),
@@ -324,7 +344,76 @@ internal sealed partial class Realm
                 ("roundingPriority", f.RoundingType is "morePrecision" or "lessPrecision" ? f.RoundingType : "auto"),
                 ("trailingZeroDisplay", f.TrailingZeroDisplay));
         });
+        Method(p, "formatRange", 2, (t, a) =>
+        {
+            var f = (NumberFormatter)This(t, "NumberFormat", "formatRange").State;
+            return string.Concat(NumberRangeParts(f, A(a, 0), A(a, 1)).Select(part => part.Value));
+        });
+        Method(p, "formatRangeToParts", 2, (t, a) =>
+            PartsArray(NumberRangeParts((NumberFormatter)This(t, "NumberFormat", "formatRangeToParts").State, A(a, 0), A(a, 1)), null));
     }
+
+    /// <summary>%Intl%.[[FallbackSymbol]]: where a NumberFormat or DateTimeFormat called on an object that inherits from it keeps itself.</summary>
+    private JsSymbol IntlFallbackSymbol => _intlFallbackSymbol ??= new JsSymbol("IntlLegacyConstructedSymbol");
+
+    private JsSymbol? _intlFallbackSymbol;
+
+    /// <summary>%Intl.NumberFormat%, whatever the page later puts into its prototype's constructor.</summary>
+    private object _numberFormatConstructor = null!;
+
+    /// <summary>UnwrapNumberFormat (ECMA-402 15.5.2): a NumberFormat, or the one an object inheriting from it keeps under the fallback symbol.</summary>
+    private IntlObject UnwrapNumberFormat(object thisValue, string method)
+    {
+        if (thisValue is not IntlObject { Kind: "NumberFormat" } && thisValue is JsObject o
+            && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
+        {
+            thisValue = Get(o, IntlFallbackSymbol);
+        }
+
+        return This(thisValue, "NumberFormat", method);
+    }
+
+    /// <summary>The parts of formatRange and formatRangeToParts (ECMA-402 15.5.6 and 15.5.7).</summary>
+    private List<Part> NumberRangeParts(NumberFormatter f, object start, object end)
+    {
+        if (start is Undefined || end is Undefined)
+        {
+            throw TypeError("start and end must be defined");
+        }
+
+        var x = ToPrimitive(start, "number");
+        var y = ToPrimitive(end, "number");
+        if ((x is not BigInteger && double.IsNaN(ToNumber(x))) || (y is not BigInteger && double.IsNaN(ToNumber(y))))
+        {
+            throw new JsThrow(MakeError("RangeError", "Invalid number range: NaN"));
+        }
+
+        // The ends of a range take the plural form "other" (CLDR's pluralRanges in the languages of the own tables: "1–3 Stunden");
+        // the same number at both ends is one number with its own plural form ("≈1 Stunde").
+        List<Part> startParts, endParts;
+        f.RangePlural = true;
+        try
+        {
+            (startParts, endParts) = (NumberParts(f, x), NumberParts(f, y));
+        }
+        finally
+        {
+            f.RangePlural = false;
+        }
+
+        if (string.Concat(startParts.Select(p => p.Value)) == string.Concat(endParts.Select(p => p.Value)))
+        {
+            startParts = endParts = NumberParts(f, x);
+        }
+
+        return f.RangeParts(startParts, endParts);
+    }
+
+    /// <summary>
+    /// The largest decimal exponent a string keeps its exact digits up to; beyond it the string is its Number (∞ or 0) as
+    /// before, so a short string such as "1e1500000000" cannot make the formatter write a billion digits.
+    /// </summary>
+    private const int MaxExactExponent = 1000;
 
     private static double ToIntlNumber(object value) => ToNumber(ToPrimitive(value, "number"));
 
@@ -335,11 +424,18 @@ internal sealed partial class Realm
     private static List<Part> NumberParts(NumberFormatter f, object value)
     {
         var primitive = ToPrimitive(value, "number");
-        var x = ToNumber(primitive);
-        f.ExactValue = primitive is string s && double.IsFinite(x) && f.Notation == "standard" && f.Style != "percent"
-            && DecimalLiteral().Match(s) is { Success: true } m
-            ? m.Groups[1].Value.ToUpperInvariant()
-            : null;
+        var x = primitive is BigInteger big ? (double)big : ToNumber(primitive);
+        var exact = f.Notation == "standard" && f.Style != "percent";
+        // The exact digits also of a value beyond the double's range (10n ** 400n, "1e400"): the formatter takes them, not ∞.
+        // A BigInt's digits are as many as the page already holds; a string's exponent is limited (MaxExactExponent).
+        f.ExactValue = primitive switch
+        {
+            BigInteger b when exact => BigInteger.Abs(b).ToString(CultureInfo.InvariantCulture),
+            string s when exact && DecimalLiteral().Match(s) is { Success: true } m
+                && (!m.Groups[2].Success || (int.TryParse(m.Groups[2].Value, CultureInfo.InvariantCulture, out var e) && Math.Abs(e) <= MaxExactExponent))
+                => m.Groups[1].Value.ToUpperInvariant(),
+            _ => null,
+        };
         try
         {
             return f.FormatToParts(x);
@@ -350,7 +446,7 @@ internal sealed partial class Realm
         }
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*[+-]?((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*[+-]?((?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?)\s*$")]
     private static partial System.Text.RegularExpressions.Regex DecimalLiteral();
 
     private JsArray PartsArray(List<Part> parts, string? unit)
@@ -395,10 +491,16 @@ internal sealed partial class Realm
         f.DataLocale = dataLocale;
         f.NumberingSystem = keywords["nu"] ?? NumberFormatter.DefaultNumberingSystem(dataLocale);
         f.Style = GetString(options, "style", ["decimal", "percent", "currency", "unit"], "decimal")!;
+        // SetNumberFormatUnitOptions: each of currency and unit is checked for its form, then for being there, before the next option is read.
         var currency = GetString(options, "currency", null, null);
         if (currency is not null && !(currency.Length == 3 && currency.All(char.IsAsciiLetter)))
         {
             throw new JsThrow(MakeError("RangeError", "Invalid currency code : " + currency));
+        }
+
+        if (f.Style == "currency")
+        {
+            f.Currency = currency?.ToUpperInvariant() ?? throw TypeError("Currency code is required with currency style.");
         }
 
         f.CurrencyDisplay = GetString(options, "currencyDisplay", ["code", "symbol", "narrowSymbol", "name"], "symbol")!;
@@ -409,22 +511,17 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("RangeError", "Invalid unit argument for Intl.NumberFormat() '" + unit + "'"));
         }
 
-        f.UnitDisplay = GetString(options, "unitDisplay", ["short", "narrow", "long"], "short")!;
-        if (f.Style == "currency")
-        {
-            f.Currency = currency?.ToUpperInvariant() ?? throw TypeError("Currency code is required with currency style.");
-        }
-
         if (f.Style == "unit")
         {
             f.Unit = unit ?? throw TypeError("Unit is required with unit style.");
         }
 
+        f.UnitDisplay = GetString(options, "unitDisplay", ["short", "narrow", "long"], "short")!;
+
         f.Notation = GetString(options, "notation", ["standard", "scientific", "engineering", "compact"], "standard")!;
         var (minFracDefault, maxFracDefault) = f.Style switch
         {
             "currency" when f.Notation == "standard" => (NumberFormatter.CurrencyDigits(f.Currency!), NumberFormatter.CurrencyDigits(f.Currency!)),
-            "currency" => (0, 0),
             "percent" => (0, 0),
             _ => (0, 3),
         };
@@ -545,48 +642,31 @@ internal sealed partial class Realm
 
     // ----- DateTimeFormat -----
 
-    /// <summary>%Intl%.[[FallbackSymbol]] of the legacy constructor behaviour (ECMA-402 9.1).</summary>
-    private static readonly JsSymbol FallbackSymbol = new("IntlLegacyConstructedSymbol");
-
     private void SetUpDateTimeFormat(JsObject intl)
     {
-        // ChainDateTimeFormat (ECMA-402 11.1.1, normative optional): called as a function on an object that inherits from
-        // Intl.DateTimeFormat.prototype, the new format goes onto that object under %Intl%.[[FallbackSymbol]].
         var p = _dateTimeFormatPrototype = IntlConstructor(intl, "DateTimeFormat", 0, true, (a, proto) => CreateDateTimeFormat(A(a, 0), A(a, 1), "any", "date", proto),
-            (t, constructor, created) =>
+            (t, dateTimeFormat) =>
             {
-                if (t is not JsObject target || !Operations.OrdinaryHasInstance(constructor, t))
+                // ChainDateTimeFormat (ECMA-402 normative optional 11.1.1): a call on an object that inherits from DateTimeFormat keeps
+                // the new object under the fallback symbol and returns the object.
+                if (t is JsObject o && Operations.OrdinaryHasInstance(_dateTimeFormatConstructor, o))
                 {
-                    return created;
-                }
-
-                if (!target.DefineOwnProperty(FallbackSymbol, new PropertyDescriptor
+                    // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
+                    if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(dateTimeFormat, PropertyFlags.None)))
                     {
-                        Value = created, HasValue = true, Writable = false, Enumerable = false, Configurable = false,
-                    }))
-                {
-                    throw TypeError("Cannot define the legacy constructed symbol");
+                        throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
+                    }
+
+                    return o;
                 }
 
-                return t;
+                return dateTimeFormat;
             });
+        _dateTimeFormatConstructor = Get(p, "constructor");
         p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.DateTimeFormat", PropertyFlags.Configurable));
-        var constructorFunction = (JsFunction)p.Get("constructor", p);
-        IntlObject Unwrap(object t, string method)
-        {
-            // UnwrapDateTimeFormat (11.5.6), only in the format getter and resolvedOptions: an object made by ChainDateTimeFormat
-            // has its format under the fallback symbol.
-            if (t is not IntlObject { Kind: "DateTimeFormat" } && t is JsObject o && Operations.OrdinaryHasInstance(constructorFunction, t))
-            {
-                t = o.Get(FallbackSymbol, o);
-            }
-
-            return This(t, "DateTimeFormat", method);
-        }
-
         Accessor(p, "format", t =>
         {
-            var o = Unwrap(t, "format");
+            var o = UnwrapDateTimeFormat(t, "format");
             var f = (DateTimeFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => f.Format(DateArgument(A(a, 0))));
         });
@@ -605,7 +685,7 @@ internal sealed partial class Realm
         });
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (DateTimeFormatter)Unwrap(t, "resolvedOptions").State;
+            var f = (DateTimeFormatter)UnwrapDateTimeFormat(t, "resolvedOptions").State;
             var hasHour = f.Hour is not null || f.TimeStyle is not null;
             var cycle = hasHour ? f.HourCycle ?? f.DefaultHourCycle() : null;
             return ResolvedObject(("locale", f.Locale), ("calendar", f.Calendar), ("numberingSystem", f.NumberingSystem), ("timeZone", f.TimeZoneId),
@@ -613,6 +693,24 @@ internal sealed partial class Realm
                 ("month", f.Month), ("day", f.Day), ("dayPeriod", f.DayPeriod), ("hour", f.Hour), ("minute", f.Minute), ("second", f.Second),
                 ("fractionalSecondDigits", f.FractionalSecondDigits), ("timeZoneName", f.TimeZoneName), ("dateStyle", f.DateStyle), ("timeStyle", f.TimeStyle));
         });
+    }
+
+    /// <summary>%Intl.DateTimeFormat%, whatever the page later puts into its prototype's constructor.</summary>
+    private object _dateTimeFormatConstructor = null!;
+
+    /// <summary>
+    /// UnwrapDateTimeFormat (ECMA-402 11.5.6), only in the format getter and resolvedOptions: a DateTimeFormat, or the one an
+    /// object inheriting from it keeps under the fallback symbol.
+    /// </summary>
+    private IntlObject UnwrapDateTimeFormat(object thisValue, string method)
+    {
+        if (thisValue is not IntlObject { Kind: "DateTimeFormat" } && thisValue is JsObject o
+            && Operations.OrdinaryHasInstance(_dateTimeFormatConstructor, o))
+        {
+            thisValue = Get(o, IntlFallbackSymbol);
+        }
+
+        return This(thisValue, "DateTimeFormat", method);
     }
 
     private double DateArgument(object value)

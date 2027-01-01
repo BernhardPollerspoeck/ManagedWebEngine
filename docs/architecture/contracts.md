@@ -3464,7 +3464,7 @@ files exist. `TimeZoneInfo` covers the years 1 to 9999, after them a zone keeps 
 name as given (in the data's spelling, no canonicalisation); `equals` treats UTC's aliases as one zone and, with
 `tzdata.zi`, a link as its zone; without it (Windows) only the name decides, since `TimeZoneInfo` maps different IANA
 zones to one Windows zone. Intl keeps its own canonicalising lookup otherwise (`Intl.DateTimeFormat` keeps UTC's
-aliases as given since #1605, 9.150). The ISO 8601 calendar only: test262's
+aliases as given since #1605, 9.151). The ISO 8601 calendar only: test262's
 `built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own engine.
 test262: `Temporal` and `canonical-tz` are off the own engine's skip list (`RunsAnyway` is gone); `built-ins/Temporal`
 passes 4626 of 4626, the own engine's run 46039 of 46784, intl402 1094 of 3207 (its Temporal tests fail on the
@@ -4374,16 +4374,54 @@ features pass, among them the two of `Temporal/Duration/prototype/toLocaleString
 | tests | — | Core `MediaCaptureTests` (a track only when allowed, none when not or with `systemAudio: 'exclude'`, the end with the share), the capture contract with the test tone (GStreamer `audiotestsrc`, and through the process), the grant through the media process, `PipeWireAudioRouterTests` over a pw-dump graph (also whether PipeWire handles the sound), the option in `ScreenCaptureDialogTests` and `screen-capture-dialog.png`, the question after the portal with its answers and `system-audio-question.png`, the selection's sound from the own dialog or the question, "Bildschirm und Ton werden geteilt" in `capture-indicator.png` | the ticket |
 | — | — | not in #1516: the sound of one window or program, Windows, echo cancellation in the microphone path; PulseAudio without PipeWire offers no option (the engine's own sound cannot be left out there; decided in the ticket's thread on 29.12.2026: the option is missing there, no warning) | the ticket |
 
-### 9.150 Script.IL: Intl.DateTimeFormat in test262 intl402 (#1605)
+### 9.150 Script.IL: Intl.NumberFormat completed (#1604)
+
+The 69 failures of `intl402/NumberFormat` before this ticket (182 of 251 passed), grouped by cause. Solved with .NET
+globalization and the specification's own rules (37 tests; the 69th, `proto-from-ctor-realm.js`, stays skipped as
+`cross-realm`):
+
+| Group | Tests | What it has now |
+|---|---|---|
+| Option order (SetNumberFormatUnitOptions) | 2 | `currency` is checked for its form and then for being there before `currencyDisplay` is read, `unit` likewise before `unitDisplay`: `{ style: 'currency', unit: 'test' }` is a TypeError, `{ style: 'unit', currency: 'test' }` a RangeError. |
+| Currency digits outside the standard notation | 1 | The currency's minor units are the default only in the standard notation; otherwise 0 to 3 as for decimals (compact: 0 to 0 by the rounding priority). |
+| Legacy construction (normative optional ChainNumberFormat, UnwrapNumberFormat) | 3 | `Intl.NumberFormat.call(o)` on an object that inherits from %Intl.NumberFormat% keeps the new object under %Intl%.[[FallbackSymbol]] (`Symbol("IntlLegacyConstructedSymbol")`, not writable, enumerable or configurable; DefinePropertyOrThrow, so a second call on the same object is a TypeError) and returns `o`; `format` and `resolvedOptions` unwrap it. |
+| `Symbol.toStringTag` | 2 | `"Intl.NumberFormat"`, configurable. |
+| signDisplay with NaN | 8 | `exceptZero` gives NaN no sign, `always` a plus sign. |
+| Rounding increment | 3 | On the exact decimal digits (BigInteger), not on the double: 1.15 with increment 10 at two digits is 1.20. |
+| Numbering systems | 1 | All 78 simple-digit systems of ECMA-402's table (adlm … wcho; hanidec as before). |
+| formatRange, formatRangeToParts | 17 | PartitionNumberRangePattern: TypeError for an undefined end, RangeError for NaN, BigInt and exact decimal strings; the same text both times is the approximately sign before it; otherwise ICU's collapse heuristic with its two modifiers: the outer one (the unit or the currency's long name, and the space beside it) is shared when both ends have the same unit, both ends in the plural form other (CLDR pluralRanges: `1–3 Stunden`, `1–3 US dollars`; the same number at both ends keeps its own, `≈1 Stunde`), the middle one (sign, currency symbol, percent, compact, the accounting parentheses) only then and when it is the same and longer than one character (`$3 – $5`, `+$2.90–3.10`, `3–5km`, `-10 – -5°C`, `-3 – 5 km`, `3K – 5K`, `3–5 Mio.`); the separator gets spaces when a modifier repeats; `source` is `startRange`, `endRange` or `shared`. A BigInt beyond the double's range keeps its digits (not `∞`), a decimal string up to the exponent 1000 (`MaxExactExponent`; beyond it the string is its Number, `∞` or 0, as before, so `'1e1500000000'` writes no billion digits). The singular of the unit names follows the shown, rounded value (`1 Stunde` for 1.2 without fraction digits). |
+
+Solved with own small CLDR tables, as decided in the ticket's thread on 01.01.2027 (31 tests; .NET's `NumberFormatInfo`
+has none of this data, except the NaN of zh-TW):
+
+| Group | Tests | What it has now |
+|---|---|---|
+| Accounting currency format and `US$` in ja-JP, ko-KR, zh-TW | 12 | The accounting pattern `(…)` in en, ja, ko and zh (de and others keep the minus sign, as CLDR); `US$` for the US dollar in ko and zh. |
+| Unit names and patterns in de-DE, ja-JP, ko-KR, zh-TW | 8 | `LocalUnits` (`IntlNumberFormat.cs`): CLDR's short, narrow and long patterns of kilometer-per-hour, kilometer, meter, kilogram, hour, minute and second in de, ja, ko and zh-Hant (long one and other for de); the text around `{0}` is the `unit` part, its edge spaces `literal`, a text before the number goes before the sign (`時速 -987 キロメートル`). Other locales and units keep the English names. |
+| Compact notation in ko-KR, zh-TW, en-IN | 5 | The compact table has ko (천, 만, 억, 조), zh-Hant (萬, 億, 兆) and en-IN (K, L, Cr; long thousand, lakh, crore) beside en, de, ja and zh-Hans. |
+| NaN in zh-TW | 6 | Not a table: .NET lists Traditional Chinese only as `zh-Hant-TW`, so `zh-TW` fell back to `zh`. The locale lookup (`IntlLocales.BestAvailable`) now takes a language and region that .NET lists only with a script as it is (zh-TW, zh-CN, sr-RS); its culture has `非數值`. |
+
+Also from CLDR: the approximately sign (`≈` in de, `約` in ja, `~` otherwise) and the range separator (`～` in ja, ` - ` in
+pt, `–` otherwise). Every own table of the formatter (units, compact notation, accounting, `US$`, approximately sign,
+range separator) keys on `NumberFormatter.DataKey`: `zh-Hant` for the Hant script, or Taiwan, Hong Kong and Macao without
+a script (`zh-Hans-HK` stays `zh`), `en-IN`, or the language. The notice is in THIRD-PARTY-NOTICES (Unicode CLDR, Unicode-3.0). Full CLDR data is not in the engine (its own
+ticket if needed).
+
+test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1361 of 3395** passed (was 1293), NumberFormat 250 of
+251 (was 182; the one left is skipped as cross-realm), no test that passed before fails; `built-ins/Number`, `built-ins/BigInt`,
+`built-ins/String/prototype`, `built-ins/Date/prototype` and `built-ins/Array/prototype/toLocaleString` of the own engine
+unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT, en-US and ja-JP, and the own tables' ko-KR, zh-TW and en-IN).
+
+### 9.151 Script.IL: Intl.DateTimeFormat in test262 intl402 (#1605)
 
 test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **176 of 245** passed (was 153), cross-realm skipped; all of
-intl402 **1318 of 3395** (was 1293), no test that passed before fails. The failures before the ticket by cause, and what became of them:
+intl402 **1386 of 3395** (1361 with #1604's NumberFormat, 9.150), no test that passed before fails. The failures before the ticket by cause, and what became of them:
 
 | Group | Tests | Now |
 |---|---|---|
 | Time zone ids: UTC's links (`Etc/UCT`, `Etc/GMT`, any case) turned into `UTC` | 3 | pass: `resolvedOptions().timeZone` is the available name as given, in the data's case (`DateTimeFormatter.UtcNames`); only offsets are normalised |
 | Offset zones beyond ±14:00 (`+1412`, `+23`, `-2100`), which .NET's `TimeZoneInfo` refuses | 3 | pass: `DateTimeFormatter.ParseOffset` and `OffsetMinutes`, the format's own fixed offset (hours below 24) |
-| The legacy constructor (ChainDateTimeFormat; UnwrapDateTimeFormat in the `format` getter and `resolvedOptions` only, as the specification has it; `%Intl%.[[FallbackSymbol]]` "IntlLegacyConstructedSymbol") | 3 | pass |
+| The legacy constructor (ChainDateTimeFormat; UnwrapDateTimeFormat in the `format` getter and `resolvedOptions` only, as the specification has it; the realm's `%Intl%.[[FallbackSymbol]]` "IntlLegacyConstructedSymbol", shared with NumberFormat, 9.150) | 3 | pass |
 | `Symbol.toStringTag` "Intl.DateTimeFormat" | 2 | pass |
 | hc keyword with `hour12`: the tag's `hc` is dropped from `locale`; without `hour12` it stays, also without an hour | 1 | pass |
 | dateStyle `short` of en-US and de with a two-digit year (CLDR `M/d/yy`, `dd.MM.yy`; en-GB and en-CA keep four digits) | 1 | pass |

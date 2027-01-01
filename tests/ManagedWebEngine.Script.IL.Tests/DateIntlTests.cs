@@ -213,14 +213,17 @@ public sealed class DateIntlTests
             """.ReplaceLineEndings("\n"), output);
     }
 
-    /// <summary>A host whose local zone is UTC names it "UTC", as a format with timeZone 'UTC' does (#1605).</summary>
+    /// <summary>
+    /// A host whose local zone is UTC names it "UTC", as a format with timeZone 'UTC' does (#1605). The zone is Etc/UTC,
+    /// an own TimeZoneInfo object like a Linux host's local zone; FindSystemTimeZoneById("UTC") would be TimeZoneInfo.Utc itself.
+    /// </summary>
     [Fact]
     public void DateTimeFormatNamesTheLocalUtcZone()
     {
         var output = Run("""
             console.log(new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).format(0),
                 new Intl.DateTimeFormat('en-US', { timeZoneName: 'short', timeZone: 'Etc/UTC' }).format(0));
-            """);
+            """, "Etc/UTC");
         Assert.Equal("1/1/1970, UTC 1/1/1970, UTC", output);
     }
 

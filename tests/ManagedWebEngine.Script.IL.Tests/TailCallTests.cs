@@ -9,9 +9,15 @@ public sealed class TailCallTests
 {
     private readonly TestHost _host = new();
 
-    // Far below the 100000 calls of the scripts: a tail call that took a frame would stop at the limit.
+    // Far below the 100000 calls of the scripts: a tail call that took a frame would stop at the limit. No time limit: the
+    // scripts' 100000 calls (the for-in line's with a key list per call) ran past the default 5 s on a busy machine; the
+    // statement limit, a count of the realm's own, stops a runaway script instead, the same on every machine.
     private IScriptRealm Realm(IScriptDebugHost? debugger = null) => new ILScriptEngine().CreateRealm(
-        new ScriptRealmOptions("https://site.test/", _host) { Limits = new ScriptLimits { MaxRecursionDepth = 100 }, Debugger = debugger });
+        new ScriptRealmOptions("https://site.test/", _host)
+        {
+            Limits = new ScriptLimits { MaxRecursionDepth = 100, Timeout = null, MaxStatements = 1_000_000 },
+            Debugger = debugger,
+        });
 
     [Theory]
     [InlineData("return f(n - 1);")]
