@@ -798,6 +798,66 @@ public sealed class WindowApiTests
     [Theory]
     [InlineData("jint")]
     [InlineData("il")]
+    public async Task Cssom_changes_of_clones_media_lists_and_adopted_sheets_restyle_the_page(string engine)
+    {
+        // The causes of the four css/cssom reftests of #1606: a clone's style attribute, a style element's MediaList, the base
+        // URL of insertRule in a constructed sheet and adoptedStyleSheets with concat and push.
+        await using var session = await Session.OpenAsync("""
+            <div id="wrapper" style="display: none"><div id="target" style="color: red">x</div></div>
+            <style id="m" media="all">#m-target { color: rgb(255, 0, 0) }</style>
+            <div id="m-target">m</div><span>s</span><div id="host"></div>
+            <script>
+              const wrapper = document.getElementById('wrapper'), target = document.getElementById('target');
+              const host = document.getElementById('host');
+              target.style.color = 'green';
+              const clone = target.cloneNode(true);
+              clone.style.color = 'blue';
+              wrapper.appendChild(clone);
+              wrapper.style.display = '';
+              console.log('clone', getComputedStyle(target).color, getComputedStyle(clone).color, target.getAttribute('style'));
+
+              const mTarget = document.getElementById('m-target');
+              console.log('media before', getComputedStyle(mTarget).color);
+              document.styleSheets[0].media.mediaText = 'not all';
+              console.log('media after', document.styleSheets[0].media.mediaText, getComputedStyle(mTarget).color);
+
+              const base = new CSSStyleSheet();
+              base.insertRule(':root { background-image: url("../../images/green.png") }');
+              const before = document.adoptedStyleSheets;
+              console.log('adopted', before.length, before === document.adoptedStyleSheets);
+              document.adoptedStyleSheets.push(base);
+              console.log('pushed', document.adoptedStyleSheets.length, document.adoptedStyleSheets[0] === base);
+
+              const sheet = new CSSStyleSheet();
+              sheet.replaceSync('span { background-color: rgb(0, 128, 0) }');
+              document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+              const shadow = host.attachShadow({ mode: 'open' });
+              shadow.innerHTML = '<span>t</span>';
+              shadow.adoptedStyleSheets = shadow.adoptedStyleSheets.concat([sheet]);
+              console.log('concat', document.adoptedStyleSheets.length, shadow.adoptedStyleSheets.length,
+                getComputedStyle(document.querySelector('span')).backgroundColor,
+                getComputedStyle(shadow.firstChild).backgroundColor);
+              try { document.adoptedStyleSheets.push(document.styleSheets[0]); } catch (e) { console.log('own sheet', e.name); }
+              document.adoptedStyleSheets.length = 0;
+              console.log('emptied', document.adoptedStyleSheets.length, getComputedStyle(document.querySelector('span')).backgroundColor);
+            </script>
+            """, engine: engine);
+
+        var console = session.Console();
+
+        Assert.Contains("clone rgb(0, 128, 0) rgb(0, 0, 255) color: green;", console);
+        Assert.Contains("media before rgb(255, 0, 0)", console);
+        Assert.Contains("media after not all rgb(0, 0, 0)", console);
+        Assert.Contains("adopted 0 true", console);
+        Assert.Contains("pushed 1 true", console);
+        Assert.Contains("concat 2 1 rgb(0, 128, 0) rgb(0, 128, 0)", console);
+        Assert.Contains("own sheet NotAllowedError", console);
+        Assert.Contains("emptied 0 rgba(0, 0, 0, 0)", console);
+    }
+
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
     public async Task A_frame_message_to_its_parent_names_the_frame_as_source_and_the_reply_comes_from_the_parent(string engine)
     {
         await using var session = await Session.OpenAsync("""

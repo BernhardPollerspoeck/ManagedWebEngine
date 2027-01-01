@@ -110,8 +110,8 @@ public sealed class CssStyleSheet
     /// <summary>The script binding's wrapper of this sheet, as <see cref="EventTarget.ScriptWrapper"/>.</summary>
     public object? ScriptWrapper { get; set; }
 
-    /// <summary>The shadow roots that adopt this sheet.</summary>
-    internal List<ShadowRoot> Adopters { get; } = [];
+    /// <summary>The documents and shadow roots that adopt this sheet.</summary>
+    internal List<Node> Adopters { get; } = [];
 
     /// <summary>CSSOM <c>insertRule</c>: inserts one rule at <paramref name="index"/> and returns the index.</summary>
     public int InsertRule(string rule, int index) => CssRuleModel.Insert(_rules, rule, index, this, null, allowImports: !IsConstructed);
@@ -119,13 +119,20 @@ public sealed class CssStyleSheet
     /// <summary>CSSOM <c>deleteRule</c>.</summary>
     public void DeleteRule(int index) => CssRuleModel.Delete(_rules, index, this);
 
-    /// <summary>Bumps the version and marks the scope of the sheet dirty: its owner's tree, or every shadow root adopting it.</summary>
+    /// <summary>Bumps the version and marks the scope of the sheet dirty: its owner's tree, or every document and shadow root adopting it.</summary>
     public void Changed()
     {
         Version++;
-        foreach (var root in Adopters)
+        foreach (var adopter in Adopters)
         {
-            root.MarkStyleSheetsDirty();
+            if (adopter is ShadowRoot root)
+            {
+                root.MarkStyleSheetsDirty();
+            }
+            else
+            {
+                ((Document)adopter).MarkDocumentStyleSheetsDirty();
+            }
         }
 
         if (OwnerNode is { } owner)

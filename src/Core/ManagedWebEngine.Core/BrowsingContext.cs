@@ -183,6 +183,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
+            var start = sheets.Count;
             if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var text = element.TextContent ?? string.Empty;
@@ -217,6 +218,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 sheets.AddRange(ShadowSheets(document, root, "link " + url!.Href, token => LoadSheetAsync(url, document, element, 0, token)));
             }
 
+            ApplyMedia(element, sheets, start, document.Mode);
             CollectShadowSheets(document, root, element, sheets);
         }
     }
@@ -2827,7 +2829,9 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             var loaded = await task;
             _elementSheets.AddOrUpdate(element, new ElementSheets(text, loaded));
+            var start = sheets.Count;
             sheets.AddRange(loaded);
+            ApplyMedia(element, sheets, start, document.Mode);
         }
 
         return sheets;
@@ -3000,6 +3004,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
+            var start = sheets.Count;
             if (cssom is not null && own.Count > 0)
             {
                 if (!cssom.Disabled)
@@ -3011,6 +3016,17 @@ internal sealed partial class BrowsingContext : IDisposable
             else
             {
                 sheets.AddRange(own);
+            }
+
+            ApplyMedia(element, sheets, start, document.Mode);
+        }
+
+        // The adopted sheets (CSSOM adoptedStyleSheets, #1606) follow the sheets of the document tree.
+        foreach (var adopted in document.AdoptedStyleSheets)
+        {
+            if (!adopted.Disabled)
+            {
+                sheets.Add(CssomSheet(adopted, baseUrl, document.Mode));
             }
         }
 
@@ -3042,6 +3058,25 @@ internal sealed partial class BrowsingContext : IDisposable
         _elementSheets.AddOrUpdate(style, new ElementSheets(text, sheets));
         document.MarkDocumentStyleSheetsDirty();
         _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// The media attribute of a style or link element (#1606): its sheets from <paramref name="start"/> on apply only while its
+    /// media query list matches, as a media rule around their rules; none, empty or <c>all</c> leaves them as they are.
+    /// </summary>
+    private void ApplyMedia(Element element, List<StyleSheet> sheets, int start, DocumentMode mode)
+    {
+        if (start == sheets.Count || element.GetAttribute("media")?.Trim() is not { Length: > 0 } media
+            || media.Equals("all", StringComparison.OrdinalIgnoreCase)
+            || ParseSheet("@media " + media + " {}", sheets[start].BaseUrl, mode).Rules is not [MediaRule { Media: var queries }])
+        {
+            return;
+        }
+
+        for (var i = start; i < sheets.Count; i++)
+        {
+            sheets[i] = sheets[i] with { Rules = [new MediaRule(queries, sheets[i].Rules)] };
+        }
     }
 
     /// <summary>The parsed sheet of a CSSOM sheet's rules, cached on it per version.</summary>

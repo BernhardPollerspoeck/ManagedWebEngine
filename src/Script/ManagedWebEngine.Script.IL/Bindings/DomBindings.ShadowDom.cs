@@ -42,21 +42,6 @@ internal sealed partial class DomBindings
                 var root = This<ShadowRoot>(self);
                 ReplaceAll(root, Host.ParseFragment(NullToEmpty(value), root.Host));
             }),
-            new AttributeMember("adoptedStyleSheets", self =>
-            {
-                var array = new JsArray(Realm.ArrayPrototype);
-                array.Items.AddRange(This<ShadowRoot>(self).AdoptedStyleSheets.Select(Wrap));
-                return array;
-            }, (self, value) =>
-            {
-                var root = This<ShadowRoot>(self);
-                root.AdoptedStyleSheets = WebIdl.Sequence(value, item => item is HostObject { Target: CssStyleSheet sheet } wrapper && wrapper.Bindings == this
-                    ? sheet.IsConstructed
-                        ? sheet
-                        : throw DomError("NotAllowedError", "Failed to set the 'adoptedStyleSheets' property on 'ShadowRoot': Can't adopt non-constructed stylesheets.")
-                    : throw Operations.TypeError("Failed to set the 'adoptedStyleSheets' property on 'ShadowRoot': Failed to convert value to 'CSSStyleSheet'."),
-                    "Failed to set the 'adoptedStyleSheets' property on 'ShadowRoot'");
-            }),
         ]);
 
         _htmlInterfaceByLocalName[HtmlNames.Slot] = "HTMLSlotElement";
