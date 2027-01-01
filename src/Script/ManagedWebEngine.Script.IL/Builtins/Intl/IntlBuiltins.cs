@@ -305,7 +305,7 @@ internal sealed partial class Realm
             {
                 // ChainNumberFormat (ECMA-402 normative optional 15.1.1): a call on an object that inherits from NumberFormat keeps the
                 // new object under the fallback symbol and returns the object.
-                if (t is JsObject o && Operations.OrdinaryHasInstance(Get(_numberFormatPrototype, "constructor"), o))
+                if (t is JsObject o && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
                 {
                     o.DefineOwnKey(IntlFallbackSymbol, new PropertySlot(numberFormat, PropertyFlags.None));
                     return o;
@@ -313,6 +313,7 @@ internal sealed partial class Realm
 
                 return numberFormat;
             });
+        _numberFormatConstructor = Get(p, "constructor");
         p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.NumberFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
@@ -351,11 +352,14 @@ internal sealed partial class Realm
 
     private JsSymbol? _intlFallbackSymbol;
 
+    /// <summary>%Intl.NumberFormat%, whatever the page later puts into its prototype's constructor.</summary>
+    private object _numberFormatConstructor = null!;
+
     /// <summary>UnwrapNumberFormat (ECMA-402 15.5.2): a NumberFormat, or the one an object inheriting from it keeps under the fallback symbol.</summary>
     private IntlObject UnwrapNumberFormat(object thisValue, string method)
     {
         if (thisValue is not IntlObject { Kind: "NumberFormat" } && thisValue is JsObject o
-            && Operations.OrdinaryHasInstance(Get(_numberFormatPrototype, "constructor"), o))
+            && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
         {
             thisValue = Get(o, IntlFallbackSymbol);
         }
