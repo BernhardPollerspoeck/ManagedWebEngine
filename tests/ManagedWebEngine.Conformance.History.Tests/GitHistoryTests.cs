@@ -60,6 +60,20 @@ public sealed class GitHistoryTests : IDisposable
     }
 
     [Fact]
+    public void The_passed_lists_and_the_other_baselines_next_to_a_baseline_are_no_points()
+    {
+        // #1608: the list of every testharness page (page, a tab and the subtest) lies next to the WPT baseline.
+        Commit("tests/ManagedWebEngine.Conformance.Wpt/baseline.txt", "2000 of 6000\n", "2026-11-01T10:00:00Z");
+        Commit("tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt", "45314 of 97878\n", "2026-11-02T10:00:00Z");
+        Commit("tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt", "css/cssom/CSS.html\tCSS.escape\n", "2026-11-03T10:00:00Z");
+        Commit("tests/ManagedWebEngine.Conformance.Wpt/baseline.txt", "2100 of 6000\n", "2026-11-04T10:00:00Z");
+
+        var points = new GitHistory(_repository).Read();
+
+        Assert.Equal([("wpt", 2000), ("wpt", 2100)], points.Select(point => (point.Suite, point.Baseline.Passed)));
+    }
+
+    [Fact]
     public void The_suite_is_the_test_folder_without_the_conformance_prefix()
     {
         Assert.Equal("html5lib", GitHistory.SuiteName("tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt"));

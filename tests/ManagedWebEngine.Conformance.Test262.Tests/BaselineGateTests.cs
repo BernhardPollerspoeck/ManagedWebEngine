@@ -122,6 +122,46 @@ public sealed class BaselineGateTests : IDisposable
         Assert.False(File.Exists(TestList.PathOf(baseline)));
     }
 
+    [Fact]
+    public void A_partial_list_without_a_file_yet_is_a_note_of_the_gate_and_no_regression()
+    {
+        var (section, exitCode) = BaselineGate.Finish(new GateOptions(true, false, null), Path.Combine(_folder, "baseline-testharness-all.txt"),
+            _folder, Results(("a.html\tone", "fail")), _ => true, complete: true, passed: 0, total: 1, partial: true);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("no regression is looked for", section, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_folder, "regressions.txt")));
+    }
+
+    [Fact]
+    public void A_partial_update_rewrites_only_the_pages_it_ran_and_keeps_the_other_entries_and_the_count()
+    {
+        var baseline = Path.Combine(_folder, "baseline-testharness-all.txt");
+        File.WriteAllText(baseline, "5 of 9\n");
+        File.WriteAllText(TestList.PathOf(baseline), "css/cssom/a.html\told\ndom/b.html\tkept\nstreams/c.html\tkept\n");
+
+        var exitCode = BaselineGate.Finish(new GateOptions(false, true, null), baseline, _folder,
+            Results(("css/cssom/a.html\tone", "pass"), ("css/cssom/a.html\ttwo", "fail"), ("css/cssom/d.html", "timeout")),
+            _ => true, complete: false, passed: 1, total: 3, partial: true).ExitCode;
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal("5 of 9\n", File.ReadAllText(baseline));
+        Assert.Equal("css/cssom/a.html\tone\ndom/b.html\tkept\nstreams/c.html\tkept\n", File.ReadAllText(TestList.PathOf(baseline)));
+    }
+
+    [Fact]
+    public void A_partial_update_without_a_list_yet_starts_it()
+    {
+        var baseline = Path.Combine(_folder, "baseline-testharness-all.txt");
+
+        var exitCode = BaselineGate.Finish(new GateOptions(false, true, null), baseline, _folder, Results(("css/cssom/a.html\tone", "pass")),
+            _ => true, complete: false, passed: 1, total: 1, partial: true).ExitCode;
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal("css/cssom/a.html\tone\n", File.ReadAllText(TestList.PathOf(baseline)));
+        Assert.False(File.Exists(baseline));
+    }
+
     private static HashSet<string> Set(params string[] tests) => tests.ToHashSet(StringComparer.Ordinal);
 
     private static Dictionary<string, string> Results(params (string Test, string Result)[] results) =>

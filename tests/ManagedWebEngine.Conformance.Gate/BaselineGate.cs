@@ -54,8 +54,13 @@ public static class BaselineGate
     /// <param name="complete">Whether the run ran the whole suite: no prefix, no <c>--only</c>, every page within its budget.</param>
     /// <param name="passed">The run's passed count for the baseline file's count line.</param>
     /// <param name="total">The run's total for the count line.</param>
+    /// <param name="partial">
+    /// The list may be written by a part of the suite (#1608, the testharness.js pages of all directories): <c>--gate</c>
+    /// without the list is a hint instead of a failure, and <c>--update-baseline</c> after a run that was not complete
+    /// rewrites only the ids of the units it reached and keeps every other id of the list and the count line.
+    /// </param>
     public static (string Section, int ExitCode) Finish(GateOptions options, string baselineFile, string resultsFolder,
-        IReadOnlyDictionary<string, string> results, Func<string, bool> inScope, bool complete, int passed, int total)
+        IReadOnlyDictionary<string, string> results, Func<string, bool> inScope, bool complete, int passed, int total, bool partial = false)
     {
         var section = new StringBuilder();
         var exitCode = 0;
@@ -64,7 +69,13 @@ public static class BaselineGate
         if (options.Gate)
         {
             section.Append("### Gate\n\n");
-            if (listFile is null || TestList.Read(listFile) is not { } baselinePassed)
+            if (partial && listFile is not null && !File.Exists(listFile))
+            {
+                section.Append(CultureInfo.InvariantCulture,
+                    $"No list of the passed tests yet (`{Display(listFile)}`), so no regression is looked for; write it with `--update-baseline`.\n");
+                Console.WriteLine($"Gate: no list of the passed tests yet ({listFile}), not gated");
+            }
+            else if (listFile is null || TestList.Read(listFile) is not { } baselinePassed)
             {
                 section.Append(listFile is null
                     ? "No baseline to compare with (only some directories ran); the gate fails.\n"
@@ -105,7 +116,15 @@ public static class BaselineGate
 
         if (options.UpdateBaseline)
         {
-            if (listFile is null || !complete)
+            if (partial && listFile is not null && !complete)
+            {
+                // Only the ids of the units this run reached change; the count line stays the whole suite's.
+                var reached = results.Keys.Select(TestId.Unit).ToHashSet(StringComparer.Ordinal);
+                var kept = (TestList.Read(listFile) ?? new HashSet<string>()).Where(id => !reached.Contains(TestId.Unit(id)));
+                TestList.Write(listFile, kept.Concat(results.Where(entry => entry.Value == Pass).Select(entry => entry.Key)));
+                Console.WriteLine($"Baseline list updated for the {reached.Count} units of this run: {listFile} ({baselineFile} unchanged)");
+            }
+            else if (listFile is null || !complete)
             {
                 Console.Error.WriteLine("--update-baseline: not written, the run did not run the whole suite (a prefix, --only or the time budget).");
                 exitCode = exitCode == 0 ? 2 : exitCode;

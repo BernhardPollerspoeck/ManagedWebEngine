@@ -59,9 +59,10 @@
 #                          (<results>/gate/skipped-tests.txt) against their checked-in lists tests/gate-test-classes.txt
 #                          and tests/gate-skipped-tests.txt: a listed class that did not run, or a skipped test that is
 #                          not listed, is a regression too (<results>/gate/missing-classes.txt, newly-skipped.txt).
-#                          Without those lists, or without baseline-testharness-all-passed.txt with
-#                          --wpt-testharness-all, the run writes them (<results>/gate/, the runner's --update-baseline)
-#                          instead of comparing, to be checked in. tests/bisect-regression.sh then names the commit.
+#                          Without those lists the run writes them (<results>/gate/) instead of comparing, to be checked
+#                          in; with --wpt-testharness-all the step of all pages compares with
+#                          baseline-testharness-all-passed.txt (without it only a note) and then writes that list of the
+#                          run (--update-baseline, copied to <results>/wpt-testharness/), to be checked in (#1608). tests/bisect-regression.sh then names the commit.
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -450,10 +451,11 @@ testharness_gate_args=("${gate_args[@]}")
 testharness_list_written=0
 if [ "$testharness_all" -eq 1 ]; then
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt)
-  # --gate without the list of all pages yet (#1499, #1501): this run writes it (--update-baseline) instead of failing
-  # the gate, and it is checked in from <results>/wpt-testharness/ (CLAUDE.md, "Updating the baselines").
-  if [ ${#gate_args[@]} -gt 0 ] && [ ! -f tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt ]; then
-    testharness_gate_args=(--update-baseline)
+  # --gate (#1499, #1501, #1608): the step compares with the list of the passed subtests of all pages (without the list,
+  # or for the pages it does not hold yet, the gate only notes it) and then writes the list of this run (--update-baseline),
+  # which is checked in from <results>/wpt-testharness/ (CLAUDE.md, "Updating the baselines").
+  if [ ${#gate_args[@]} -gt 0 ]; then
+    testharness_gate_args=(--gate --update-baseline)
     testharness_list_written=1
   fi
 elif [ ${#wpt_prefixes[@]} -gt 0 ]; then
@@ -928,8 +930,10 @@ gate_report_section() {
     total_regressions=$((total_regressions + count))
     total_newly=$((total_newly + newly))
     case "$runner_status" in
-      0) if [ "$folder" = wpt-testharness ] && [ "$testharness_list_written" -eq 1 ]; then
+      0) if [ "$folder" = wpt-testharness ] && [ "$testharness_list_written" -eq 1 ] && [ ! -f "$results/$folder/regressions.txt" ]; then
            gate="not gated: no list of the passed tests yet, this run wrote it (\`wpt-testharness/baseline-testharness-all-passed.txt\`), check it in"
+         elif [ "$folder" = wpt-testharness ] && [ "$testharness_list_written" -eq 1 ]; then
+           gate="passed; this run wrote the list of all pages (\`wpt-testharness/baseline-testharness-all-passed.txt\`), check it in when it changed"
          else
            gate=passed
          fi ;;

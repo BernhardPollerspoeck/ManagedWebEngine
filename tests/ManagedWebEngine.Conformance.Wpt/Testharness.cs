@@ -81,6 +81,7 @@ internal static partial class Testharness
         tests = tests.Where(outcomes.ContainsKey).ToList();
         var results = new StringBuilder("test\tharness\tpassed\ttotal\tnote\n");
         var perDirectory = new SortedDictionary<string, (int Pages, int Passed, int Total)>(StringComparer.Ordinal);
+        var perFolder = new SortedDictionary<string, (int Passed, int Total)>(StringComparer.Ordinal);
         int passed = 0, total = 0, timedOut = 0, errors = 0;
         var resultPerSubtest = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var test in tests)
@@ -106,6 +107,11 @@ internal static partial class Testharness
             var directory = WptFiles.Area(test);
             var counts = perDirectory.GetValueOrDefault(directory);
             perDirectory[directory] = (counts.Pages + 1, counts.Passed + result.Passed, counts.Total + result.Total);
+            foreach (var folder in Folders(test))
+            {
+                var folderCounts = perFolder.GetValueOrDefault(folder);
+                perFolder[folder] = (folderCounts.Passed + result.Passed, folderCounts.Total + result.Total);
+            }
         }
 
         var percent = total == 0 ? 0 : 100.0 * passed / total;
@@ -114,7 +120,7 @@ internal static partial class Testharness
         {
             _ when !notReached.IsEmpty => WptBudget.NotComparedNote(notReached.Count),
             _ when gateOptions.Only is not null => "not compared with a baseline (only the pages of the --only list ran)",
-            null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
+            _ when !WholeScope(baselineFile, directories) => "not compared with a baseline (only some directories ran)",
             null => "no baseline",
             var value when passed == value => $"no change against the baseline ({value} passed)",
             var value => $"{passed - value:+#;-#} against the baseline ({value} passed)",
@@ -135,21 +141,23 @@ internal static partial class Testharness
         var scope = directories.Count == 0 ? "every vendored testharness.js page" : "the testharness.js pages of " + string.Join(", ", directories.Select(d => $"`{d}`"));
         // The own engine's run (--engine il, #1473) has its own heading and line, as test262's "(own engine)".
         var title = RenderWorker.OwnScriptEngine ? "WPT testharness (own engine)" : "WPT testharness";
-        var folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(resultsFolder));
+        var resultsName = Path.GetFileName(Path.TrimEndingDirectorySeparator(resultsFolder));
+        var all = IsAllPagesBaseline(baselineFile);
         var section = new StringBuilder()
             .Append(CultureInfo.InvariantCulture, $"## {title}\n\n")
             .Append(CultureInfo.InvariantCulture, $"{title}: {passed} of {total} subtests passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
             .Append(table)
             .Append('\n')
+            .Append(all ? FolderTable(perFolder) + "\n" : string.Empty)
             .Append(CultureInfo.InvariantCulture, $"Ran {scope} ({tests.Count} pages) at {width}x{height} in {seconds} s. ")
             .Append(CultureInfo.InvariantCulture, $"Pages without a result within {pageTimeout.TotalSeconds:0} s or with a harness timeout: {timedOut}; with a harness error: {errors}. ")
             .Append("A page whose harness failed before it reported a subtest counts as one failed subtest. ")
-            .Append("Failing conformance tests do not fail the run. Per page: `{folder}/results.tsv`, per directory: `{folder}/per-dir.md`.\n")
+            .Append($"Failing conformance tests do not fail the run. Per page: `{resultsName}/results.tsv`, per directory: `{resultsName}/per-dir.md`.\n")
             .Append(budget is { } given ? WptBudget.NotReachedSection(notReached.ToList(), given) : string.Empty);
 
         var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerSubtest,
             id => directories.Count == 0 || directories.Any(directory => TestId.Unit(id).StartsWith(directory, StringComparison.Ordinal)),
-            complete: WholeScope(baselineFile, directories) && gateOptions.Only is null && notReached.IsEmpty, passed, total);
+            complete: WholeScope(baselineFile, directories) && gateOptions.Only is null && notReached.IsEmpty, passed, total, partial: all);
         section.Append(gateSection.Length == 0 ? string.Empty : "\n" + gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
@@ -165,6 +173,43 @@ internal static partial class Testharness
     /// </summary>
     internal static bool WholeScope(string baselineFile, IReadOnlyList<string> directories) =>
         Path.GetFileName(baselineFile) is "baseline-testharness.txt" or "baseline-testharness-il.txt" ? directories is ["dom/events/"] : directories.Count == 0;
+
+    /// <summary>
+    /// The baseline of every vendored page (<c>baseline-testharness-all.txt</c>, #1608): its list of passed subtests may be
+    /// written folder by folder (a run with directories or <c>--only</c> updates only the pages it ran), and its report
+    /// section has the table per folder.
+    /// </summary>
+    internal static bool IsAllPagesBaseline(string baselineFile) => Path.GetFileName(baselineFile) == "baseline-testharness-all.txt";
+
+    /// <summary>
+    /// The folders a page counts in for the table per folder (#1608): its first and second level (<c>dom</c>,
+    /// <c>css/cssom</c>), and below <c>html/semantics</c> the third too (<c>html/semantics/forms</c>), the chapters of the
+    /// HTML standard as <c>css/CSS2</c>'s are in <see cref="WptFiles.Area"/>. A page directly in a folder counts only there.
+    /// </summary>
+    internal static IEnumerable<string> Folders(string page)
+    {
+        var parts = page.Split('?', '#')[0].Split('/')[..^1];
+        var depth = parts is ["html", "semantics", _, ..] ? 3 : 2;
+        for (var level = 1; level <= Math.Min(depth, parts.Length); level++)
+        {
+            yield return string.Join('/', parts[..level]);
+        }
+    }
+
+    /// <summary>The table per folder of the run of every page (#1608): subtests passed of all, per folder of <see cref="Folders"/>.</summary>
+    internal static string FolderTable(IReadOnlyDictionary<string, (int Passed, int Total)> perFolder)
+    {
+        var table = new StringBuilder("Per folder (first and second level, below `html/semantics` the third; a folder counts the pages below it):\n\n")
+            .Append("| Folder | Subtests passed | Subtests | % |\n|---|---:|---:|---:|\n");
+        foreach (var (folder, counts) in perFolder.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            var share = counts.Total == 0 ? 0 : 100.0 * counts.Passed / counts.Total;
+            table.Append(CultureInfo.InvariantCulture,
+                $"| {folder} | {counts.Passed} | {counts.Total} | {share.ToString("0.0", CultureInfo.InvariantCulture)} |\n");
+        }
+
+        return table.ToString();
+    }
 
     /// <summary>
     /// The gate's ids of a page's subtests (#1499): the page, a tab and the subtest's name, with "pass" or the subtest's

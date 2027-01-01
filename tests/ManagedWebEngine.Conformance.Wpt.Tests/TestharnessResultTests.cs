@@ -156,4 +156,36 @@ public sealed class TestharnessResultTests
     [InlineData("tests/x/baseline-testharness-all.txt", new[] { "dom/events/" }, false)]
     public void Only_a_run_of_the_baselines_whole_scope_may_update_it(string baselineFile, string[] directories, bool whole) =>
         Assert.Equal(whole, Testharness.WholeScope(baselineFile, directories));
+
+    [Theory]
+    [InlineData("css/cssom/CSS.html", new[] { "css", "css/cssom" })]
+    [InlineData("css/cssom/support/x/y.html", new[] { "css", "css/cssom" })]
+    [InlineData("html/semantics/forms/the-input-element/range.html", new[] { "html", "html/semantics", "html/semantics/forms" })]
+    [InlineData("dom/nodes/Node-cloneNode.html?1-10", new[] { "dom", "dom/nodes" })]
+    [InlineData("streams/piping/general.any.html", new[] { "streams", "streams/piping" })]
+    [InlineData("webcodecs/a.any.html", new[] { "webcodecs" })]
+    public void A_page_counts_in_its_first_and_second_folder_and_below_html_semantics_in_the_third(string page, string[] folders) =>
+        Assert.Equal(folders, Testharness.Folders(page));
+
+    [Fact]
+    public void The_table_per_folder_has_the_passed_subtests_of_all_in_each_folder()
+    {
+        var table = Testharness.FolderTable(new Dictionary<string, (int, int)>
+        {
+            ["html/semantics/forms"] = (1, 4),
+            ["css/cssom"] = (2, 3),
+            ["css"] = (2, 3),
+            ["webaudio"] = (0, 0),
+        });
+
+        Assert.Contains("| Folder | Subtests passed | Subtests | % |\n|---|---:|---:|---:|\n| css | 2 | 3 | 66.7 |\n| css/cssom | 2 | 3 | 66.7 |\n"
+            + "| html/semantics/forms | 1 | 4 | 25.0 |\n| webaudio | 0 | 0 | 0.0 |\n", table, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("tests/x/baseline-testharness-all.txt", true)]
+    [InlineData("tests/x/baseline-testharness.txt", false)]
+    [InlineData("-", false)]
+    public void Only_the_baseline_of_every_page_is_written_folder_by_folder(string baselineFile, bool all) =>
+        Assert.Equal(all, Testharness.IsAllPagesBaseline(baselineFile));
 }
