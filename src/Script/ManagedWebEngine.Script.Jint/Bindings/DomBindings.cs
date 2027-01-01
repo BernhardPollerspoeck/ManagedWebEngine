@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
+using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -256,6 +257,13 @@ internal sealed partial class DomBindings : ICustomElementReactions
         new(Engine.Construct(_domExceptionConstructor, message, name));
 
     private JavaScriptException TypeError(string message) => new(Engine.Intrinsics.TypeError, message);
+
+    // A TypeError or RangeError of the engine-neutral binding rules (BindingError, #1475) as the JavaScript error it names.
+    private JavaScriptException ErrorOf(BindingError error) => error.ErrorName switch
+    {
+        "RangeError" => new((ErrorConstructor)Engine.Global.Get("RangeError"), error.Message),
+        _ => TypeError(error.Message),
+    };
 
     private T This<T>(JsValue thisObject)
         where T : Node =>

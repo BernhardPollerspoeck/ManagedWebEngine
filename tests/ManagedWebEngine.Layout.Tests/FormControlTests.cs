@@ -308,9 +308,13 @@ public sealed class FormControlTests
         // The meter (#1607): the value's share of min to max and the gauge region of HTML 4.10.14; a leading plus is no number.
         var page = new LayoutHarness();
         var attributes = new List<(string, string)> { ("value", value) };
-        if (low is not null) attributes.Add(("low", low));
-        if (high is not null) attributes.Add(("high", high));
-        if (optimum is not null) attributes.Add(("optimum", optimum));
+        foreach (var (name, attribute) in new[] { ("low", low), ("high", high), ("optimum", optimum) })
+        {
+            if (attribute is not null)
+            {
+                attributes.Add((name, attribute));
+            }
+        }
         var meter = Control(page, "meter", BareControlStyle, [.. attributes]);
 
         Assert.Equal((fraction, region), FormControlPainter.MeterGauge(meter));

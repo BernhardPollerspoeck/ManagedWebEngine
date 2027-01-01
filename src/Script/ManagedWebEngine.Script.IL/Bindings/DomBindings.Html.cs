@@ -281,7 +281,7 @@ internal sealed partial class DomBindings
             {
                 // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection, as Jint's.
                 members.Add(new AttributeMember("options", self => Wrap(_options.GetValue(This<Element>(self),
-                    select => new HtmlCollectionData(select, childrenOnly: false, element => SelectOperations.IsListedOption(select, element))))));
+                    select => new HtmlCollectionData(select, childrenOnly: false, element => FormValidation.IsListedOption(select, element))))));
             }
 
             if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")

@@ -307,7 +307,8 @@ internal static class FormControlPainter
         var children = fragment switch
         {
             BoxFragment box => box.Children,
-            LineFragment line => line.Children,
+            // A focused field shows the whole line of a line cut by text-overflow: ellipsis (#1607).
+            LineFragment line => (line.Unellipsized ?? line).Children,
             _ => [],
         };
         foreach (var child in children)

@@ -161,7 +161,7 @@ internal sealed partial class DomBindings
             var wrapper = ThisWrapper(t);
             var select = This<Element>(t);
             return wrapper.Options ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], select, childrenOnly: false,
-                element => SelectOperations.IsListedOption(select, element));
+                element => FormValidation.IsListedOption(select, element));
         });
 
         var form = _prototypes["HTMLFormElement"];
@@ -427,7 +427,7 @@ internal sealed partial class DomBindings
             }
             catch (BindingError error)
             {
-                throw error.ErrorName == "RangeError" ? new JavaScriptException((global::Jint.Native.Error.ErrorConstructor)Engine.Global.Get("RangeError"), error.Message) : TypeError(error.Message);
+                throw ErrorOf(error);
             }
 
             return JsValue.Undefined;

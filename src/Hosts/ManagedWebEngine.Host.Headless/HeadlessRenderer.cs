@@ -50,14 +50,14 @@ public static class HeadlessRenderer
     /// <summary>
     /// WPT's reftest-wait protocol (#1607): false at once without the class; otherwise the event TestRendered at the root,
     /// then true two animation frames after the class is gone, so the frame with the page's last change is sent before. A
-    /// page that keeps the class for a second (it waits for something the engine lacks, such as testdriver.js) is taken as
-    /// it is then, as without the protocol, so it does not run into the runner's time limit.
+    /// page that keeps the class for the limit (LIMIT ms; it waits for something the engine lacks, such as testdriver.js) is
+    /// taken as it is then, as without the protocol, so it does not run into the runner's time limit.
     /// </summary>
     private const string ReftestWaitScript = """
         new Promise(resolve => {
           const root = document.documentElement;
           if (!root || !root.classList.contains('reftest-wait')) { resolve(false); return; }
-          setTimeout(() => resolve(true), 1000);
+          setTimeout(() => resolve(true), LIMIT);
           root.dispatchEvent(new Event('TestRendered', { bubbles: true }));
           const wait = () => root.classList.contains('reftest-wait')
             ? requestAnimationFrame(wait)
@@ -79,13 +79,13 @@ public static class HeadlessRenderer
     /// <paramref name="outputPath"/> then writes no PNG. A PDF path with <paramref name="fullPage"/>, or neither a PDF path
     /// nor an output path, throws <see cref="ArgumentException"/>. With <paramref name="reftestWait"/> (the WPT reftest runner,
     /// #1607) a page whose root element has the class reftest-wait gets the event TestRendered after its first frame and is
-    /// taken once it has removed the class, or after a second (WPT's reftest-wait protocol); it does not combine with a
-    /// full-page render.
+    /// taken once it has removed the class, or as it is after that time when it keeps the class (WPT's reftest-wait
+    /// protocol); it does not combine with a full-page render.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
         TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null,
-        string? pdfPath = null, bool ownScriptEngine = false, bool reftestWait = false)
+        string? pdfPath = null, bool ownScriptEngine = false, TimeSpan? reftestWait = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -281,7 +281,7 @@ public static class HeadlessRenderer
                             settleUntil = DateTime.UtcNow.AddMilliseconds(FullPageSettleLimitMilliseconds);
                         }
                     }
-                    else if (complete && resizedTo is null && reftestWait && !fullPage)
+                    else if (complete && resizedTo is null && reftestWait is { } waitLimit && !fullPage)
                     {
                         // Every frame until the page's answer replaces the kept one; the first asks the page.
                         waiting = (connection.Frames.GetPixels(frame.Buffer).ToArray(), frame.Width, frame.Height, frame.Buffer.Stride);
@@ -289,7 +289,8 @@ public static class HeadlessRenderer
                         if (!reftestAsked)
                         {
                             reftestAsked = true;
-                            await connection.SendAsync(new EvaluateScript(page, ReftestWaitRequest, ReftestWaitScript, ReturnByValue: true,
+                            await connection.SendAsync(new EvaluateScript(page, ReftestWaitRequest,
+                                ReftestWaitScript.Replace("LIMIT", ((long)waitLimit.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)), ReturnByValue: true,
                                 AwaitPromise: true, ObjectGroup: null), cancellationToken);
                         }
 

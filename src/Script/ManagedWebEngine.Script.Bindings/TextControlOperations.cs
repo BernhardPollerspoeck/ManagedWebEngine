@@ -48,9 +48,12 @@ public static class TextControlOperations
         }
 
         var state = SelectableState(element, inputValue);
-        var value = state.Value;
-        var selectionStart = state.SelectionStart;
-        var selectionEnd = state.SelectionEnd;
+        // A password the host filled reads as empty to scripts (#1392): the script's replacement works on that empty value and
+        // the result is the script's own, no longer hidden.
+        var hidden = state.ValueHiddenFromScript;
+        var value = hidden ? string.Empty : state.Value;
+        var selectionStart = hidden ? 0 : state.SelectionStart;
+        var selectionEnd = hidden ? 0 : state.SelectionEnd;
         if (start is { } s && end is { } e && s > e)
         {
             throw new DomException("IndexSizeError", $"Failed to execute 'setRangeText': The provided start value ({s}) is larger than the provided end value ({e}).");
@@ -77,6 +80,7 @@ public static class TextControlOperations
                 break;
         }
 
+        state.ValueHiddenFromScript = false;
         state.SetValue(string.Concat(value.AsSpan(0, from), replacement, value.AsSpan(to)), selectionEnd);
         state.Select(selectionStart, selectionEnd);
     }

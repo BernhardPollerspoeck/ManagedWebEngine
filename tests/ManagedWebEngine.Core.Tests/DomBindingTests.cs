@@ -951,6 +951,24 @@ public sealed class DomBindingTests
         Assert.Equal(["2 a b true", "3"], log);
     }
 
+    [Fact]
+    public void SetRangeText_on_a_password_the_host_filled_works_on_the_empty_value_scripts_see()
+    {
+        // #1392, #1607: the hidden password is neither extended nor cut; the script's result is its own and readable.
+        var document = new Document(Fakes.Url("https://dom.test/"));
+        var input = document.CreateElement("input");
+        input.SetAttribute("type", "password");
+        var state = input.GetOrCreateFormState(string.Empty);
+        state.SetValue("secret", 6);
+        state.ValueHiddenFromScript = true;
+
+        ManagedWebEngine.Script.Bindings.TextControlOperations.SetRangeText(input, () => string.Empty, 1, "x", null, null, "preserve");
+
+        Assert.Equal("x", state.Value);
+        Assert.False(state.ValueHiddenFromScript);
+        Assert.Equal((0, 0), (state.SelectionStart, state.SelectionEnd));
+    }
+
     private static (List<string> Log, Document Document) Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

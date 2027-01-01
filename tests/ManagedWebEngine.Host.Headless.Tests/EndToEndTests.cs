@@ -380,6 +380,7 @@ public class EndToEndTests : IDisposable
     public async Task The_reftest_wait_option_sends_TestRendered_and_takes_the_frame_after_the_class_is_removed()
     {
         // WPT's reftest-wait protocol (#1607): the page turns green only in its TestRendered handler, and then removes the class.
+        // The limit is only a safety net: the page removes the class at once, so the render never waits for it.
         var page = Path.Combine(_folder, "reftest-wait.html");
         await File.WriteAllTextAsync(page, """
             <html class="reftest-wait"><body style="margin: 0"><div id="box" style="width: 40px; height: 30px; background: red"></div><script>
@@ -395,7 +396,7 @@ public class EndToEndTests : IDisposable
 
         var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 40, 30, 1, false, output,
             TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)), outOfProcess: OutOfProcess,
-            reftestWait: true);
+            reftestWait: TimeSpan.FromSeconds(60));
 
         Assert.True(result.Succeeded, result.Error);
         Assert.StartsWith("[console.log] rendered html ", Assert.Single(lines), StringComparison.Ordinal);
