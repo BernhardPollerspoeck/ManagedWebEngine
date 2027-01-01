@@ -585,6 +585,12 @@ public sealed class Document : Node
     /// <summary>True once an element of this document got a shadow root: only then do mutations look at slots (fine seam).</summary>
     public bool HasShadowRoots { get; internal set; }
 
+    /// <summary>
+    /// True once an HTML element of this document got a form attribute: only then can a control outside a form belong to it,
+    /// so only then does the style engine's :default search more than the form itself (#1619).
+    /// </summary>
+    public bool HasFormAttributes { get; internal set; }
+
     internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
 
     private bool _documentStyleSheetsDirty;

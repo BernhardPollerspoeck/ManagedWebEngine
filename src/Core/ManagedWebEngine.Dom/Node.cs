@@ -526,6 +526,11 @@ public abstract partial class Node : EventTarget
             document.TemplateContentsOwner.AdoptTemplateContent(template.Content);
         }
 
+        if (this is Element { IsHtml: true } withForm && withForm.HasAttribute("form"))
+        {
+            document.HasFormAttributes = true;
+        }
+
         if (this is Element { ShadowRoot: { } shadow })
         {
             document.HasShadowRoots = true;

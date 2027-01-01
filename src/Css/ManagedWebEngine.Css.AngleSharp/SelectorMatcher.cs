@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ManagedWebEngine.Dom;
 
 namespace ManagedWebEngine.Css.AngleSharp;
@@ -74,7 +75,7 @@ internal static class SelectorMatcher
         public bool Equals((Element, object) x, (Element, object) y) => ReferenceEquals(x.Item1, y.Item1) && ReferenceEquals(x.Item2, y.Item2);
 
         public int GetHashCode((Element, object) obj) =>
-            HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Item1), System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Item2));
+            HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Item1), RuntimeHelpers.GetHashCode(obj.Item2));
     }
 
     /// <summary>
@@ -619,9 +620,9 @@ internal static class SelectorMatcher
         return DefaultButton(form) == element;
     }
 
-    // The form's default button: its first submit button in tree order. Without an id no control outside the form can name
-    // it with its form attribute, so only the form's own descendants are searched; with one the document is, once per form
-    // and style run.
+    // The form's default button: its first submit button in tree order. A control outside the form belongs to it only through
+    // its form attribute naming the form's id, so only the form's own descendants are searched, unless the form has an id and
+    // some element of the document has a form attribute: then the document is, once per form and style run.
     private static Element? DefaultButton(Element form)
     {
         var run = t_run;
@@ -630,7 +631,7 @@ internal static class SelectorMatcher
             return cached;
         }
 
-        Node root = form.GetAttribute("id") is { Length: > 0 } ? form.NodeDocument : form;
+        Node root = form.NodeDocument.HasFormAttributes && form.GetAttribute("id") is { Length: > 0 } ? form.NodeDocument : form;
         var button = FormValidation.Descendants(root).FirstOrDefault(e => IsSubmitButton(e) && FormValidation.FormOwner(e) == form);
         if (run is not null)
         {
@@ -829,7 +830,8 @@ internal static class SelectorMatcher
         return steps % nth.A == 0 && steps / nth.A >= 0;
     }
 
-    // The 1-based position of the element among its siblings in one direction, counting only the filtered ones.
+    // The 1-based position of the element among its siblings in one direction, counting only the filtered ones: from the
+    // parent's index cache without a selector, by counting with one (its result depends on states, not only on the children).
     private static int CountSiblings(Element element, bool backwards, bool sameType, SelectorList? of)
     {
         if (of is null)
@@ -848,7 +850,7 @@ internal static class SelectorMatcher
                 continue;
             }
 
-            if (of is not null && !MatchesAny(of, sibling))
+            if (!MatchesAny(of, sibling))
             {
                 continue;
             }

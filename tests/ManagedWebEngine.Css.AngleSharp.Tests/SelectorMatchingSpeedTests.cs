@@ -75,7 +75,7 @@ public sealed class SelectorMatchingSpeedTests
         var shadowItem = page.Document.CreateElement("li");
         root.AppendChild(shadowItem);
 
-        var (engine, _) = Styled(page, "li { color: red } .card li, #c > ul > li { color: green } section li { color: blue }");
+        var engine = Styled(page, "li { color: red } .card li, #c > ul > li { color: green } section li { color: blue }");
 
         Assert.Equal(Green, StyledDocument.Of(inCard).Color);
         Assert.Equal(Red, StyledDocument.Of(outside).Color);
@@ -98,7 +98,7 @@ public sealed class SelectorMatchingSpeedTests
             items.Add(page.Add(list, i % 2 == 0 ? "li" : "hr"));
         }
 
-        var (engine, _) = Styled(page, "li, hr { color: red } :nth-child(3n+1) { color: green } li:nth-of-type(1000) { color: blue }");
+        var engine = Styled(page, "li, hr { color: red } :nth-child(3n+1) { color: green } li:nth-of-type(1000) { color: blue }");
 
         for (var i = 0; i < items.Count; i++)
         {
@@ -138,7 +138,7 @@ public sealed class SelectorMatchingSpeedTests
             items.Add(page.Add(list, "li", ("class", i % 3 == 0 ? "done" : "open")));
         }
 
-        var (engine, _) = Styled(page, "li { color: red } li:nth-child(2n of .done) { color: green }");
+        var engine = Styled(page, "li { color: red } li:nth-child(2n of .done) { color: green }");
 
         // The done items are 0, 3, 6 and 9; every second of them is 3 and 9.
         Assert.Equal([3, 9], Enumerable.Range(0, items.Count).Where(i => StyledDocument.Of(items[i]).Color == Green));
@@ -169,7 +169,7 @@ public sealed class SelectorMatchingSpeedTests
             page.Add(note, "span");
         }
 
-        var (engine, _) = Styled(page, """
+        var engine = Styled(page, """
             .card { color: red; background-color: red }
             .card:has(img) { color: green }
             .card:has(> div > figure) { outline-color: green }
@@ -208,7 +208,7 @@ public sealed class SelectorMatchingSpeedTests
         var named = page.Add("form", ("id", "named"));
         var inside = page.Add(named, "button");
 
-        var (_, _) = Styled(page, "button, input { color: red } :default { color: green }");
+        Styled(page, "button, input { color: red } :default { color: green }");
 
         Assert.Equal(Green, StyledDocument.Of(first).Color);
         Assert.Equal(Red, StyledDocument.Of(second).Color);
@@ -216,14 +216,40 @@ public sealed class SelectorMatchingSpeedTests
         Assert.Equal(Red, StyledDocument.Of(inside).Color);
         Assert.True(Matches(outside, ":default"));
         Assert.False(Matches(inside, ":default"));
+        Assert.True(page.Document.HasFormAttributes);
     }
 
-    private static (AngleSharpStyleEngine Engine, int Restyled) Styled(StyledDocument page, string css)
+    [Fact]
+    public void Default_of_a_form_with_an_id_in_a_document_without_form_attributes_is_found_in_the_form()
+    {
+        var page = new StyledDocument();
+        var before = page.Add("button");
+        var form = page.Add("form", ("id", "f"));
+        var reset = page.Add(form, "button", ("type", "reset"));
+        var image = page.Add(form, "input", ("type", "image"));
+        var last = page.Add(form, "button");
+
+        Styled(page, "button, input { color: red } :default { color: green }");
+
+        Assert.False(page.Document.HasFormAttributes);
+        Assert.Equal(Red, StyledDocument.Of(before).Color);
+        Assert.Equal(Red, StyledDocument.Of(reset).Color);
+        Assert.Equal(Green, StyledDocument.Of(image).Color);
+        Assert.Equal(Red, StyledDocument.Of(last).Color);
+
+        // A control that names the form from before it becomes its default button.
+        before.SetAttribute("form", "f");
+        Assert.True(page.Document.HasFormAttributes);
+        Assert.True(Matches(before, ":default"));
+        Assert.False(Matches(image, ":default"));
+    }
+
+    private static AngleSharpStyleEngine Styled(StyledDocument page, string css)
     {
         var parser = new AngleSharpCssParser();
         var engine = new AngleSharpStyleEngine(parser);
         engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet(css, new CssParseOptions(PageUrl, CssOrigin.Author))]);
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
-        return (engine, engine.RestyledElements);
+        return engine;
     }
 }

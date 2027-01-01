@@ -208,9 +208,17 @@ numbers as a direction, not as a median. The design-token page of the measuremen
 generated one: 8 sections of 400 list items each under 400 descendant rules of 200 themes (`.theme-N .token-N`,
 `.theme-N > .row .swatch-N`), 300 cards with `:has(img)`, `:has(> .badge)` and `:has(+ .card .note)`, `:nth-child(2n+1)`,
 `:nth-child(3n of .on)`, `:nth-last-child(-n+3)`, `:nth-of-type(5n)` and `form :default` on a button and a checkbox in every
-card; served from localhost and run as a site list of one line. GitHub is the `github` line of `tests/real-sites.txt`.
+card. The page is checked in as `docs/investigations/selector-matching/style-page.html`; it is served from localhost and run
+as a site list of one line (the real-site runner takes only http and https). GitHub is the `github` line of
+`tests/real-sites.txt`.
 
-`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <folder> --layout-metrics`
+```
+python3 -m http.server 8619 --bind 127.0.0.1 --directory docs/investigations/selector-matching &
+printf 'stylebench http://127.0.0.1:8619/style-page.html\n' > artifacts/style-page.txt
+grep '^github' tests/real-sites.txt > artifacts/github.txt
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/style-page.txt artifacts/style-1 --layout-metrics
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/github.txt artifacts/github-1 --layout-metrics
+```
 
 | Site | Run | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
