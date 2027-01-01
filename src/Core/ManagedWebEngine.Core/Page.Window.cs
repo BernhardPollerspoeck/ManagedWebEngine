@@ -37,12 +37,13 @@ internal sealed partial class Page
     internal int LayoutsForScripts { get; private set; }
 
     /// <summary>
-    /// Styles the document of <paramref name="context"/> now if its styles are dirty (getComputedStyle, #1620), without a
-    /// layout; the next rendering update lays it out. A nested document that has no viewport yet is laid out with the page.
+    /// Styles the document of <paramref name="context"/> now if it is dirty (getComputedStyle, #1620), without a layout; the
+    /// next rendering update lays it out. Also a document that is only layout-dirty is styled: a changed style sheet (CSSOM,
+    /// a loaded link) marks it so, and the style phase takes the new sheets. A nested document that has no viewport yet is laid out with the page.
     /// </summary>
     internal void UpdateStyleNow(BrowsingContext context)
     {
-        if (context.Document is not { } document || Width <= 0 || Height <= 0 || !RenderingPipeline.NeedsStyleUpdate(document))
+        if (context.Document is not { } document || Width <= 0 || Height <= 0 || !RenderingPipeline.NeedsUpdate(document))
         {
             return;
         }

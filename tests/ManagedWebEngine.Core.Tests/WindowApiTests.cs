@@ -359,7 +359,8 @@ public sealed class WindowApiTests
         Assert.Contains("delete throws IndexSizeError", console);
         Assert.Contains("add -1 3 20px", console);
         Assert.Contains("group 2 30px", console);
-        Assert.Contains("disabled auto", console);
+        // width: auto resolves to the used width (#1620): the viewport less the body's margins.
+        Assert.Contains("disabled 284px", console);
         Assert.Contains("inserted 5 rgb(0, 0, 255)", console);
         Assert.Contains("removed 4 rgb(0, 0, 0) null", console);
         Assert.Contains("same https://window.test/same.css 2 #linked", console);
@@ -463,7 +464,7 @@ public sealed class WindowApiTests
         Assert.Contains("text 7px true 1 3", console);
         Assert.Contains("cssom again 8px", console);
         Assert.Contains("reinserted 1 7px", console);
-        Assert.Contains("media print auto", console);
+        Assert.Contains("media print 284px", console);
         Assert.Contains("shadow 1 true 3", console);
         Assert.Contains("shadow rule 9px", console);
         Assert.Contains("constructed print 9px", console);

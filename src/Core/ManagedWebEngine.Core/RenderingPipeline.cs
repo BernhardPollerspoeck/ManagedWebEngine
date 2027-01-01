@@ -141,10 +141,6 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             laidOutAgain);
     }
 
-    /// <summary>True if the document's computed styles are out of date.</summary>
-    public static bool NeedsStyleUpdate(Document document) =>
-        (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
-
     /// <summary>
     /// Styles the document without laying it out (getComputedStyle, #1620): the style engine and the animation timeline, as
     /// the style phase of <see cref="LayOut"/> does. A changed style marks the document layout-dirty, so the next
