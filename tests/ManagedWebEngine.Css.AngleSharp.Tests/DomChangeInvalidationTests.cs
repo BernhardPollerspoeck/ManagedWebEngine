@@ -159,6 +159,40 @@ public sealed class DomChangeInvalidationTests
     }
 
     [Fact]
+    public void Inserting_a_checked_radio_into_a_form_makes_a_required_one_valid()
+    {
+        var page = new StyledDocument();
+        var form = page.Add("form");
+        var required = page.Add(form, "input", ("type", "radio"), ("name", "g"), ("required", ""));
+        const string Css = "input { color: rgb(255, 0, 0) } input:valid { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(required).Color);
+
+        page.Add(form, "input", ("type", "radio"), ("name", "g"), ("checked", ""));
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(required).Color);
+        AssertSameAsFull(page, engine, Css, "a checked radio inserted");
+    }
+
+    [Fact]
+    public void Checking_a_radio_by_attribute_makes_a_required_one_of_its_group_valid()
+    {
+        var page = new StyledDocument();
+        var first = page.Add("input", ("type", "radio"), ("name", "g"));
+        var required = page.Add("input", ("type", "radio"), ("name", "g"), ("required", ""));
+        const string Css = "input { color: rgb(255, 0, 0) } input:valid { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(required).Color);
+
+        first.SetAttribute("checked", "");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(required).Color);
+        AssertSameAsFull(page, engine, Css, "a radio checked by attribute");
+    }
+
+    [Fact]
     public void Checking_a_radio_without_a_form_restyles_its_group()
     {
         var page = new StyledDocument();

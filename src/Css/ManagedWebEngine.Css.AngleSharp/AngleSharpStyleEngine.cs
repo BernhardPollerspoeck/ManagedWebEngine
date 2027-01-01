@@ -677,9 +677,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // True if all children of the node are restyled with their subtrees (#1615): a child was inserted or removed and some
-    // selector is structural (:nth-*, :first/last/only-*, +, ~, :checked, :default, :indeterminate) for one of them; a child needs it (NeedsAllSiblings); or a
-    // shadow host is among the children and the list or a child's class, id or attribute changed (the :host() rules of its
-    // shadow tree can test its place among its siblings, which the rules of this tree do not see).
+    // selector is structural (:nth-*, :first/last/only-*, +, ~, :checked, :default, :indeterminate, the validity
+    // pseudo-classes) for one of them; a child needs it (NeedsAllSiblings); or a shadow host is among the children and the
+    // list or a child's class, id or attribute changed (the :host() rules of its shadow tree can test its place among its
+    // siblings, which the rules of this tree do not see).
     private static bool ForcesChildren(Node parentNode, StyleScope scope, StyleContext context)
     {
         var flags = parentNode.Flags;
@@ -755,19 +756,17 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             invalidation |= Invalidation.Self | Invalidation.Subtree | (scope.HasSiblingCombinators ? Invalidation.Siblings : Invalidation.None);
         }
 
-        if (scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
-            && element is { IsHtml: true, LocalName: "select" or "form" }
-            && AnyChangeBelow(element, FormChanged))
+        var formChange = scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0;
+        if (formChange && element is { IsHtml: true, LocalName: "select" or "form" } && AnyChangeBelow(element, FormChanged))
         {
-            // :checked, :default and :indeterminate look across the select's options and the form's controls and their
-            // attributes (the first submit button, the first enabled option, the radio group).
+            // :checked, :default, :indeterminate and the validity pseudo-classes look across the select's options and the
+            // form's controls and their attributes (the first submit button, the first enabled option, the radio group).
             invalidation |= Invalidation.Self | Invalidation.Subtree;
         }
 
-        if (scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
-            && ReferenceEquals(element, element.NodeDocument.DocumentElement) && AnyChangeBelow(element, RadioChanged))
+        if (formChange && ReferenceEquals(element, element.NodeDocument.DocumentElement) && AnyChangeBelow(element, RadioChanged))
         {
-            // A radio group without a form spans the document (:indeterminate).
+            // A radio group without a form spans the document (:indeterminate, the validity of a required radio button).
             invalidation |= Invalidation.Self | Invalidation.Subtree;
         }
 

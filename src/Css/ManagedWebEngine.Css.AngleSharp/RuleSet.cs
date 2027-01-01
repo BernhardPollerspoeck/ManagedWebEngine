@@ -173,8 +173,8 @@ internal sealed class RuleSet
     }
 
     /// <summary>
-    /// Some selector has :checked, :default or :indeterminate, which the matcher derives from other elements of a select or a
-    /// form: a child list change or an attribute change (other than class, id and style) anywhere in a select or a form
+    /// Some selector has :checked, :default, :indeterminate or a validity pseudo-class (:valid, :invalid, :user-valid,
+    /// :user-invalid), which the matcher derives from other elements of a select, a form or a radio group: a child list change or an attribute change (other than class, id and style) anywhere in a select or a form
     /// restyles it with its subtree, an attribute change of a radio button the document's (a group without a form).
     /// </summary>
     public bool HasFormStructural { get; private set; }
@@ -611,7 +611,11 @@ internal sealed class RuleSet
                     case PseudoClass.Dir:
                         HasDir = true;
                         break;
+                    // The validity of a form, a fieldset or a select comes from its children; that of a required radio
+                    // button from its group (HasFormStructural), in the form or the document.
                     case PseudoClass.Valid or PseudoClass.Invalid or PseudoClass.UserValid or PseudoClass.UserInvalid:
+                        NoteStructural(compound);
+                        HasFormStructural = true;
                         if (TagOf(compound) is { } tag)
                         {
                             NoteChildList(tag);
