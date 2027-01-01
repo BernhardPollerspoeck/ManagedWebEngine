@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace ManagedWebEngine.Script.IL;
@@ -40,12 +41,33 @@ internal sealed class NumberFormatter
     /// <summary>The exact decimal value to format instead of the double's digits (DurationFormat's seconds with their fraction, #1588).</summary>
     public string? ExactValue;
 
+    /// <summary>While the ends of a range are formatted: they take the plural form "other", not the singular (formatRange).</summary>
+    public bool RangePlural;
+
     /// <summary>The rounding type: "fractionDigits", "significantDigits", "morePrecision" or "lessPrecision".</summary>
     public string RoundingType = "fractionDigits";
 
     private NumberFormatInfo Info => IntlLocales.Culture(DataLocale).NumberFormat;
 
     private string Language => IntlLocales.Language(DataLocale);
+
+    /// <summary>
+    /// The key of every own CLDR table of the formatter (#1604): zh-Hant for Traditional Chinese (the Hant script, or Taiwan,
+    /// Hong Kong and Macao without a script; zh-Hans-HK stays zh), en-IN for Indian English, the language otherwise.
+    /// </summary>
+    private string DataKey
+    {
+        get
+        {
+            var subtags = DataLocale.Split('-');
+            return subtags[0] switch
+            {
+                "zh" when subtags.Contains("Hant") || (!subtags.Contains("Hans") && subtags.Any(t => t is "TW" or "HK" or "MO")) => "zh-Hant",
+                "en" when subtags.Contains("IN") => "en-IN",
+                var language => language,
+            };
+        }
+    }
 
     // ----- Digits -----
 
@@ -95,18 +117,7 @@ internal sealed class NumberFormatter
         var nonZero = rest.Any(d => d != 0);
         var half = rest.Count == 0 ? -1 : rest[0] > 5 || (rest[0] == 5 && rest.Skip(1).Any(d => d != 0)) ? 1 : rest[0] == 5 ? 0 : -1;
         var lastOdd = kept.Count > 0 && kept[^1] % 2 == 1;
-        var up = RoundingMode switch
-        {
-            "ceil" => nonZero && !negative,
-            "floor" => nonZero && negative,
-            "expand" => nonZero,
-            "trunc" => false,
-            "halfCeil" => half > 0 || (half == 0 && !negative),
-            "halfFloor" => half > 0 || (half == 0 && negative),
-            "halfTrunc" => half > 0,
-            "halfEven" => half > 0 || (half == 0 && lastOdd),
-            _ => half >= 0,
-        };
+        var up = RoundsUp(nonZero, half, lastOdd, negative);
         var newExponent = exponent;
         if (keep <= 0)
         {
@@ -142,6 +153,53 @@ internal sealed class NumberFormatter
         return kept.Count == 0 ? ([], 1) : (kept, newExponent);
     }
 
+    /// <summary>Whether the rounding mode rounds away from zero: the rest is non-zero, above (1), at (0) or below (-1) the half.</summary>
+    private bool RoundsUp(bool nonZero, int half, bool lastOdd, bool negative) => RoundingMode switch
+    {
+        "ceil" => nonZero && !negative,
+        "floor" => nonZero && negative,
+        "expand" => nonZero,
+        "trunc" => false,
+        "halfCeil" => half > 0 || (half == 0 && !negative),
+        "halfFloor" => half > 0 || (half == 0 && negative),
+        "halfTrunc" => half > 0,
+        "halfEven" => half > 0 || (half == 0 && lastOdd),
+        _ => half >= 0,
+    };
+
+    /// <summary>
+    /// Rounds to a multiple of the rounding increment in units of 10^-fractionDigits, on the exact digits (ECMA-402
+    /// ToRawFixed with roundingIncrement), so 1.15 with increment 10 at two digits is 1.20, not 1.10 of the double 1.1499….
+    /// </summary>
+    private (List<int> Digits, int Exponent) RoundToIncrement(List<int> digits, int exponent, int fractionDigits, bool negative)
+    {
+        if (digits.Count == 0)
+        {
+            return ([], 1);
+        }
+
+        var mantissa = BigInteger.Parse(string.Concat(digits), CultureInfo.InvariantCulture);
+        var shift = exponent - digits.Count + fractionDigits;
+        var numerator = shift >= 0 ? mantissa * BigInteger.Pow(10, shift) : mantissa;
+        var denominator = (shift >= 0 ? BigInteger.One : BigInteger.Pow(10, -shift)) * RoundingIncrement;
+        var quotient = BigInteger.DivRem(numerator, denominator, out var remainder);
+        var twice = remainder * 2;
+        var half = twice > denominator ? 1 : twice == denominator ? 0 : -1;
+        if (RoundsUp(!remainder.IsZero, half, !quotient.IsEven, negative))
+        {
+            quotient++;
+        }
+
+        var units = (quotient * RoundingIncrement).ToString(CultureInfo.InvariantCulture);
+        if (units == "0")
+        {
+            return ([], 1);
+        }
+
+        var (d, e) = Decompose(units);
+        return (d, e - fractionDigits);
+    }
+
     /// <summary>The integer and fraction digits of |x| rounded as the options say (ECMA-402 FormatNumericToString).</summary>
     public (string Integer, string Fraction) ToDigits(double x)
     {
@@ -159,12 +217,9 @@ internal sealed class NumberFormatter
 
         (List<int>, int, int MinFrac) ByFraction()
         {
-            var (d, e) = Round(digits, exponent, exponent + maxFrac, negative);
-            if (RoundingIncrement > 1 && maxFrac >= 0)
-            {
-                var scaled = Math.Round(Math.Abs(x) * Math.Pow(10, maxFrac) / RoundingIncrement, MidpointRounding.AwayFromZero) * RoundingIncrement / Math.Pow(10, maxFrac);
-                (d, e) = Decompose(scaled);
-            }
+            var (d, e) = RoundingIncrement > 1
+                ? RoundToIncrement(digits, exponent, maxFrac, negative)
+                : Round(digits, exponent, exponent + maxFrac, negative);
 
             return (d, e, minFrac);
         }
@@ -240,10 +295,10 @@ internal sealed class NumberFormatter
         var isZero = x == 0;
         if (double.IsNaN(x))
         {
-            number.Add(new Part("nan", "NaN"));
+            number.Add(new Part("nan", info.NaNSymbol));
             negative = false;
         }
-        else if (double.IsInfinity(x))
+        else if (double.IsInfinity(x) && ExactValue is null)
         {
             number.Add(new Part("infinity", "∞"));
         }
@@ -316,7 +371,7 @@ internal sealed class NumberFormatter
         {
             "never" => null,
             "always" => negative ? "-" : "+",
-            "exceptZero" => isZero ? null : negative ? "-" : "+",
+            "exceptZero" => isZero || double.IsNaN(x) ? null : negative ? "-" : "+",
             "negative" => negative && !isZero ? "-" : null,
             _ => negative ? "-" : null,
         };
@@ -325,7 +380,7 @@ internal sealed class NumberFormatter
             sign = "+";
         }
 
-        var accounting = Style == "currency" && CurrencySign == "accounting" && sign == "-" && Language == "en";
+        var accounting = Style == "currency" && CurrencySign == "accounting" && sign == "-" && DataKey is "en" or "en-IN" or "ja" or "ko" or "zh" or "zh-Hant";
         if (sign is not null && !accounting)
         {
             parts.Add(new Part(sign == "-" ? "minusSign" : "plusSign", sign == "-" ? info.NegativeSign : info.PositiveSign));
@@ -397,6 +452,109 @@ internal sealed class NumberFormatter
 
         return parts;
     }
+
+    /// <summary>
+    /// The parts of a range (ECMA-402 PartitionNumberRangePattern) from the parts of its two ends: the same text both times
+    /// is the approximately sign before the one number; otherwise ICU's collapse heuristic: the unit is shared when both
+    /// ends have the same, the sign, currency and percent too when they are the same and longer than one character
+    /// ("+$2.90–3.10", "3–5m", but "$3 – $5" and "-10 – -5°C"), and the range separator gets spaces when one of them repeats.
+    /// </summary>
+    public List<Part> RangeParts(List<Part> start, List<Part> end)
+    {
+        if (string.Concat(start.Select(p => p.Value)) == string.Concat(end.Select(p => p.Value)))
+        {
+            // CLDR's approximatelySign: ≈ in German, 約 in Japanese, ~ otherwise.
+            var approximately = DataKey switch { "de" => "≈", "ja" => "約", _ => "~" };
+            return [new Part("approximatelySign", approximately, "shared"), .. start.Select(p => p with { Source = "shared" })];
+        }
+
+        // The compact affix belongs to the pattern (ICU's middle modifier), not to the number: "3K – 5K", "3–5 Mio.".
+        static bool IsNumber(Part p) => p.Type is "integer" or "group" or "decimal" or "fraction" or "nan" or "infinity"
+            or "exponentSeparator" or "exponentMinusSign" or "exponentInteger";
+
+        // ICU's modifiers: the outer one is the unit (or the currency's long name) with the space beside it, the middle one the
+        // rest of the affixes (sign, currency symbol, percent, compact, the accounting parentheses). The unit before the number
+        // comes first, the one after it last. Both ends take the plural form "other" (RangePlural), so the same unit has the
+        // same text at both ends, as ICU treats unit patterns that differ only in their plural form as the same.
+        var longCurrency = Style == "currency" && CurrencyDisplay == "name";
+        bool IsOuter(Part p) => p.Type == "unit" || (longCurrency && p.Type == "currency");
+        Sides Split(List<Part> parts)
+        {
+            var first = parts.FindIndex(IsNumber);
+            var last = parts.FindLastIndex(IsNumber);
+            var prefix = parts[..first];
+            var suffix = parts[(last + 1)..];
+            var outerPrefixEnd = prefix.FindLastIndex(IsOuter) + 1;
+            if (outerPrefixEnd > 0 && outerPrefixEnd < prefix.Count && prefix[outerPrefixEnd].Type == "literal")
+            {
+                outerPrefixEnd++;
+            }
+
+            var outerSuffixStart = suffix.FindIndex(IsOuter);
+            if (outerSuffixStart < 0)
+            {
+                outerSuffixStart = suffix.Count;
+            }
+            else if (outerSuffixStart > 0 && suffix[outerSuffixStart - 1].Type == "literal")
+            {
+                outerSuffixStart--;
+            }
+
+            return new Sides(prefix[..outerPrefixEnd], prefix[outerPrefixEnd..], parts[first..(last + 1)], suffix[..outerSuffixStart], suffix[outerSuffixStart..]);
+        }
+
+        static string Text(List<Part> parts) => string.Concat(parts.Select(p => p.Value));
+        var x = Split(start);
+        var y = Split(end);
+        var collapseOuter = Text(x.OuterPrefix) == Text(y.OuterPrefix) && Text(x.OuterSuffix) == Text(y.OuterSuffix);
+        var middle = Text(x.MiddlePrefix) + Text(x.MiddleSuffix);
+        // ICU's heuristic (UNUM_RANGE_COLLAPSE_AUTO): the middle one only when the outer one is shared and it is longer than
+        // one character ("+$2.90–3.10", but "$3 – $5" and "-10 – -5°C").
+        var collapseMiddle = collapseOuter && Text(x.MiddlePrefix) == Text(y.MiddlePrefix) && Text(x.MiddleSuffix) == Text(y.MiddleSuffix)
+            && middle.EnumerateRunes().Count() > 1;
+        var outer = Text(x.OuterPrefix) + Text(x.OuterSuffix);
+        // CLDR's range pattern: "{0} - {1}" in Portuguese, "{0}～{1}" in Japanese, "{0}–{1}" otherwise; spaces around it when a
+        // modifier repeats.
+        var separator = DataKey switch { "pt" => " - ", "ja" => "～", _ => "–" };
+        var repeats = (!collapseMiddle && (middle.Length > 0 || Text(y.MiddlePrefix).Length + Text(y.MiddleSuffix).Length > 0))
+            || (!collapseOuter && (outer.Length > 0 || Text(y.OuterPrefix).Length + Text(y.OuterSuffix).Length > 0));
+        if (repeats && !separator.StartsWith(' '))
+        {
+            separator = " " + separator + " ";
+        }
+
+        static IEnumerable<Part> As(IEnumerable<Part> parts, string source) => parts.Select(p => p with { Source = source });
+        var result = new List<Part>();
+        if (!collapseOuter)
+        {
+            result.AddRange(As(start, "startRange"));
+            result.Add(new Part("literal", separator, "shared"));
+            result.AddRange(As(end, "endRange"));
+            return result;
+        }
+
+        result.AddRange(As(x.OuterPrefix, "shared"));
+        if (collapseMiddle)
+        {
+            result.AddRange(As(x.MiddlePrefix, "shared"));
+            result.AddRange(As(x.Number, "startRange"));
+            result.Add(new Part("literal", separator, "shared"));
+            result.AddRange(As(y.Number, "endRange"));
+            result.AddRange(As(x.MiddleSuffix, "shared"));
+        }
+        else
+        {
+            result.AddRange(As([.. x.MiddlePrefix, .. x.Number, .. x.MiddleSuffix], "startRange"));
+            result.Add(new Part("literal", separator, "shared"));
+            result.AddRange(As([.. y.MiddlePrefix, .. y.Number, .. y.MiddleSuffix], "endRange"));
+        }
+
+        result.AddRange(As(x.OuterSuffix, "shared"));
+        return result;
+    }
+
+    /// <summary>The parts of one end of a range: the outer affixes (the unit), the middle ones and the number between them.</summary>
+    private readonly record struct Sides(List<Part> OuterPrefix, List<Part> MiddlePrefix, List<Part> Number, List<Part> MiddleSuffix, List<Part> OuterSuffix);
 
     private static void AddLiteral(List<Part> parts, string? text)
     {
@@ -478,12 +636,17 @@ internal sealed class NumberFormatter
     private List<(int Exponent, string? Suffix, string? One)> CompactTable()
     {
         var longForm = CompactDisplay == "long";
-        return Language switch
+        return DataKey switch
         {
             "de" => longForm
                 ? [(0, null, null), (3, " Tausend", null), (6, " Millionen", " Million"), (9, " Milliarden", " Milliarde"), (12, " Billionen", " Billion")]
                 : [(0, null, null), (6, " Mio.", null), (9, " Mrd.", null), (12, " Bio.", null)],
-            "ja" or "zh" => [(0, null, null), (4, "万", null), (8, Language == "ja" ? "億" : "亿", null), (12, "兆", null)],
+            "ja" or "zh" => [(0, null, null), (4, "万", null), (8, DataKey == "ja" ? "億" : "亿", null), (12, "兆", null)],
+            "zh-Hant" => [(0, null, null), (4, "萬", null), (8, "億", null), (12, "兆", null)],
+            "ko" => [(0, null, null), (3, "천", null), (4, "만", null), (8, "억", null), (12, "조", null)],
+            "en-IN" => longForm
+                ? [(0, null, null), (3, " thousand", null), (5, " lakh", null), (7, " crore", null)]
+                : [(0, null, null), (3, "K", null), (5, "L", null), (7, "Cr", null)],
             _ => longForm
                 ? [(0, null, null), (3, " thousand", null), (6, " million", null), (9, " billion", null), (12, " trillion", null)]
                 : [(0, null, null), (3, "K", null), (6, "M", null), (9, "B", null), (12, "T", null)],
@@ -524,6 +687,12 @@ internal sealed class NumberFormatter
                 return known.Name ?? code;
             case "narrowSymbol":
                 return known.Narrow ?? code;
+        }
+
+        // CLDR's symbol of the US dollar in Korean and Chinese (#1604); .NET knows a currency's symbol only in its own region.
+        if (code == "USD" && DataKey is "ko" or "zh" or "zh-Hant")
+        {
+            return "US$";
         }
 
         if (!IntlLocales.Invariant)
@@ -586,12 +755,104 @@ internal sealed class NumberFormatter
         ["yard"] = ("yd", "yd", "yard", "yards"), ["year"] = ("yr", "y", "year", "years"),
     };
 
+    /// <summary>
+    /// CLDR's unit patterns (short, narrow, long for one and other; {0} is the number) of the locales test262 checks and a few
+    /// common units (#1604): German, Japanese, Korean and Traditional Chinese. Other locales and units use the English names.
+    /// </summary>
+    private static readonly Dictionary<(string Locale, string Unit), (string Short, string Narrow, string LongOne, string LongOther)> LocalUnits = new()
+    {
+        [("de", "kilometer-per-hour")] = ("{0} km/h", "{0} km/h", "{0} Kilometer pro Stunde", "{0} Kilometer pro Stunde"),
+        [("de", "kilometer")] = ("{0} km", "{0} km", "{0} Kilometer", "{0} Kilometer"),
+        [("de", "meter")] = ("{0} m", "{0} m", "{0} Meter", "{0} Meter"),
+        [("de", "kilogram")] = ("{0} kg", "{0} kg", "{0} Kilogramm", "{0} Kilogramm"),
+        [("de", "hour")] = ("{0} Std.", "{0} Std.", "{0} Stunde", "{0} Stunden"),
+        [("de", "minute")] = ("{0} Min.", "{0} Min.", "{0} Minute", "{0} Minuten"),
+        [("de", "second")] = ("{0} Sek.", "{0} s", "{0} Sekunde", "{0} Sekunden"),
+        [("ja", "kilometer-per-hour")] = ("{0} km/h", "{0}km/h", "時速 {0} キロメートル", "時速 {0} キロメートル"),
+        [("ja", "kilometer")] = ("{0} km", "{0}km", "{0} キロメートル", "{0} キロメートル"),
+        [("ja", "meter")] = ("{0} m", "{0}m", "{0} メートル", "{0} メートル"),
+        [("ja", "kilogram")] = ("{0} kg", "{0}kg", "{0} キログラム", "{0} キログラム"),
+        [("ja", "hour")] = ("{0} 時間", "{0}時間", "{0} 時間", "{0} 時間"),
+        [("ja", "minute")] = ("{0} 分", "{0}分", "{0} 分", "{0} 分"),
+        [("ja", "second")] = ("{0} 秒", "{0}秒", "{0} 秒", "{0} 秒"),
+        [("ko", "kilometer-per-hour")] = ("{0}km/h", "{0}km/h", "시속 {0}킬로미터", "시속 {0}킬로미터"),
+        [("ko", "kilometer")] = ("{0}km", "{0}km", "{0}킬로미터", "{0}킬로미터"),
+        [("ko", "meter")] = ("{0}m", "{0}m", "{0}미터", "{0}미터"),
+        [("ko", "kilogram")] = ("{0}kg", "{0}kg", "{0}킬로그램", "{0}킬로그램"),
+        [("ko", "hour")] = ("{0}시간", "{0}시간", "{0}시간", "{0}시간"),
+        [("ko", "minute")] = ("{0}분", "{0}분", "{0}분", "{0}분"),
+        [("ko", "second")] = ("{0}초", "{0}초", "{0}초", "{0}초"),
+        [("zh-Hant", "kilometer-per-hour")] = ("{0} 公里/小時", "{0}公里/小時", "每小時 {0} 公里", "每小時 {0} 公里"),
+        [("zh-Hant", "kilometer")] = ("{0} 公里", "{0}公里", "{0} 公里", "{0} 公里"),
+        [("zh-Hant", "meter")] = ("{0} 公尺", "{0}公尺", "{0} 公尺", "{0} 公尺"),
+        [("zh-Hant", "kilogram")] = ("{0} 公斤", "{0}公斤", "{0} 公斤", "{0} 公斤"),
+        [("zh-Hant", "hour")] = ("{0} 小時", "{0}小時", "{0} 小時", "{0} 小時"),
+        [("zh-Hant", "minute")] = ("{0} 分鐘", "{0}分", "{0} 分鐘", "{0} 分鐘"),
+        [("zh-Hant", "second")] = ("{0} 秒", "{0}秒", "{0} 秒", "{0} 秒"),
+    };
+
+    /// <summary>
+    /// The number in a unit pattern of <see cref="LocalUnits"/>: the text before and after {0} is the unit, the spaces at its
+    /// edges are literals; the text before goes before the sign (時速 -987 キロメートル).
+    /// </summary>
+    private static void AddUnitPattern(List<Part> parts, List<Part> number, string pattern)
+    {
+        static List<Part> Affix(string text)
+        {
+            var core = text.Trim();
+            var start = text.IndexOf(core, StringComparison.Ordinal);
+            var result = new List<Part>();
+            if (core.Length == 0)
+            {
+                return text.Length > 0 ? [new Part("literal", text)] : result;
+            }
+
+            if (start > 0)
+            {
+                result.Add(new Part("literal", text[..start]));
+            }
+
+            result.Add(new Part("unit", core));
+            if (start + core.Length < text.Length)
+            {
+                result.Add(new Part("literal", text[(start + core.Length)..]));
+            }
+
+            return result;
+        }
+
+        var at = pattern.IndexOf("{0}", StringComparison.Ordinal);
+        parts.InsertRange(0, Affix(pattern[..at]));
+        parts.AddRange(number);
+        parts.AddRange(Affix(pattern[(at + 3)..]));
+    }
+
+    /// <summary>
+    /// Whether the number as shown is exactly one, the singular of the unit names: the rounded digits (1.2 with no fraction
+    /// digits shows 1), not the raw value; never in a range (<see cref="RangePlural"/>).
+    /// </summary>
+    private bool ShowsOne(List<Part> number) => !RangePlural
+        && string.Concat(number.Where(p => p.Type == "integer").Select(p => p.Value)) == Transliterate("1")
+        && !number.Any(p => p.Type is "fraction" or "exponentInteger" or "compact");
+
     private void AddUnit(List<Part> parts, List<Part> number, double x)
     {
         var unit = Unit!;
+        if (LocalUnits.TryGetValue((DataKey, unit), out var local))
+        {
+            var singular = ShowsOne(number);
+            AddUnitPattern(parts, number, UnitDisplay switch
+            {
+                "narrow" => local.Narrow,
+                "long" => singular ? local.LongOne : local.LongOther,
+                _ => local.Short,
+            });
+            return;
+        }
+
         var per = unit.IndexOf("-per-", StringComparison.Ordinal);
         var (first, second) = per > 0 ? (unit[..per], unit[(per + 5)..]) : (unit, (string?)null);
-        var one = Math.Abs(x) == 1 && Language == "en" && !number.Any(p => p.Type == "fraction");
+        var one = Language == "en" && ShowsOne(number);
         var names = Units[first];
         string text;
         var space = " ";
@@ -641,12 +902,21 @@ internal sealed class NumberFormatter
 
     // ----- Numbering systems -----
 
+    /// <summary>The numbering systems with simple digits (ECMA-402's table of them, UTS #35): the code point of their zero.</summary>
     public static readonly Dictionary<string, int> DigitZeros = new(StringComparer.Ordinal)
     {
-        ["latn"] = '0', ["arab"] = 0x660, ["arabext"] = 0x6F0, ["bali"] = 0x1B50, ["beng"] = 0x9E6, ["deva"] = 0x966, ["fullwide"] = 0xFF10,
-        ["gujr"] = 0xAE6, ["guru"] = 0xA66, ["khmr"] = 0x17E0, ["knda"] = 0xCE6, ["laoo"] = 0xED0, ["limb"] = 0x1946, ["mlym"] = 0xD66,
-        ["mong"] = 0x1810, ["mymr"] = 0x1040, ["orya"] = 0xB66, ["tamldec"] = 0xBE6, ["telu"] = 0xC66, ["thai"] = 0xE50, ["tibt"] = 0xF20,
-        ["hanidec"] = -1,
+        ["adlm"] = 0x1E950, ["ahom"] = 0x11730, ["arab"] = 0x660, ["arabext"] = 0x6F0, ["bali"] = 0x1B50, ["beng"] = 0x9E6, ["bhks"] = 0x11C50,
+        ["brah"] = 0x11066, ["cakm"] = 0x11136, ["cham"] = 0xAA50, ["deva"] = 0x966, ["diak"] = 0x11950, ["fullwide"] = 0xFF10, ["gara"] = 0x10D40,
+        ["gong"] = 0x11DA0, ["gonm"] = 0x11D50, ["gujr"] = 0xAE6, ["gukh"] = 0x16130, ["guru"] = 0xA66, ["hmng"] = 0x16B50, ["hmnp"] = 0x1E140,
+        ["java"] = 0xA9D0, ["kali"] = 0xA900, ["kawi"] = 0x11F50, ["khmr"] = 0x17E0, ["knda"] = 0xCE6, ["krai"] = 0x16D70, ["lana"] = 0x1A80,
+        ["lanatham"] = 0x1A90, ["laoo"] = 0xED0, ["latn"] = '0', ["lepc"] = 0x1C40, ["limb"] = 0x1946, ["mathbold"] = 0x1D7CE, ["mathdbl"] = 0x1D7D8,
+        ["mathmono"] = 0x1D7F6, ["mathsanb"] = 0x1D7EC, ["mathsans"] = 0x1D7E2, ["mlym"] = 0xD66, ["modi"] = 0x11650, ["mong"] = 0x1810,
+        ["mroo"] = 0x16A60, ["mtei"] = 0xABF0, ["mymr"] = 0x1040, ["mymrepka"] = 0x116DA, ["mymrpao"] = 0x116D0, ["mymrshan"] = 0x1090,
+        ["mymrtlng"] = 0xA9F0, ["nagm"] = 0x1E4F0, ["newa"] = 0x11450, ["nkoo"] = 0x7C0, ["olck"] = 0x1C50, ["onao"] = 0x1E5F1, ["orya"] = 0xB66,
+        ["osma"] = 0x104A0, ["outlined"] = 0x1CCF0, ["rohg"] = 0x10D30, ["saur"] = 0xA8D0, ["segment"] = 0x1FBF0, ["shrd"] = 0x111D0,
+        ["sind"] = 0x112F0, ["sinh"] = 0xDE6, ["sora"] = 0x110F0, ["sund"] = 0x1BB0, ["sunu"] = 0x11BF0, ["takr"] = 0x116C0, ["talu"] = 0x19D0,
+        ["tamldec"] = 0xBE6, ["telu"] = 0xC66, ["thai"] = 0xE50, ["tibt"] = 0xF20, ["tirh"] = 0x114D0, ["tnsa"] = 0x16AC0, ["tols"] = 0x11DE0,
+        ["vaii"] = 0xA620, ["wara"] = 0x118E0, ["wcho"] = 0x1E2F0, ["hanidec"] = -1,
     };
 
     private const string Hanidec = "〇一二三四五六七八九";

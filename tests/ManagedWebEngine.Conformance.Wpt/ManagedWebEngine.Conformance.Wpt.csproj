@@ -24,6 +24,10 @@
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The headless host's own PNG encoder, shared as source: the Acid3 step encodes the page's final frame (#1603). -->
+    <Compile Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\PngEncoder.cs" Link="PngEncoder.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Decodes the rendered PNGs for the pixel comparison. -->
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
