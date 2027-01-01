@@ -49,6 +49,7 @@ css/CSS2/backgrounds/background-image-applies-to-014.xht
 css/CSS2/backgrounds/background-image-applies-to-015.xht
 css/CSS2/backgrounds/background-reset-001.xht
 css/CSS2/backgrounds/background-root-020.xht
+css/CSS2/backgrounds/background-root-103.xht
 css/CSS2/borders/border-001.xht
 css/CSS2/borders/border-bottom-001.xht
 css/CSS2/borders/border-bottom-006.xht
@@ -1917,6 +1918,7 @@ css/css-backgrounds/background-origin/origin-content-box.html
 css/css-backgrounds/background-origin/origin-content-box_with_radius.html
 css/css-backgrounds/background-origin/origin-padding-box.html
 css/css-backgrounds/background-position/background-position-bottom-right-repeat-round.html
+css/css-backgrounds/background-position/background-position-right-in-body.html
 css/css-backgrounds/background-repeat-round-1c.html
 css/css-backgrounds/background-repeat/gradient-repeat-spaced-with-borders.html
 css/css-backgrounds/background-rounded-image-clip-001.html
@@ -3092,6 +3094,7 @@ css/css-lists/outside-marker-with-relpos-block-content.html
 css/css-lists/outside-marker-with-text-indent.html
 css/css-lists/pseudo-element-remove-update.html
 css/css-masking/clip-path/animations/clip-path-animation-cancel.html
+css/css-masking/clip-path/animations/clip-path-animation-circle-0-percent.html
 css/css-masking/clip-path/animations/clip-path-animation-custom-property.html
 css/css-masking/clip-path/animations/clip-path-animation-ellipse-mixed-change.html
 css/css-masking/clip-path/animations/clip-path-animation-ellipse.html
@@ -3905,6 +3908,8 @@ css/css-transforms/transform-abspos-004.html
 css/css-transforms/transform-abspos-005.html
 css/css-transforms/transform-applies-to-002.xht
 css/css-transforms/transform-background-001.html
+css/css-transforms/transform-background-006.html
+css/css-transforms/transform-background-007.html
 css/css-transforms/transform-background-008.html
 css/css-transforms/transform-clip-001.html
 css/css-transforms/transform-compound-001.html
@@ -4005,6 +4010,7 @@ css/css-transforms/transform-propagate-inherit-boolean-001.html
 css/css-transforms/transform-root-bg-001.html
 css/css-transforms/transform-root-bg-002.html
 css/css-transforms/transform-root-bg-003.html
+css/css-transforms/transform-root-bg-004.html
 css/css-transforms/transform-rounding-001.html
 css/css-transforms/transform-scale-001.html
 css/css-transforms/transform-scale-002.html
@@ -4514,7 +4520,11 @@ css/selectors/nth-last-child-specificity-3.html
 css/selectors/nth-last-child-specificity-4.html
 css/selectors/nth-of-selector-before.html
 css/selectors/selection-image-002.html
+css/selectors/selector-placeholder-shown-type-change-001.html
+css/selectors/selector-placeholder-shown-type-change-002.html
+css/selectors/selector-placeholder-shown-type-change-003.html
 css/selectors/selector-read-write-type-change-001.html
+css/selectors/selector-read-write-type-change-002.html
 css/selectors/selector-required-type-change-001.html
 css/selectors/selector-required.html
 css/selectors/selector-structural-pseudo-root.html

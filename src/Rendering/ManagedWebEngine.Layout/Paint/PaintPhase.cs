@@ -229,10 +229,16 @@ public sealed class PaintPhase : IPaintPhase
     }
 
     // The box whose background image layers are the canvas's: the root element's, else the body's if the root element has
-    // no background at all; null without image layers.
+    // no background at all; null without image layers, and for a root element with a filter, which filters the canvas too:
+    // its box paints them then, inside the filter.
     private static BoxFragment? CanvasImageOwner(BoxFragment rootElement)
     {
         var style = rootElement.Style;
+        if (style.Filter.Count > 0)
+        {
+            return null;
+        }
+
         var owner = style.BackgroundColor.A == 0 && style.BackgroundLayers.All(layer => layer.Image is null)
             ? rootElement.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { IsHtml: true, LocalName: HtmlNames.Body })
             : rootElement;
