@@ -303,9 +303,37 @@ script part is therefore in "other"; a finding for the epic, not fixed here.
 
 ### Speedometer
 
-Not measured in this session: Speedometer 3 takes up to 45 min per engine (`tests/ManagedWebEngine.Benchmarks.Speedometer`,
-`--total-minutes 45`), more than the session had left after the real sites. The nightly run with `--both-engines` measures it
-per engine; its per-step comparison (`engines.md`) shows the first step each workload did not finish.
+A short run per engine, not the nightly's 45 minutes: `dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c
+Release -- tests/data/speedometer <folder> --total-minutes 5 --workload-seconds 30 --steps`, once more with `--engine il`.
+Neither engine finishes a workload (score: none, 0 of 20; Chromium 6.9 and 7.7 in the same runs). The first obstacle per
+workload, the first console error (the later workloads did not get their turn within the five minutes):
+
+| Workload | Jint | Script.IL |
+|---|---|---|
+| TodoMVC-JavaScript-ES5 | timed out in 30.4 s: Uncaught TypeError: Property 'replaceChildren' of object is not a function | timed out in 30.4 s: Uncaught TypeError: element.replaceChildren is not a function |
+| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | timed out in 30.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.4 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-WebComponents | timed out in 30.5 s: Uncaught TypeError: Property 'importNode' of object is not a function | timed out in 30.4 s: Uncaught TypeError: document.importNode is not a function |
+| TodoMVC-React-Complex-DOM | timed out in 30.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.5 s: TypeError: Cannot read properties of undefined (reading 'history') (http://127.0.0.1:31700/resources/todomvc/architecture-examples/react-complex/dist/index.html#/home:0) |
+| TodoMVC-React-Redux | timed out in 30.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.5 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Backbone | timed out in 30.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 30.4 s: Uncaught TypeError: r.document.open is not a function |
+| TodoMVC-Angular-Complex-DOM | timed out in 30.5 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.5 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Vue | timed out in 30.4 s: Uncaught TypeError: Property 'click' of object is not a function | timed out in 30.4 s: Uncaught ReferenceError: SVGElement is not defined |
+| TodoMVC-jQuery | timed out in 30.4 s: Uncaught TypeError: Property 'open' of object is not a function | timed out in 30.4 s: Uncaught TypeError: c.open is not a function |
+| TodoMVC-Preact-Complex-DOM | timed out in 10.0 s | timed out in 10.6 s: Uncaught (in promise) TypeError: console.assert is not a function |
+| TodoMVC-Svelte-Complex-DOM | not run (5 min budget) | not run (5 min budget) |
+| TodoMVC-Lit-Complex-DOM | not run (5 min budget) | not run (5 min budget) |
+| NewsSite-Next | not run (5 min budget) | not run (5 min budget) |
+| NewsSite-Nuxt | not run (5 min budget) | not run (5 min budget) |
+| Editor-CodeMirror | not run (5 min budget) | not run (5 min budget) |
+| Editor-TipTap | not run (5 min budget) | not run (5 min budget) |
+| Charts-observable-plot | not run (5 min budget) | not run (5 min budget) |
+| Charts-chartjs | not run (5 min budget) | not run (5 min budget) |
+| React-Stockcharts-SVG | not run (5 min budget) | not run (5 min budget) |
+| Perf-Dashboard | not run (5 min budget) | not run (5 min budget) |
+
+Jint's "Property 'click' of object is not a function" is the runner's click on an element of the workload's frame, where the
+own engine stops earlier, at `console.assert` of the runner. A full run per engine with the nightly's budget (`tests/run-autotest.sh
+--speedometer --both-engines`) gives the workloads after TodoMVC-Preact.
 
 ### New benchmarks
 
