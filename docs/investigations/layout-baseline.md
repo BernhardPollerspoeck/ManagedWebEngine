@@ -198,6 +198,48 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## Style through a builder, cascade without sorting (#1618)
+
+Measured on 2027-01-01 in the agent container (8 logical cores): `main` at `09ea03281` against the ticket branch of #1618 at
+`5f8abc858`, one run each of `tests/run-benchmarks.sh <folder> --filter '*PipelineBenchmarks.Style*' '*DomChangeBenchmarks*'`
+(the short job), nothing else running. One run each: read the times as a direction; the allocations hardly vary between runs.
+
+What changed: `StyleComputer` collects an element's values in a mutable `StyleBuilder` (one property per init property of
+`ComputedStyle`) and builds one record at the end, instead of a copy of the whole record per declared property and several
+more at the end of `Compute`; the custom properties go in before that one record is built. The cascade finds the winner
+per property in one pass, by the highest cascade key (origin and importance, context, style attribute, layer, specificity,
+order, place in the block), instead of a sorted list of tuples per element and again per pseudo-element; the cascaded values,
+their keys, the flow-relative mapping and the matched rules sit in dictionaries and a list reused per thread.
+`RuleSet.Match` fills that list without LINQ (a rule sits in one bucket; only a class named twice is looked up once).
+`Equals` of two `ComputedStyle` records already stops at the first different property (the compiler's record equality).
+
+`PipelineBenchmarks.Style`, the full cascade of a page:
+
+| Page | main: mean | main: allocated | #1618: mean | #1618: allocated | Allocated, #1618 / main |
+|---|---:|---:|---:|---:|---:|
+| generated/table-2000-rows | 167.8 ms | 319.0 MB | 83.6 ms | 41.9 MB | 0.13 |
+| generated/paragraphs-10000 | 170.6 ms | 283.5 MB | 129.6 ms | 84.8 MB | 0.30 |
+| generated/rules-5000 | 11.4 ms | 10.0 MB | 8.6 ms | 4.3 MB | 0.43 |
+| generated/deep-nesting-200 | 2.4 ms | 2.9 MB | 1.0 ms | 0.75 MB | 0.26 |
+| scroll/fixed-height-table | 7.2 ms | 5.1 MB | 1.4 ms | 0.94 MB | 0.19 |
+| basics/article | 0.61 ms | 0.44 MB | 0.24 ms | 0.19 MB | 0.43 |
+| All 142 pages, sum | 435.6 ms | 706 MB | 265.3 ms | 165 MB | 0.23 |
+
+The median page allocates 0.44 of before and takes 0.62 of the time. On small pages a fixed part that is no per-element cost
+weighs more (the rule set and the parsed sheets of the benchmark's style update); the large generated pages show the cost per
+element: 2,000 table rows from 319 to 42 MB, 10,000 paragraphs from 29 KB to 8.7 KB per paragraph.
+
+`DomChangeBenchmarks` (the page of "Micro-benchmarks" above):
+
+| Change | main: mean | main: allocated | #1618: mean | #1618: allocated |
+|---|---:|---:|---:|---:|
+| Typing | 6.1 ms | 0.51 MB | 2.8 ms | 0.51 MB |
+| ListInsert | 188.7 ms | 163.1 MB | 147.5 ms | 116.8 MB |
+| ClassToggle | 148.5 ms | 29.5 MB | 156.1 ms | 7.9 MB |
+
+ClassToggle restyles the 2000 list items: its allocation falls to a quarter, its time stays (the style update is not the
+larger part of it). Typing restyles nothing. ListInsert's allocation is mostly layout (the 1000 items after the insert).
+
 ## Measure again
 
 ```
