@@ -3463,8 +3463,8 @@ there is (a zone that abolished daylight saving time ends its transitions with t
 files exist. `TimeZoneInfo` covers the years 1 to 9999, after them a zone keeps its edge offset. `timeZoneId` keeps the
 name as given (in the data's spelling, no canonicalisation); `equals` treats UTC's aliases as one zone and, with
 `tzdata.zi`, a link as its zone; without it (Windows) only the name decides, since `TimeZoneInfo` maps different IANA
-zones to one Windows zone. Intl keeps its own canonicalising lookup otherwise (`Intl.DateTimeFormat` still turns UTC's
-aliases into `UTC`, which three canonical-tz tests of intl402 reject). The ISO 8601 calendar only: test262's
+zones to one Windows zone. Intl keeps its own canonicalising lookup otherwise (`Intl.DateTimeFormat` keeps UTC's
+aliases as given since #1605, 9.150). The ISO 8601 calendar only: test262's
 `built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own engine.
 test262: `Temporal` and `canonical-tz` are off the own engine's skip list (`RunsAnyway` is gone); `built-ins/Temporal`
 passes 4626 of 4626, the own engine's run 46039 of 46784, intl402 1094 of 3207 (its Temporal tests fail on the
@@ -4373,3 +4373,25 @@ features pass, among them the two of `Temporal/Duration/prototype/toLocaleString
 | Process boundary | — | `MediaProcess.GrantSystemAudioAsync`: the host grants the renderer's token the system's sound for one open (message `GrantScreen` of kind `SystemAudio`) before the answer goes on; the media message `OpenSystemAudio` (36) opens it only with that grant, the test tone always; `RevokeScreens` takes it back; `RendererProcessManager` merges `ScreenAudio` of a page and its frames' renderers into the state for the host | a renderer may not listen to the system unasked |
 | tests | — | Core `MediaCaptureTests` (a track only when allowed, none when not or with `systemAudio: 'exclude'`, the end with the share), the capture contract with the test tone (GStreamer `audiotestsrc`, and through the process), the grant through the media process, `PipeWireAudioRouterTests` over a pw-dump graph (also whether PipeWire handles the sound), the option in `ScreenCaptureDialogTests` and `screen-capture-dialog.png`, the question after the portal with its answers and `system-audio-question.png`, the selection's sound from the own dialog or the question, "Bildschirm und Ton werden geteilt" in `capture-indicator.png` | the ticket |
 | — | — | not in #1516: the sound of one window or program, Windows, echo cancellation in the microphone path; PulseAudio without PipeWire offers no option (the engine's own sound cannot be left out there; decided in the ticket's thread on 29.12.2026: the option is missing there, no warning) | the ticket |
+
+### 9.150 Script.IL: Intl.DateTimeFormat in test262 intl402 (#1605)
+
+test262 `intl402/DateTimeFormat` (`--engine il --intl402`): **167 of 245** passed (was 153), cross-realm skipped. The
+failures before the ticket by cause, and what became of them:
+
+| Group | Tests | Now |
+|---|---|---|
+| Time zone ids: UTC's links (`Etc/UCT`, `Etc/GMT`, any case) turned into `UTC` | 3 | pass: `resolvedOptions().timeZone` is the available name as given, in the data's case (`DateTimeFormatter.UtcNames`); only offsets are normalised |
+| Offset zones beyond ±14:00 (`+1412`, `+23`, `-2100`), which .NET's `TimeZoneInfo` refuses | 3 | pass: `DateTimeFormatter.ParseOffset` and `OffsetMinutes`, the format's own fixed offset (hours below 24) |
+| The legacy constructor (ChainDateTimeFormat, UnwrapDateTimeFormat, `%Intl%.[[FallbackSymbol]]` "IntlLegacyConstructedSymbol") | 3 | pass |
+| `Symbol.toStringTag` "Intl.DateTimeFormat" | 2 | pass |
+| hc keyword with `hour12`: the tag's `hc` is dropped from `locale`; without `hour12` it stays, also without an hour | 1 | pass |
+| dateStyle `short` of en and de with a two-digit year (CLDR `M/d/yy`, `dd.MM.yy`) | 1 | pass |
+| The year of an era before year 1 (`1 BC`, not `0 BC`) | 1 | pass |
+| fractionalSecondDigits: the decimal separator of `arab`/`arabext` (`٫`) | (1) | fixed; `numbering-system.js` still fails on `hanidec`'s AM/PM (ICU's data, below) |
+| Temporal objects in `format`, `formatRange`, `formatToParts` and `formatRangeToParts` (`temporal-*`, `to-datetime-formattable-*`, `compare-to-temporal*`) | 55 | limit: Temporal formatting is not in this ticket |
+| Non-ISO calendars (buddhist, chinese, dangi, islamic-civil; `relatedYear`, `yearName`, calendar canonicalisation, the calendar's own patterns) | 13 | limit: the own engine has the ISO 8601 and Gregorian calendars only |
+| Locale data .NET does not have (CLDR): flexible day periods (`dayPeriod`, "in the morning", 6 tests), the interval patterns of `formatRange`/`formatRangeToParts` ("Jan 3 – 5, 2019", 2 tests), the German abbreviated weekday "Sa." (.NET: "Sa"), hanidec's AM/PM (1) | 10 | open: needs own locale data, asked in the ticket before building it |
+
+Unit test: `DateIntlTests.DateTimeFormatAcrossTheDaylightSavingChangesInVienna` (de-AT, en-US, ja-JP in Europe/Vienna over
+both changes of 2024, offset zones, UTC's links, hc, the era, the legacy constructor).
