@@ -4412,7 +4412,36 @@ test262 intl402 (`--engine il --intl402`, baseline-intl402.txt): **1361 of 3395*
 `built-ins/String/prototype`, `built-ins/Date/prototype` and `built-ins/Array/prototype/toLocaleString` of the own engine
 unchanged. Unit tests: Script.IL `NumberFormatTests` (de-AT, en-US and ja-JP, and the own tables' ko-KR, zh-TW and en-IN).
 
-### 9.151 Where a long task's time goes: style, layout and script apart, restyled elements, full style recalculations (#1613)
+### 9.151 Style: parse caches for style attributes, presentational hints and var(), custom properties without a copy (#1617)
+
+No contract changes; the AngleSharp style engine keeps what it parsed during a restyle:
+
+| Cache (per `AngleSharpStyleEngine`, so per page) | Key | Entries at most | Characters at most |
+|---|---|---:|---:|
+| Parsed `style` attributes | the attribute's text, the document's URL (base URL of `url()`) and mode | 2048 | 128 Ki |
+| Parsed presentational hints | the hints' CSS text (e.g. of a `td align`, an `img width`, an `li type`), URL and mode | 512 | 32 Ki |
+| Parsed `var()` substitutions | `property: text` with `var()` substituted, the declaration's base URL and the mode | 4096 | 256 Ki |
+
+Each cache has both budgets (`LruCache`): when a new entry would pass one of them, the least recently used entries go. A
+text longer than 4096 characters is parsed every time and never kept (a `var()` value can grow without bound through
+nested substitutions); the longhands of one shorthand still share one parse per element. In the worst case the caches keep
+416 Ki characters: under 1 MB of text, and the parsed blocks, which take some tens of bytes per character at most (a
+shorthand becomes its longhands), about another 10 to 15 MB, so under the 32 MB per page the ticket set as the limit for
+asking. The parsed `DeclarationBlock` is an immutable record: elements with the same text share one.
+The caches are not thread-safe; the style engine runs on the page's engine thread (2.7).
+
+Custom properties: `ComputedStyle.CustomProperties` of the AngleSharp engine is a `CustomPropertyMap` that refers to the map of the
+parent element (for a pseudo-element, of its element) and holds only the element's own values (a hidden value for
+`initial`, a cycle or an invalid `var()`); only the own declarations are sorted and resolved, nothing is copied. An element
+that declares nothing, or only repeats the inherited values, shares its parent's map. A lookup walks the chain; a chain
+deeper than 16 maps is flattened into a new root. Counting and enumerating (getComputedStyle) flatten the chain once per map.
+`ComputedStyle`'s equality of two custom property maps asks the map first (`IEquatable<IReadOnlyDictionary<string, string>>`):
+two maps over equal parents with the same own values are equal without flattening.
+
+Quirks mode: the case-insensitive buckets of ids and classes are built once per `RuleSet`, on the first lookup in a quirks
+document, instead of a search through all buckets per class of every element.
+
+### 9.152 Where a long task's time goes: style, layout and script apart, restyled elements, full style recalculations (#1613)
 
 | Where | Was | Now | Why |
 |---|---|---|---|

@@ -198,6 +198,42 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## Parse caches of the style engine (#1617)
+
+The style attribute, the presentational hints and every `var()` substitution are parsed once per text (caches per style
+engine, contracts.md 9.151); an element's custom properties refer to its parent's map instead of copying it; the quirks
+buckets are built once per rule set.
+
+### Benchmark with design tokens (`StyleCacheBenchmarks`)
+
+A generated page (`tests/ManagedWebEngine.Benchmarks/StyleCacheBenchmarks.cs`): 600 custom properties on `:root`, a dark
+theme that redeclares some on every second section, 120 rules with `var()` in nearly every property, 1200 elements with
+the same `style` attribute with a custom property, table cells with `align`/`valign` and list items with `type`. A full
+cascade (`SetStyleSheets` + `UpdateStyles`), BenchmarkDotNet short job, Release, `main` at `09ea03281` → the ticket branch:
+
+| | Mean | Allocated |
+|---|---:|---:|
+| main | 334.6 ms (± 45.6) | 231.88 MB |
+| #1617 | 149.4 ms (± 1.1) | 96.17 MB |
+
+The run of `main` overlapped with a build on the same 2 cores (its spread is large); the allocation does not depend on
+that: 58 % less per full cascade.
+
+### Real sites: wikipedia and github (`--layout-metrics`)
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia and github of tests/real-sites.txt> <folder>
+--layout-metrics --site-seconds 60`, one run each, `main` then the branch; both overlapped with the automated tests on the
+same 2 cores, so the times are high and only roughly comparable. Before → after:
+
+| Site | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| wikipedia | 6 → 6 | 8615 → 7847 | 5 → 5 | 5102 → 5333 | 5 → 5 | 19756 → 19584 | 13091 → 13041 |
+| github | 8 → 8 | 9070 → 7441 | 7 → 7 | 2665 → 2264 | 4 → 3 | 12345 → 10685 | 10251 → 9504 |
+
+Style time drops by 9 % (wikipedia) and 18 % (github); the real-site runner reports no allocation (the benchmark above
+does). What is left of the style time on these pages is mostly selector matching and building the computed style, both
+their own tickets.
+
 ## Before the performance epic (#1613)
 
 The "before" numbers of the epic "Performance: Alltagsseiten ohne lange Tasks, Speedometer mit Wert", measured on 2027-01-01 in
@@ -415,6 +451,7 @@ dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-s
 grep '^google-signin' tests/bot-checks.txt > artifacts/google.txt
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-1 --firefox-mask --settle-seconds 8 --layout-metrics
 tests/run-benchmarks.sh artifacts/benchmarks-1 --filter '*DomChange*'
+tests/run-benchmarks.sh artifacts/benchmarks-1 --filter '*StyleCacheBenchmarks*'
 ```
 
 The numbers of #1613 per engine: the real sites and Google with `--engine il` once more, and the new benchmarks:

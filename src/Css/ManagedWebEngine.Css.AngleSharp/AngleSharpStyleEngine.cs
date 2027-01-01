@@ -20,6 +20,17 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     // Per element, which of the rule set's :has() compounds it matched when it was last checked (#1234).
     private readonly ConditionalWeakTable<Element, HasMatches> _hasMatches = [];
 
+    // The parse caches of the restyle (#1617, contracts.md 9.151): style attributes, presentational hints and var()
+    // substitutions (as "property: substituted text"), each by its text, base URL and mode. Fixed budgets of entries and of
+    // characters, least recently used entries go; a text longer than MaxCachedText is parsed without the cache.
+    internal const int MaxCachedText = 4096;
+    private readonly LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> _styleAttributes = new(2048, 128 * 1024, MaxCachedText);
+    private readonly LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> _hints = new(512, 32 * 1024, MaxCachedText);
+    private readonly LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> _substitutions = new(4096, 256 * 1024, MaxCachedText);
+
+    /// <summary>How many times the parser was asked for the declarations of a style attribute, a hint or a var() substitution (for the cache tests).</summary>
+    internal int DeclarationParses { get; private set; }
+
     public AngleSharpStyleEngine(ICssParser parser)
     {
         ArgumentNullException.ThrowIfNull(parser);
@@ -65,7 +76,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var matched = MatchRules(element, ScopeOf(element, rules, state.Environment), new StyleContext(state.Environment, null))
             .Where(m => m.Selector.PseudoElement == PseudoElement.None).ToList();
         var styleAttribute = StyleAttributeOf(element);
-        var hints = PresentationalHints.Of(element, _parser, state.Environment);
+        var hints = HintsOf(element, state.Environment);
         var entries = CascadeEntries(matched, PseudoElement.None, hints, styleAttribute);
         var winners = new Dictionary<PropertyId, (int Source, int Index)>();
         foreach (var entry in entries)
@@ -125,8 +136,25 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     private DeclarationBlock? StyleAttributeOf(Element element) =>
         element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
-            ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
+            ? ParseCached(_styleAttributes, text, element.NodeDocument.Url, element.NodeDocument.Mode)
             : null;
+
+    private DeclarationBlock? HintsOf(Element element, StyleEnvironment environment) =>
+        PresentationalHints.Text(element, _parser, environment) is { } css ? ParseCached(_hints, css, element.NodeDocument.Url, element.NodeDocument.Mode) : null;
+
+    // The declarations of one var() substitution: the unresolved value's property with the substituted text.
+    private DeclarationBlock ParseSubstitution(CssUnresolved value, string text, DocumentMode mode) =>
+        ParseCached(_substitutions, value.Property + ": " + text, value.BaseUrl, mode);
+
+    // The parsed blocks are immutable records, so elements with the same text share one.
+    private DeclarationBlock ParseCached(LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> cache, string text, Url baseUrl, DocumentMode mode) =>
+        cache.GetOrAdd((text, baseUrl, mode), text.Length, this, static (key, engine) => engine.Parse(key.Text, key.BaseUrl, key.Mode));
+
+    private DeclarationBlock Parse(string text, Url baseUrl, DocumentMode mode)
+    {
+        DeclarationParses++;
+        return _parser.ParseDeclarations(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode });
+    }
 
     private bool StyleAttributeAllowed(Element element, string text) =>
         !_documents.TryGetValue(element.NodeDocument, out var state) || state.StyleAttributeFilter is not { } allow || allow(element, text);
@@ -838,10 +866,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
         var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
         var matched = MatchRules(element, scope, context);
-        var styleAttribute = element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
-            ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
-            : null;
-        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var styleAttribute = StyleAttributeOf(element);
+        var hints = HintsOf(element, context.Environment);
         var result = new List<ComputedKeyframe>(keyframes.Count);
         foreach (var (offset, declarations) in keyframes)
         {
@@ -858,7 +884,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     {
         var matched = MatchRules(element, scope, context);
         var styleAttribute = StyleAttributeOf(element);
-        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var hints = HintsOf(element, context.Environment);
         var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
         return new ElementStyle(
             style,
@@ -936,7 +962,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             cascadeOrder[property] = int.MaxValue;
         }
 
-        VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
+        var mode = element.NodeDocument.Mode;
+        VarSubstitution.Substitute(values, customProperties, (value, text) => ParseSubstitution(value, text, mode));
         var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder);
         return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
     }

@@ -24,7 +24,8 @@ internal static class PresentationalHints
         "stroke-opacity", "fill-rule", "display", "visibility", "color",
     ];
 
-    public static DeclarationBlock? Of(Element element, ICssParser parser, StyleEnvironment environment)
+    /// <summary>The element's hints as CSS declarations, null without any; the style engine parses them (through its cache, #1617).</summary>
+    public static string? Text(Element element, ICssParser parser, StyleEnvironment environment)
     {
         var css = new StringBuilder();
         if (element.NamespaceUri == Namespaces.Svg)
@@ -153,8 +154,7 @@ internal static class PresentationalHints
             return null;
         }
 
-        var document = element.NodeDocument;
-        return parser.ParseDeclarations(css.ToString(), new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode });
+        return css.ToString();
     }
 
     // The rules for parsing integers (HTML §2.3.4.1): leading white space, an optional sign, digits; the rest is ignored.
