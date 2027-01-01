@@ -22,7 +22,7 @@ internal static partial class StyleComputer
     /// property and the physical one it maps to; without it the flow-relative one wins.</param>
     /// <param name="customProperties">The element's custom properties, when the caller resolved them; else they inherit.</param>
     public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo,
-        IReadOnlyDictionary<PropertyId, int>? cascadeOrder = null, IReadOnlyDictionary<string, string>? customProperties = null)
+        IReadOnlyDictionary<PropertyId, CascadeKey>? cascadeOrder = null, IReadOnlyDictionary<string, string>? customProperties = null)
     {
         // The values collect in one builder and become one record at the end, instead of a copy of the record per property.
         var style = t_builder ?? new StyleBuilder();
@@ -44,7 +44,7 @@ internal static partial class StyleComputer
     }
 
     private static void Compute(StyleBuilder style, Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context,
-        bool isPseudo, IReadOnlyDictionary<PropertyId, int>? cascadeOrder)
+        bool isPseudo, IReadOnlyDictionary<PropertyId, CascadeKey>? cascadeOrder)
     {
         var environment = context.Environment;
 
@@ -83,7 +83,7 @@ internal static partial class StyleComputer
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
-        CssValue? boxShadow = null, textShadow = null, filter = null, backdropFilter = null;
+        CssValue? boxShadow = null, textShadow = null, filter = null, backdropFilter = null, listStyleImage = null;
         Dictionary<PropertyId, CssValue>? layerValues = null;
         var outlineWidth = MediumBorder;
         var outlineCurrentColor = true;
@@ -213,6 +213,9 @@ internal static partial class StyleComputer
                 case PropertyId.BackdropFilter:
                     backdropFilter = value;
                     break;
+                case PropertyId.ListStyleImage:
+                    listStyleImage = value;
+                    break;
                 case PropertyId.OutlineWidth:
                     if (BorderWidth(value, lengths) is { } outline)
                     {
@@ -255,6 +258,12 @@ internal static partial class StyleComputer
                     Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
             }
+        }
+
+        // The cascaded values come in no particular order: currentcolor in list-style-image is the element's computed color.
+        if (listStyleImage is not null)
+        {
+            Apply(style, PropertyId.ListStyleImage, listStyleImage, parentStyle, lengths, isPseudo);
         }
 
         // Shadows last: currentcolor in a shadow is the element's computed color.
@@ -1099,7 +1108,7 @@ internal static partial class StyleComputer
     // Logical Properties 1, §4), so they compute like it; of a flow-relative and a physical declaration of the same side the
     // later in cascade order wins. Without a cascade order the flow-relative one wins.
     private static Dictionary<PropertyId, CssValue> ResolveFlowRelative(Dictionary<PropertyId, CssValue> values, ComputedStyle parentStyle,
-        IReadOnlyDictionary<PropertyId, int>? cascadeOrder)
+        IReadOnlyDictionary<PropertyId, CascadeKey>? cascadeOrder)
     {
         if (!values.Keys.Any(WritingModes.IsLogical))
         {
@@ -1130,7 +1139,7 @@ internal static partial class StyleComputer
 
             var physical = WritingModes.Physical(property, mode, direction);
             if (values.ContainsKey(physical) && cascadeOrder is not null && cascadeOrder.TryGetValue(physical, out var physicalOrder)
-                && cascadeOrder.TryGetValue(property, out var logicalOrder) && physicalOrder > logicalOrder)
+                && cascadeOrder.TryGetValue(property, out var logicalOrder) && physicalOrder.CompareTo(logicalOrder) > 0)
             {
                 continue;
             }

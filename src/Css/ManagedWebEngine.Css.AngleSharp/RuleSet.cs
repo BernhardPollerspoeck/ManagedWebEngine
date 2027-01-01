@@ -134,37 +134,59 @@ internal sealed class RuleSet
         }
     }
 
-    public List<MatchedRule> Match(Element element, Element? scopeHost = null)
+    /// <summary>Adds the rules matching <paramref name="element"/> to <paramref name="result"/>, each rule once.</summary>
+    public void Match(Element element, List<MatchedRule> result, Element? scopeHost = null)
     {
-        var result = new List<MatchedRule>();
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(Lookup(_byId, id, quirks), element, result, this, scopeHost);
+            AddMatches(_byId, id, quirks, element, result, scopeHost);
         }
 
         var classes = element.ClassList;
         for (var i = 0; i < classes.Count; i++)
         {
-            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this, scopeHost);
+            // Every rule sits in one bucket: only a class the element names twice would find its rules twice.
+            if (!NamedBefore(classes, i, quirks))
+            {
+                AddMatches(_byClass, classes[i], quirks, element, result, scopeHost);
+            }
         }
 
         AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost);
         AddMatches(_universal, element, result, this, scopeHost);
+    }
 
-        // A rule can be found twice (two classes of one element); keep it once.
-        return result.Count < 2 ? result : result.Distinct().ToList();
+    private static bool NamedBefore(ClassList classes, int index, bool quirks)
+    {
+        var comparison = quirks ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        for (var i = 0; i < index; i++)
+        {
+            if (string.Equals(classes[i], classes[index], comparison))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Quirks mode matches ids and classes case-insensitively (Selectors 4, 6.6 and 6.7), so the lookup must too.
-    private static List<MatchedRule>? Lookup(Dictionary<string, List<MatchedRule>> map, string key, bool quirks)
+    private void AddMatches(Dictionary<string, List<MatchedRule>> map, string key, bool quirks, Element element, List<MatchedRule> result, Element? scopeHost)
     {
         if (!quirks)
         {
-            return map.GetValueOrDefault(key);
+            AddMatches(map.GetValueOrDefault(key), element, result, this, scopeHost);
+            return;
         }
 
-        return map.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList();
+        foreach (var (name, rules) in map)
+        {
+            if (string.Equals(name, key, StringComparison.OrdinalIgnoreCase))
+            {
+                AddMatches(rules, element, result, this, scopeHost);
+            }
+        }
     }
 
     private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost)
