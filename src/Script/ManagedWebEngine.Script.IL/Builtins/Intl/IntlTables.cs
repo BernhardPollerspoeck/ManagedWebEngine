@@ -276,6 +276,15 @@ internal static class IntlTables
     /// </summary>
     public static bool SharesRangeFields(string language) => language is "en" or "de";
 
+    /// <summary>
+    /// The dash between the ends of a date range: de writes it without spaces where only the day (without a weekday) or the
+    /// time differs ("3.–5. März", "03:00–03:30"), every other range and language with spaces.
+    /// </summary>
+    public static string RangeSeparator(string language, bool compact) => language == "de" && compact ? "–" : " – ";
+
+    /// <summary>What stays with a numeric day on both ends of a range: de's full stop ("3.–5."); null for other languages.</summary>
+    public static string? DaySuffix(string language) => language == "de" ? "." : null;
+
     // ----- Regional preferences of Intl Locale Info (a small part of CLDR's supplemental data, #1588) -----
 
     /// <summary>The calendars a region uses, the preferred first (CLDR calendarPreferenceData).</summary>

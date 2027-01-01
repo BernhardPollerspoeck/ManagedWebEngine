@@ -213,6 +213,17 @@ public sealed class DateIntlTests
             """.ReplaceLineEndings("\n"), output);
     }
 
+    /// <summary>A host whose local zone is UTC names it "UTC", as a format with timeZone 'UTC' does (#1605).</summary>
+    [Fact]
+    public void DateTimeFormatNamesTheLocalUtcZone()
+    {
+        var output = Run("""
+            console.log(new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).format(0),
+                new Intl.DateTimeFormat('en-US', { timeZoneName: 'short', timeZone: 'Etc/UTC' }).format(0));
+            """);
+        Assert.Equal("1/1/1970, UTC 1/1/1970, UTC", output);
+    }
+
     /// <summary>The Intl Locale Info methods and the firstDayOfWeek and variants options of Intl.Locale (#1588).</summary>
     [Fact]
     public void LocaleInfo()
@@ -274,6 +285,13 @@ public sealed class DateIntlTests
             console.log(range.formatRange(before, before + 2 * 86400000), '|', range.formatRange(before, back), '|',
                 new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric' }).formatRange(after, after + 3600000), '|',
                 new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'short', day: 'numeric' }).formatRange(before, before + 2 * 86400000));
+            var clock = { hour: 'numeric', minute: 'numeric' }, days = { day: 'numeric', month: 'long', year: 'numeric' };
+            console.log(new Intl.DateTimeFormat('en-US', clock).formatRange(after, after + 1800000), '|',
+                new Intl.DateTimeFormat('de-AT', clock).formatRange(after, after + 1800000), '|',
+                new Intl.DateTimeFormat('de-AT', days).formatRange(back, back + 2 * 86400000), '|',
+                new Intl.DateTimeFormat('de-AT', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }).formatRange(back, back + 2 * 86400000), '|',
+                new Intl.DateTimeFormat('de-AT', days).formatRange(before, back));
+            console.log(new Intl.DateTimeFormat('en-GB', { dateStyle: 'short' }).format(after), new Intl.DateTimeFormat('en-US', { dateStyle: 'short' }).format(after));
             console.log(range.formatRangeToParts(before, before + 2 * 86400000).map(function (p) { return p.value + ':' + p.source; }).join('|'));
             var legacy = Object.create(Intl.DateTimeFormat.prototype);
             console.log(Intl.DateTimeFormat.call(legacy) === legacy, Intl.DateTimeFormat.prototype.resolvedOptions.call(legacy).locale,
@@ -294,6 +312,8 @@ public sealed class DateIntlTests
             nachts|morgens|mittags|nachm.|abends
             Sa., 24. Dezember
             Mar 31 – Apr 2, 2024 | Mar 31 – Oct 27, 2024 | 3:00 – 4:00 AM | 2024年3月31日 – 2024年4月2日
+            3:00 – 3:30 AM | 03:00–03:30 | 27.–29. Oktober 2024 | So., 27. – Di., 29. Oktober 2024 | 31. März – 27. Oktober 2024
+            31/03/2024 3/31/24
             Mar:startRange| :startRange|31:startRange| – :shared|Apr:endRange| :endRange|2:endRange|, :shared|2024:shared
             true en-US [object Intl.DateTimeFormat]
             """.ReplaceLineEndings("\n"), output);

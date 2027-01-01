@@ -574,7 +574,8 @@ internal sealed partial class Realm
         var constructorFunction = (JsFunction)p.Get("constructor", p);
         IntlObject Unwrap(object t, string method)
         {
-            // UnwrapDateTimeFormat (11.5.6): an object made by ChainDateTimeFormat has its format under the fallback symbol.
+            // UnwrapDateTimeFormat (11.5.6), only in the format getter and resolvedOptions: an object made by ChainDateTimeFormat
+            // has its format under the fallback symbol.
             if (t is not IntlObject { Kind: "DateTimeFormat" } && t is JsObject o && Operations.OrdinaryHasInstance(constructorFunction, t))
             {
                 t = o.Get(FallbackSymbol, o);
@@ -589,16 +590,16 @@ internal sealed partial class Realm
             var f = (DateTimeFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => f.Format(DateArgument(A(a, 0))));
         });
-        Method(p, "formatToParts", 1, (t, a) => PartsArray(((DateTimeFormatter)Unwrap(t, "formatToParts").State).FormatToParts(DateArgument(A(a, 0))), null));
+        Method(p, "formatToParts", 1, (t, a) => PartsArray(((DateTimeFormatter)This(t, "DateTimeFormat", "formatToParts").State).FormatToParts(DateArgument(A(a, 0))), null));
         Method(p, "formatRange", 2, (t, a) =>
         {
-            var f = (DateTimeFormatter)Unwrap(t, "formatRange").State;
+            var f = (DateTimeFormatter)This(t, "DateTimeFormat", "formatRange").State;
             var (start, end) = RangeArguments(a);
             return string.Concat(f.FormatRangeToParts(start, end).Select(part => part.Value));
         });
         Method(p, "formatRangeToParts", 2, (t, a) =>
         {
-            var f = (DateTimeFormatter)Unwrap(t, "formatRangeToParts").State;
+            var f = (DateTimeFormatter)This(t, "DateTimeFormat", "formatRangeToParts").State;
             var (start, end) = RangeArguments(a);
             return PartsArray(f.FormatRangeToParts(start, end), null);
         });

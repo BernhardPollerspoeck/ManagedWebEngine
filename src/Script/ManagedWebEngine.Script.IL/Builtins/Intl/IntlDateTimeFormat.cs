@@ -150,8 +150,9 @@ internal sealed class DateTimeFormatter
                 "medium" when Language == "en" => Tokenize(info.LongDatePattern.Replace("MMMM", "MMM", StringComparison.Ordinal))
                     is var t ? Reduce(t, (f, n) => !(f == 'd' && n >= 3)) : [],
                 "medium" => Tokenize(Language == "de" ? "dd.MM.yyyy" : info.ShortDatePattern),
-                // CLDR's short date of en and de has a two-digit year (M/d/yy, dd.MM.yy); .NET's has four.
-                _ when Language is "en" or "de" => Tokenize(info.ShortDatePattern.Replace("yyyy", "yy", StringComparison.Ordinal)),
+                // CLDR's short date of en-US and de has a two-digit year (M/d/yy, dd.MM.yy); .NET's has four.
+                // Only where CLDR's is: every de locale, and en with the US order (en-GB, en-CA keep four digits).
+                _ when Language == "de" || info.ShortDatePattern == "M/d/yyyy" => Tokenize(info.ShortDatePattern.Replace("yyyy", "yy", StringComparison.Ordinal)),
                 _ => Tokenize(info.ShortDatePattern),
             };
         }
@@ -358,7 +359,7 @@ internal sealed class DateTimeFormatter
         }
 
         var shortOffset = minutes == 0 ? "GMT" : $"GMT{sign}{absolute / 60}" + (absolute % 60 != 0 ? $":{absolute % 60:00}" : string.Empty);
-        if (OffsetMinutes is null && Zone == TimeZoneInfo.Utc)
+        if (OffsetMinutes is null && IanaId(Zone) == "UTC")
         {
             return style is "long" or "longGeneric" ? "Coordinated Universal Time" : "UTC";
         }
@@ -397,7 +398,7 @@ internal sealed class DateTimeFormatter
     /// <summary>
     /// formatRange: one text when both format the same. Otherwise both ends joined by an en dash; in en and de (CLDR's
     /// interval formats) the fields larger than the largest one that differs stay shared when they stand before or after
-    /// the differing ones ("Jan 3 – 5, 2019", "10:00 – 11:00 AM"), while a numeric date, a differing date with a time, a
+    /// the differing ones ("Jan 3 – 5, 2019", "10:00 – 11:00 AM", "3.–5. März 2019"; a differing time from the hour on), while a numeric date, a differing date with a time, a
     /// time with seconds (CLDR has no interval format for them), the era or the time zone name repeat the whole format.
     /// </summary>
     public List<Part> FormatRangeToParts(double start, double end)
@@ -409,19 +410,37 @@ internal sealed class DateTimeFormatter
             return first.Select(p => p with { Source = "shared" }).ToList();
         }
 
-        var pattern = Pattern();
+        var pattern = Pattern().ToList();
         static int Rank(char field) => field switch { 'y' => 6, 'M' => 5, 'd' => 4, 't' or 'B' => 3, 'h' or 'H' => 2, 'm' => 1, 's' or 'f' => 0, _ => -1 };
         var largest = Enumerable.Range(0, pattern.Count).Where(i => first[i].Value != second[i].Value).Max(i => pattern[i].Field is 'g' or 'z' ? 7 : Rank(pattern[i].Field));
         var numericDate = pattern.Any(t => t.Field == 'M' && t.Count < 3) || !pattern.Any(t => t.Field == 'M');
         var full = !IntlTables.SharesRangeFields(Language) || largest == 7 || pattern.Any(t => t.Field == 's') || largest >= 4 && (numericDate || pattern.Any(t => Rank(t.Field) is >= 0 and <= 3));
-        var inSpan = Enumerable.Range(0, pattern.Count).Where(i => full || Rank(pattern[i].Field) is >= 0 && Rank(pattern[i].Field) <= largest).ToList();
+        // A differing time repeats the clock from the hour on ("3:00 – 3:30 AM"), never a minute alone.
+        var threshold = largest == 1 ? 2 : largest;
+        var inSpan = Enumerable.Range(0, pattern.Count).Where(i => full || Rank(pattern[i].Field) is >= 0 && Rank(pattern[i].Field) <= threshold).ToList();
         var (from, to) = (inSpan[0], inSpan[^1]);
+        if (!full && pattern[to].Field == 'd' && pattern[to].Count < 3 && IntlTables.DaySuffix(Language) is { } suffix
+            && to + 1 < pattern.Count && pattern[to + 1].Field == '\0' && first[to + 1].Value.StartsWith(suffix, StringComparison.Ordinal))
+        {
+            // The day keeps its suffix on both ends ("3.–5. März"): the literal after it is split.
+            var rest = first[to + 1].Value[suffix.Length..];
+            pattern.Insert(to + 1, ('\0', 0, suffix));
+            foreach (var list in new[] { first, second })
+            {
+                list[to + 1] = new Part("literal", rest);
+                list.Insert(to + 1, new Part("literal", suffix));
+            }
+
+            to++;
+        }
+
+        var weekday = pattern.Any(t => t.Field == 'd' && t.Count >= 3);
         var parts = first.Take(from).Select(p => p with { Source = "shared" }).ToList();
         parts.AddRange(first.Skip(from).Take(to - from + 1).Select(p => p with { Source = "startRange" }));
-        parts.Add(new Part("literal", " – ", "shared"));
+        parts.Add(new Part("literal", IntlTables.RangeSeparator(Language, compact: !full && (largest <= 3 || largest == 4 && !weekday)), "shared"));
         parts.AddRange(second.Skip(from).Take(to - from + 1).Select(p => p with { Source = "endRange" }));
         parts.AddRange(first.Skip(to + 1).Select(p => p with { Source = "shared" }));
-        return parts;
+        return parts.Where(p => p.Value.Length > 0).ToList();
     }
 
     // ----- Time zones -----
