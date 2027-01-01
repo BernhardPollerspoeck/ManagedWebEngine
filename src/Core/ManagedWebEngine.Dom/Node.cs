@@ -157,7 +157,7 @@ public abstract partial class Node : EventTarget
     public void MarkSubtreeStyleDirty(FullStyleCause cause = FullStyleCause.Other)
     {
         _flags |= NodeFlags.SubtreeStyleDirty;
-        if (this is Document || _parent is Document || (_parent?._parent is Document && this is Element { LocalName: "body" }))
+        if (this is Document || _parent is Document || (_parent?._parent is Document && this is Element { IsHtml: true, LocalName: "body" }))
         {
             _document.FullStyleCauses |= cause;
         }

@@ -4,6 +4,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using static ManagedWebEngine.Core.Tests.TextSelectionTests;
 
@@ -17,8 +18,10 @@ public sealed class PerformanceMetricsTests
 {
     private static readonly PageId Id = TextSelectionTests.Page;
 
-    [Fact]
-    public async Task A_busy_click_handler_is_one_long_script_task_with_its_script_url()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_busy_click_handler_is_one_long_script_task_with_its_script_url(string engine)
     {
         await using var server = LocalHttpServer.Respond(request => request.Target switch
         {
@@ -29,7 +32,8 @@ public sealed class PerformanceMetricsTests
                 "<!DOCTYPE html><body style=margin:0><div id=box style=width:100px;height:100px>box</div><script src=/app.js></script>",
                 ("Content-Type", "text/html")),
         });
-        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/page"), new JintScriptEngine());
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/page"),
+            engine == "il" ? new ILScriptEngine() : new JintScriptEngine());
         var before = await MetricsAsync(session, 1);
 
         await session.ClickAsync(20, 20, 1000);
@@ -199,6 +203,15 @@ public sealed class PerformanceMetricsTests
         var next = performance.LongTasks()[^1];
         Assert.Equal((LongTaskKind.Script, 0f, 0f, 0L, 0, StyleRecalcReasons.None),
             (next.Kind, next.StyleMs, next.LayoutMs, next.RestyledElements, next.FullStyleRecalcs, next.FullStyleRecalcReasons));
+    }
+
+    [Fact]
+    public void The_dom_s_causes_and_the_contract_s_reasons_of_a_full_style_recalculation_have_the_same_bits()
+    {
+        // PagePerformance casts one into the other (#1613).
+        Assert.Equal(Enum.GetNames<FullStyleCause>(), Enum.GetNames<StyleRecalcReasons>());
+        Assert.Equal(Enum.GetValues<FullStyleCause>().Select(c => (int)c), Enum.GetValues<StyleRecalcReasons>().Select(r => (int)r));
+        Assert.All(Enum.GetValues<StyleRecalcReasons>().Skip(1), (reason, i) => Assert.Equal(1 << i, (int)reason));
     }
 
     [Fact]

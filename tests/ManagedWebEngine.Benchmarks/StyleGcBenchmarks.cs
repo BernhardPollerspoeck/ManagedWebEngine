@@ -1,3 +1,4 @@
+using System.Text;
 using BenchmarkDotNet.Attributes;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Css.AngleSharp;
@@ -49,7 +50,7 @@ public class StyleGcBenchmarks
     {
         const string Css = "body { font-family: sans-serif; } li { padding: 2px 4px; border-bottom: 1px solid #ddd; } "
             + ".active { color: #c00; font-weight: bold; } input { width: 300px; }";
-        var html = new System.Text.StringBuilder("<!DOCTYPE html><html><head><title>Style and GC</title></head><body><ul id=list>");
+        var html = new StringBuilder("<!DOCTYPE html><html><head><title>Style and GC</title></head><body><ul id=list>");
         for (var i = 0; i < ListItems; i++)
         {
             html.Append(i == ListItems / 2 ? "<li id=middle>" : "<li>").Append("Item ").Append(i).Append(" with a <b>few</b> words</li>");
@@ -62,7 +63,7 @@ public class StyleGcBenchmarks
         }
 
         Url.TryParse("about:blank", null, out var url);
-        _document = new AngleSharpHtmlParser().ParseDocument(System.Text.Encoding.UTF8.GetBytes(html.Append("</body></html>").ToString()),
+        _document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(html.Append("</body></html>").ToString()),
             new HtmlParseOptions(url!)).Document;
         _styleEngine = new AngleSharpStyleEngine(_css);
         _styleEngine.SetStyleSheets(_document, [_css.ParseStyleSheet(Css, new CssParseOptions(url!, CssOrigin.Author) { Mode = _document.Mode })]);

@@ -23,8 +23,11 @@ internal sealed class PagePerformance
     /// <summary>How many of the longest tasks are kept (#1613), over the page's lifetime.</summary>
     internal const int MaxLongestTasks = 20;
 
-    /// <summary>The causes of a full style recalculation, one bit each (<see cref="StyleRecalcReasons"/>).</summary>
-    private const int StyleCauses = 6;
+    /// <summary>
+    /// The causes of a full style recalculation, one bit each (<see cref="StyleRecalcReasons"/> without None). The DOM's
+    /// <see cref="FullStyleCause"/> has the same bits, which a test of the two keeps.
+    /// </summary>
+    private static readonly int StyleCauses = Enum.GetValues<StyleRecalcReasons>().Length - 1;
 
     /// <summary>How many kinds of input the latency tells apart (<see cref="InputKind"/>).</summary>
     private static readonly int InputKinds = Enum.GetValues<InputKind>().Length;
