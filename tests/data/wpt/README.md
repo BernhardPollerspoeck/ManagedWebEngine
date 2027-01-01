@@ -3,6 +3,12 @@
 Reftests and testharness.js tests of [web-platform-tests](https://github.com/web-platform-tests/wpt), run by
 `tests/ManagedWebEngine.Conformance.Wpt` inside `tests/run-autotest.sh`.
 
+The current testharness.js numbers per folder (first and second level, below `html/semantics` the third, e.g. `dom`,
+`css/cssom`, `html/semantics/forms`, `webaudio`, `webcodecs`, `streams`) are in the table per folder of the section
+"WPT testharness" of `report.md` of the nightly run of every page (`tests/run-autotest.sh --wpt-testharness-all`, #1608),
+and each passed subtest in `tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt`. The numbers
+below were measured when the pages were vendored (or in the ticket named there) and are not kept up to date.
+
 - Upstream: https://github.com/web-platform-tests/wpt
 - Commit: `b6236071138fb49388597e12e1cbe5352bcd3e0e` (2026-12-01).
 - Directories: `css/CSS2/` (normal-flow, margin-padding-clear, box-display, floats, floats-clear, positioning, zindex,
@@ -263,7 +269,9 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (2.8 %), together 3911 of 11257. Of these, the pages named in `needs-https-or-devices.txt` passed 13 of 1265 subtests
   (forms 4 of 439, webrtc 3 of 614, mediacapture-streams 6 of 212). `baseline.txt` went up by the reftests (4578 + 54 of 11209 + 158),
   `baseline-testharness-all.txt` by the testharness.js subtests (37285 + 3911 of 81475 + 11257). Their testharness.js pages run in
-  the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+  the nightly run of every page (`--wpt-testharness-all`), not in the default one. Measured again 2027-01-01 (#1608, 2
+  cores, 771 pages, 110 timed out), when their passed subtests went into `baseline-testharness-all-passed.txt`:
+  `css/cssom` 1845 of 3090 (59.7 %), `html/semantics/forms` 1832 of 5367 (34.1 %).
 - getUserMedia (#1506) changed no file here: `mediacapture-streams` now has `navigator.mediaDevices`, `MediaStream`,
   `MediaStreamTrack` and `OverconstrainedError`, and the runner answers permission requests "only this time" and starts
   its engine with GStreamer's test device. Measured on 2 cores in a container without GStreamer (so with no device:
