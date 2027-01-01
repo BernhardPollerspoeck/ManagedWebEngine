@@ -302,35 +302,20 @@ internal sealed partial class Realm
     private void SetUpNumberFormat(JsObject intl)
     {
         var p = _numberFormatPrototype = IntlConstructor(intl, "NumberFormat", 0, true, (a, proto) => CreateNumberFormat(A(a, 0), A(a, 1), proto),
-            (t, numberFormat) =>
-            {
-                // ChainNumberFormat (ECMA-402 normative optional 15.1.1): a call on an object that inherits from NumberFormat keeps the
-                // new object under the fallback symbol and returns the object.
-                if (t is JsObject o && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
-                {
-                    // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
-                    if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(numberFormat, PropertyFlags.None)))
-                    {
-                        throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
-                    }
-
-                    return o;
-                }
-
-                return numberFormat;
-            });
+            // ChainNumberFormat (ECMA-402 normative optional 15.1.1).
+            (t, numberFormat) => ChainIntl(t, numberFormat, _numberFormatConstructor));
         _numberFormatConstructor = Get(p, "constructor");
         p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.NumberFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
-            var o = UnwrapNumberFormat(t, "format");
+            var o = UnwrapIntl(t, "NumberFormat", _numberFormatConstructor, "format");
             var f = (NumberFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => string.Concat(NumberParts(f, A(a, 0)).Select(part => part.Value)));
         });
         Method(p, "formatToParts", 1, (t, a) => PartsArray(NumberParts((NumberFormatter)This(t, "NumberFormat", "formatToParts").State, A(a, 0)), null));
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (NumberFormatter)UnwrapNumberFormat(t, "resolvedOptions").State;
+            var f = (NumberFormatter)UnwrapIntl(t, "NumberFormat", _numberFormatConstructor, "resolvedOptions").State;
             var significant = f.RoundingType is "significantDigits" or "morePrecision" or "lessPrecision";
             var fraction = f.RoundingType is "fractionDigits" or "morePrecision" or "lessPrecision";
             return ResolvedObject(("locale", f.Locale), ("numberingSystem", f.NumberingSystem), ("style", f.Style), ("currency", f.Currency),
@@ -361,16 +346,39 @@ internal sealed partial class Realm
     /// <summary>%Intl.NumberFormat%, whatever the page later puts into its prototype's constructor.</summary>
     private object _numberFormatConstructor = null!;
 
-    /// <summary>UnwrapNumberFormat (ECMA-402 15.5.2): a NumberFormat, or the one an object inheriting from it keeps under the fallback symbol.</summary>
-    private IntlObject UnwrapNumberFormat(object thisValue, string method)
+    /// <summary>
+    /// The legacy constructor behaviour (ChainNumberFormat, ChainDateTimeFormat): a call on an object that inherits from
+    /// <paramref name="constructor"/> keeps the new object under the fallback symbol and returns the object.
+    /// </summary>
+    private object ChainIntl(object thisValue, object created, object constructor)
     {
-        if (thisValue is not IntlObject { Kind: "NumberFormat" } && thisValue is JsObject o
-            && Operations.OrdinaryHasInstance(_numberFormatConstructor, o))
+        if (thisValue is not JsObject o || !Operations.OrdinaryHasInstance(constructor, o))
+        {
+            return created;
+        }
+
+        // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
+        if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(created, PropertyFlags.None)))
+        {
+            throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
+        }
+
+        return o;
+    }
+
+    /// <summary>
+    /// UnwrapNumberFormat (ECMA-402 15.5.2) and UnwrapDateTimeFormat (11.5.6): an Intl object of the kind, or the one an object
+    /// inheriting from <paramref name="constructor"/> keeps under the fallback symbol; only in the format getter and
+    /// resolvedOptions, as the specification has it.
+    /// </summary>
+    private IntlObject UnwrapIntl(object thisValue, string kind, object constructor, string method)
+    {
+        if (!(thisValue is IntlObject own && own.Kind == kind) && thisValue is JsObject o && Operations.OrdinaryHasInstance(constructor, o))
         {
             thisValue = Get(o, IntlFallbackSymbol);
         }
 
-        return This(thisValue, "NumberFormat", method);
+        return This(thisValue, kind, method);
     }
 
     /// <summary>The parts of formatRange and formatRangeToParts (ECMA-402 15.5.6 and 15.5.7).</summary>
@@ -645,28 +653,13 @@ internal sealed partial class Realm
     private void SetUpDateTimeFormat(JsObject intl)
     {
         var p = _dateTimeFormatPrototype = IntlConstructor(intl, "DateTimeFormat", 0, true, (a, proto) => CreateDateTimeFormat(A(a, 0), A(a, 1), "any", "date", proto),
-            (t, dateTimeFormat) =>
-            {
-                // ChainDateTimeFormat (ECMA-402 normative optional 11.1.1): a call on an object that inherits from DateTimeFormat keeps
-                // the new object under the fallback symbol and returns the object.
-                if (t is JsObject o && Operations.OrdinaryHasInstance(_dateTimeFormatConstructor, o))
-                {
-                    // DefinePropertyOrThrow: a second call on the same object or a non-extensible object is a TypeError.
-                    if (!o.DefineOwnProperty(IntlFallbackSymbol, PropertyDescriptor.Data(dateTimeFormat, PropertyFlags.None)))
-                    {
-                        throw TypeError("Cannot redefine property: Symbol(IntlLegacyConstructedSymbol)");
-                    }
-
-                    return o;
-                }
-
-                return dateTimeFormat;
-            });
+            // ChainDateTimeFormat (ECMA-402 normative optional 11.1.1).
+            (t, dateTimeFormat) => ChainIntl(t, dateTimeFormat, _dateTimeFormatConstructor));
         _dateTimeFormatConstructor = Get(p, "constructor");
         p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("Intl.DateTimeFormat", PropertyFlags.Configurable));
         Accessor(p, "format", t =>
         {
-            var o = UnwrapDateTimeFormat(t, "format");
+            var o = UnwrapIntl(t, "DateTimeFormat", _dateTimeFormatConstructor, "format");
             var f = (DateTimeFormatter)o.State;
             return o.Bound ??= new NativeFunction(this, string.Empty, 1, (_, a) => f.Format(DateArgument(A(a, 0))));
         });
@@ -685,7 +678,7 @@ internal sealed partial class Realm
         });
         Method(p, "resolvedOptions", 0, (t, _) =>
         {
-            var f = (DateTimeFormatter)UnwrapDateTimeFormat(t, "resolvedOptions").State;
+            var f = (DateTimeFormatter)UnwrapIntl(t, "DateTimeFormat", _dateTimeFormatConstructor, "resolvedOptions").State;
             var hasHour = f.Hour is not null || f.TimeStyle is not null;
             var cycle = hasHour ? f.HourCycle ?? f.DefaultHourCycle() : null;
             return ResolvedObject(("locale", f.Locale), ("calendar", f.Calendar), ("numberingSystem", f.NumberingSystem), ("timeZone", f.TimeZoneId),
@@ -697,21 +690,6 @@ internal sealed partial class Realm
 
     /// <summary>%Intl.DateTimeFormat%, whatever the page later puts into its prototype's constructor.</summary>
     private object _dateTimeFormatConstructor = null!;
-
-    /// <summary>
-    /// UnwrapDateTimeFormat (ECMA-402 11.5.6), only in the format getter and resolvedOptions: a DateTimeFormat, or the one an
-    /// object inheriting from it keeps under the fallback symbol.
-    /// </summary>
-    private IntlObject UnwrapDateTimeFormat(object thisValue, string method)
-    {
-        if (thisValue is not IntlObject { Kind: "DateTimeFormat" } && thisValue is JsObject o
-            && Operations.OrdinaryHasInstance(_dateTimeFormatConstructor, o))
-        {
-            thisValue = Get(o, IntlFallbackSymbol);
-        }
-
-        return This(thisValue, "DateTimeFormat", method);
-    }
 
     private double DateArgument(object value)
     {

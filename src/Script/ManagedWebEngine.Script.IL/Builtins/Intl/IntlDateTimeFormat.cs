@@ -353,13 +353,19 @@ internal sealed class DateTimeFormatter
         var minutes = (long)Math.Round(offset / 60000);
         var sign = minutes < 0 ? "-" : "+";
         var absolute = Math.Abs(minutes);
-        if (style == "longOffset")
+        var longOffset = minutes == 0 ? "GMT" : $"GMT{sign}{absolute / 60:00}:{absolute % 60:00}";
+        var shortOffset = minutes == 0 ? "GMT" : $"GMT{sign}{absolute / 60}" + (absolute % 60 != 0 ? $":{absolute % 60:00}" : string.Empty);
+        if (style == "longOffset" || OffsetMinutes is not null && style is "long" or "longGeneric")
         {
-            return minutes == 0 ? "GMT" : $"GMT{sign}{absolute / 60:00}:{absolute % 60:00}";
+            // An offset zone has no name of its own: its long names are the offset (as Chrome, "GMT+01:00").
+            return longOffset;
         }
 
-        var shortOffset = minutes == 0 ? "GMT" : $"GMT{sign}{absolute / 60}" + (absolute % 60 != 0 ? $":{absolute % 60:00}" : string.Empty);
-        if (OffsetMinutes is null && IanaId(Zone) == "UTC")
+        if (OffsetMinutes is not null)
+        {
+            return shortOffset;
+        }
+        if (IanaId(Zone) == "UTC")
         {
             return style is "long" or "longGeneric" ? "Coordinated Universal Time" : "UTC";
         }

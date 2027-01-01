@@ -4434,6 +4434,9 @@ intl402 **1386 of 3395** (1361 with #1604's NumberFormat, 9.150), no test that p
 
 Also: ja and zh with a textual month show "3月" once (was "3月月", .NET's month name before the pattern's 月).
 
-Unit test: `DateIntlTests.DateTimeFormatAcrossTheDaylightSavingChangesInVienna` (de-AT, en-US, ja-JP in Europe/Vienna over
-both changes of 2024, offset zones, UTC's links, hc, the era, the legacy constructor, the day periods of en and de, "Sa.",
-the ranges of en-US and ja-JP).
+Unit tests: `DateIntlTests.DateTimeFormatAcrossTheDaylightSavingChangesInVienna` (de-AT, en-US, ja-JP in Europe/Vienna over
+both changes of 2024; offset zones beyond ±14:00 and their names, long ones as the offset "GMT+01:00"; UTC's links, hc, the
+era, the legacy constructor, the day periods of en and de, "Sa.", the ranges of en-US, de-AT and ja-JP: only the minutes
+different, day ranges with and without a weekday, different months; en-GB's four-digit short year) and
+`DateTimeFormatNamesTheLocalUtcZone` (a local zone Etc/UTC, its own TimeZoneInfo object, is named "UTC"). The legacy
+constructor of NumberFormat and DateTimeFormat is one pair of helpers (`ChainIntl`, `UnwrapIntl` in `IntlBuiltins.cs`).

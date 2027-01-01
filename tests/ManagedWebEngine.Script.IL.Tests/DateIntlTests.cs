@@ -275,6 +275,9 @@ public sealed class DateIntlTests
             console.log(new Intl.DateTimeFormat('en', { timeZone: '+1412', timeStyle: 'short' }).format(Date.UTC(1995, 11, 17, 3, 24)),
                 new Intl.DateTimeFormat('en', { timeZone: '-2100' }).resolvedOptions().timeZone,
                 new Intl.DateTimeFormat('en', { timeZone: 'etc/uct' }).resolvedOptions().timeZone);
+            console.log(['long', 'longGeneric', 'short'].map(function (style) {
+                return new Intl.DateTimeFormat('en', { timeZone: '+01:00', timeZoneName: style, hour: 'numeric' }).format(0); }).join(' | '),
+                '|', new Intl.DateTimeFormat('de-AT', { timeZone: '-2130', timeZoneName: 'long', hour: 'numeric' }).format(0));
             console.log(new Intl.DateTimeFormat('en-US-u-hc-h11', { hour: 'numeric', hour12: false }).resolvedOptions().locale,
                 new Intl.DateTimeFormat('en-US-u-hc-h11').resolvedOptions().locale,
                 new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', hour12: true }).resolvedOptions().hourCycle);
@@ -309,6 +312,7 @@ public sealed class DateIntlTests
             ja-JP 2024/03/31 3:00
             hour:03|literal::|minute:00|literal::|second:00|literal:,|fractionalSecond:45
             5:36 PM -21:00 Etc/UCT
+            1 AM GMT+01:00 | 1 AM GMT+01:00 | 1 AM GMT+1 | 2 GMT-21:30
             en-US en-US-u-hc-h11 h11
             1 BC ٠٠٫٧٨٩
             12 at night|9 in the morning|12 noon|3 in the afternoon|7 in the evening
