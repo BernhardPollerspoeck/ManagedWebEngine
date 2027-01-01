@@ -29,8 +29,12 @@ internal sealed partial class Page
         }
 
         LayOut(_top, Viewport);
+        LayoutsForScripts++;
         _needsFrame = true;
     }
+
+    /// <summary>How many layouts scripts asked for between frames so far (<see cref="UpdateLayoutNow"/>), for the tests.</summary>
+    internal int LayoutsForScripts { get; private set; }
 
     /// <summary>
     /// Styles the document of <paramref name="context"/> now if its styles are dirty (getComputedStyle, #1620), without a
