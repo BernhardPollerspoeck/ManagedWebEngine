@@ -14,17 +14,51 @@ internal static partial class StyleComputer
 
     private enum Side { Top, Right, Bottom, Left }
 
+    // The builder of the thread's current Compute (#1618), taken while it runs: a nested Compute makes its own.
+    [ThreadStatic]
+    private static StyleBuilder? t_builder;
+
     /// <param name="cascadeOrder">The place of each cascaded value in cascade order (higher wins): decides between a flow-relative
     /// property and the physical one it maps to; without it the flow-relative one wins.</param>
+    /// <param name="customProperties">The element's custom properties, when the caller resolved them; else they inherit.</param>
     public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo,
-        IReadOnlyDictionary<PropertyId, int>? cascadeOrder = null)
+        IReadOnlyDictionary<PropertyId, int>? cascadeOrder = null, IReadOnlyDictionary<string, string>? customProperties = null)
+    {
+        // The values collect in one builder and become one record at the end, instead of a copy of the record per property.
+        var style = t_builder ?? new StyleBuilder();
+        t_builder = null;
+        try
+        {
+            Compute(style, element, parent, values, context, isPseudo, cascadeOrder);
+            if (customProperties is not null)
+            {
+                style.CustomProperties = customProperties;
+            }
+
+            return style.Build();
+        }
+        finally
+        {
+            t_builder = style;
+        }
+    }
+
+    private static void Compute(StyleBuilder style, Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context,
+        bool isPseudo, IReadOnlyDictionary<PropertyId, int>? cascadeOrder)
     {
         var environment = context.Environment;
 
         // The cq units of this style refer to the containers above the element; a pseudo-element's own element can be one.
         context.ContainerQueryStart = isPseudo ? element : element.ParentElement;
         var parentStyle = parent ?? (ComputedStyle.Initial with { FontSize = environment.DefaultFontSizePx });
-        var style = parent is null ? parentStyle : ComputedStyle.InheritFrom(parent);
+        if (parent is null)
+        {
+            style.Load(parentStyle);
+        }
+        else
+        {
+            style.Inherit(parent);
+        }
 
         // Font size first: em lengths of every other property refer to it.
         var isRoot = parent is null && !isPseudo;
@@ -37,7 +71,7 @@ internal static partial class StyleComputer
             });
             if (fontSize is { } size)
             {
-                style = style with { FontSize = size };
+                style.FontSize = size;
             }
         }
 
@@ -75,7 +109,7 @@ internal static partial class StyleComputer
                 var inherited = ComputedStyle.IsInherited(property);
                 var fromParent = wide.Value == WideKeyword.Inherit || (wide.Value == WideKeyword.Unset && inherited);
                 var source = fromParent ? parentStyle : ComputedStyle.Initial;
-                style = Copy(style, source, property);
+                Copy(style, source, property);
                 if (BorderSide(property, "Width") is { } widthSide)
                 {
                     borderWidths[(int)widthSide] = fromParent ? WidthOf(parentStyle, widthSide) : MediumBorder;
@@ -130,13 +164,21 @@ internal static partial class StyleComputer
                     else if (value is CssColorValue borderColor)
                     {
                         borderCurrentColor[(int)side] = false;
-                        style = side switch
+                        switch (side)
                         {
-                            Side.Top => style with { BorderTopColor = borderColor.Value },
-                            Side.Right => style with { BorderRightColor = borderColor.Value },
-                            Side.Bottom => style with { BorderBottomColor = borderColor.Value },
-                            _ => style with { BorderLeftColor = borderColor.Value },
-                        };
+                            case Side.Top:
+                                style.BorderTopColor = borderColor.Value;
+                                break;
+                            case Side.Right:
+                                style.BorderRightColor = borderColor.Value;
+                                break;
+                            case Side.Bottom:
+                                style.BorderBottomColor = borderColor.Value;
+                                break;
+                            default:
+                                style.BorderLeftColor = borderColor.Value;
+                                break;
+                        }
                     }
 
                     break;
@@ -145,7 +187,7 @@ internal static partial class StyleComputer
                     break;
                 case PropertyId.BackgroundColor:
                     backgroundCurrentColor = false;
-                    style = Apply(style, property, value, parentStyle, lengths, isPseudo);
+                    Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
                 case PropertyId.TextDecorationColor:
                     if (value is CssKeyword { Value: Keyword.CurrentColor })
@@ -155,7 +197,7 @@ internal static partial class StyleComputer
                     else if (value is CssColorValue decorationColor)
                     {
                         decorationCurrentColor = false;
-                        style = style with { TextDecorationColor = decorationColor.Value };
+                        style.TextDecorationColor = decorationColor.Value;
                     }
 
                     break;
@@ -186,7 +228,7 @@ internal static partial class StyleComputer
                     else if (value is CssColorValue outlineColor)
                     {
                         outlineCurrentColor = false;
-                        style = style with { OutlineColor = outlineColor.Value };
+                        style.OutlineColor = outlineColor.Value;
                     }
 
                     break;
@@ -205,12 +247,12 @@ internal static partial class StyleComputer
                     else if (value is CssColorValue ruleColor)
                     {
                         columnRuleCurrentColor = false;
-                        style = style with { ColumnRuleColor = ruleColor.Value };
+                        style.ColumnRuleColor = ruleColor.Value;
                     }
 
                     break;
                 default:
-                    style = Apply(style, property, value, parentStyle, lengths, isPseudo);
+                    Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
             }
         }
@@ -218,67 +260,69 @@ internal static partial class StyleComputer
         // Shadows last: currentcolor in a shadow is the element's computed color.
         if (boxShadow is not null && Shadows(boxShadow, lengths, style.Color) is { } boxShadows)
         {
-            style = style with { BoxShadow = boxShadows };
+            style.BoxShadow = boxShadows;
         }
 
         if (textShadow is not null && Shadows(textShadow, lengths, style.Color) is { } textShadows)
         {
-            style = style with { TextShadow = textShadows };
+            style.TextShadow = textShadows;
         }
 
         // Filters too: currentcolor in drop-shadow() is the element's computed color.
         if (filter is not null && Filters(filter, lengths, style.Color) is { } filters)
         {
-            style = style with { Filter = filters };
+            style.Filter = filters;
         }
 
         if (backdropFilter is not null && Filters(backdropFilter, lengths, style.Color) is { } backdropFilters)
         {
-            style = style with { BackdropFilter = backdropFilters };
+            style.BackdropFilter = backdropFilters;
         }
 
         // currentcolor inherits as the keyword (CSS Color 4, §6.4): inherited shadows take this element's own color.
-        style = style with { BoxShadow = WithCurrentColor(style.BoxShadow, style.Color), TextShadow = WithCurrentColor(style.TextShadow, style.Color) };
+        style.BoxShadow = WithCurrentColor(style.BoxShadow, style.Color);
+        style.TextShadow = WithCurrentColor(style.TextShadow, style.Color);
 
-        style = style with
-        {
-            BorderTopWidth = Visible(style.BorderTopStyle) ? borderWidths[0] : 0,
-            BorderRightWidth = Visible(style.BorderRightStyle) ? borderWidths[1] : 0,
-            BorderBottomWidth = Visible(style.BorderBottomStyle) ? borderWidths[2] : 0,
-            BorderLeftWidth = Visible(style.BorderLeftStyle) ? borderWidths[3] : 0,
-            BorderTopColor = borderCurrentColor[0] ? style.Color : style.BorderTopColor,
-            BorderRightColor = borderCurrentColor[1] ? style.Color : style.BorderRightColor,
-            BorderBottomColor = borderCurrentColor[2] ? style.Color : style.BorderBottomColor,
-            BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor,
-            TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
-            BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
-            OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0,
-            OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor,
-            ColumnRuleWidth = Visible(style.ColumnRuleStyle) ? columnRuleWidth : 0,
-            ColumnRuleColor = columnRuleCurrentColor ? style.Color : style.ColumnRuleColor,
-        };
+        style.BorderTopWidth = Visible(style.BorderTopStyle) ? borderWidths[0] : 0;
+        style.BorderRightWidth = Visible(style.BorderRightStyle) ? borderWidths[1] : 0;
+        style.BorderBottomWidth = Visible(style.BorderBottomStyle) ? borderWidths[2] : 0;
+        style.BorderLeftWidth = Visible(style.BorderLeftStyle) ? borderWidths[3] : 0;
+        style.BorderTopColor = borderCurrentColor[0] ? style.Color : style.BorderTopColor;
+        style.BorderRightColor = borderCurrentColor[1] ? style.Color : style.BorderRightColor;
+        style.BorderBottomColor = borderCurrentColor[2] ? style.Color : style.BorderBottomColor;
+        style.BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor;
+        style.TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor;
+        style.BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor;
+        style.OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0;
+        style.OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor;
+        style.ColumnRuleWidth = Visible(style.ColumnRuleStyle) ? columnRuleWidth : 0;
+        style.ColumnRuleColor = columnRuleCurrentColor ? style.Color : style.ColumnRuleColor;
 
         if (layerValues is not null)
         {
             if (layerValues.Keys.Any(property => !IsMaskLayerProperty(property)))
             {
-                style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+                style.BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color);
             }
 
             if (layerValues.Keys.Any(IsMaskLayerProperty))
             {
-                style = style with { MaskLayers = MaskLayers(layerValues, parentStyle, lengths, style.Color) };
+                style.MaskLayers = MaskLayers(layerValues, parentStyle, lengths, style.Color);
             }
         }
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
         {
-            style = style with { ColumnSpan = Span(element.GetAttribute("colspan"), 1, 1000), RowSpan = Span(element.GetAttribute("rowspan"), 0, 65534) };
+            style.ColumnSpan = Span(element.GetAttribute("colspan"), 1, 1000);
+            style.RowSpan = Span(element.GetAttribute("rowspan"), 0, 65534);
         }
 
         var blockify = isRoot || parent?.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.Float != Float.None
             || style.Position is Position.Absolute or Position.Fixed;
-        return blockify ? style with { Display = Blockify(style.Display) } : style;
+        if (blockify)
+        {
+            style.Display = Blockify(style.Display);
+        }
     }
 
     /// <summary>Absolute lengths to px (CSS Values 4, 6.2); null for relative units.</summary>
@@ -326,368 +370,363 @@ internal static partial class StyleComputer
         };
     }
 
-    private static ComputedStyle Apply(ComputedStyle s, PropertyId property, CssValue value, ComputedStyle parent, Lengths lengths, bool isPseudo)
+    private static StyleBuilder Apply(StyleBuilder s, PropertyId property, CssValue value, ComputedStyle parent, Lengths lengths, bool isPseudo)
     {
         switch (property)
         {
             case PropertyId.Display:
-                return DisplayOf(value) is { } display ? s with { Display = display } : s;
+                return DisplayOf(value) is { } display ? s.SetDisplay(display) : s;
             case PropertyId.Position:
-                return Enum<Position>(value) is { } position ? s with { Position = position } : s;
+                return Enum<Position>(value) is { } position ? s.SetPosition(position) : s;
             case PropertyId.Float:
-                return Enum<Float>(value) is { } @float ? s with { Float = @float } : s;
+                return Enum<Float>(value) is { } @float ? s.SetFloat(@float) : s;
             case PropertyId.Clear:
-                return Enum<Clear>(value) is { } clear ? s with { Clear = clear } : s;
+                return Enum<Clear>(value) is { } clear ? s.SetClear(clear) : s;
             case PropertyId.Top:
-                return lengths.Lpa(value) is { } top ? s with { Top = top } : s;
+                return lengths.Lpa(value) is { } top ? s.SetTop(top) : s;
             case PropertyId.Right:
-                return lengths.Lpa(value) is { } right ? s with { Right = right } : s;
+                return lengths.Lpa(value) is { } right ? s.SetRight(right) : s;
             case PropertyId.Bottom:
-                return lengths.Lpa(value) is { } bottom ? s with { Bottom = bottom } : s;
+                return lengths.Lpa(value) is { } bottom ? s.SetBottom(bottom) : s;
             case PropertyId.Left:
-                return lengths.Lpa(value) is { } left ? s with { Left = left } : s;
+                return lengths.Lpa(value) is { } left ? s.SetLeft(left) : s;
             case PropertyId.ZIndex:
                 return value switch
                 {
-                    CssInteger integer => s with { ZIndex = integer.Value },
-                    CssKeyword { Value: Keyword.Auto } => s with { ZIndex = null },
+                    CssInteger integer => s.SetZIndex(integer.Value),
+                    CssKeyword { Value: Keyword.Auto } => s.SetZIndex(null),
                     _ => s,
                 };
             case PropertyId.Visibility:
-                return Enum<Visibility>(value) is { } visibility ? s with { Visibility = visibility } : s;
+                return Enum<Visibility>(value) is { } visibility ? s.SetVisibility(visibility) : s;
             case PropertyId.Opacity:
                 return value switch
                 {
-                    CssNumber number => s with { Opacity = Math.Clamp(number.Value, 0, 1) },
-                    CssPercentage percentage => s with { Opacity = Math.Clamp(percentage.Value / 100, 0, 1) },
+                    CssNumber number => s.SetOpacity(Math.Clamp(number.Value, 0, 1)),
+                    CssPercentage percentage => s.SetOpacity(Math.Clamp(percentage.Value / 100, 0, 1)),
                     _ => s,
                 };
             case PropertyId.OverflowX:
-                return Enum<Overflow>(value) is { } overflowX ? s with { OverflowX = overflowX } : s;
+                return Enum<Overflow>(value) is { } overflowX ? s.SetOverflowX(overflowX) : s;
             case PropertyId.OverflowY:
-                return Enum<Overflow>(value) is { } overflowY ? s with { OverflowY = overflowY } : s;
+                return Enum<Overflow>(value) is { } overflowY ? s.SetOverflowY(overflowY) : s;
             case PropertyId.BoxSizing:
-                return Enum<BoxSizing>(value) is { } boxSizing ? s with { BoxSizing = boxSizing } : s;
+                return Enum<BoxSizing>(value) is { } boxSizing ? s.SetBoxSizing(boxSizing) : s;
             case PropertyId.Width:
-                return lengths.Size(value) is { } width ? s with { Width = width } : s;
+                return lengths.Size(value) is { } width ? s.SetWidth(width) : s;
             case PropertyId.Height:
-                return lengths.Size(value) is { } height ? s with { Height = height } : s;
+                return lengths.Size(value) is { } height ? s.SetHeight(height) : s;
             case PropertyId.MinWidth:
-                return lengths.Size(value) is { } minWidth ? s with { MinWidth = minWidth } : s;
+                return lengths.Size(value) is { } minWidth ? s.SetMinWidth(minWidth) : s;
             case PropertyId.MinHeight:
-                return lengths.Size(value) is { } minHeight ? s with { MinHeight = minHeight } : s;
+                return lengths.Size(value) is { } minHeight ? s.SetMinHeight(minHeight) : s;
             case PropertyId.MaxWidth:
-                return lengths.MaxSizeOf(value) is { } maxWidth ? s with { MaxWidth = maxWidth } : s;
+                return lengths.MaxSizeOf(value) is { } maxWidth ? s.SetMaxWidth(maxWidth) : s;
             case PropertyId.MaxHeight:
-                return lengths.MaxSizeOf(value) is { } maxHeight ? s with { MaxHeight = maxHeight } : s;
+                return lengths.MaxSizeOf(value) is { } maxHeight ? s.SetMaxHeight(maxHeight) : s;
             case PropertyId.MarginTop:
-                return lengths.Lpa(value) is { } marginTop ? s with { MarginTop = marginTop } : s;
+                return lengths.Lpa(value) is { } marginTop ? s.SetMarginTop(marginTop) : s;
             case PropertyId.MarginRight:
-                return lengths.Lpa(value) is { } marginRight ? s with { MarginRight = marginRight } : s;
+                return lengths.Lpa(value) is { } marginRight ? s.SetMarginRight(marginRight) : s;
             case PropertyId.MarginBottom:
-                return lengths.Lpa(value) is { } marginBottom ? s with { MarginBottom = marginBottom } : s;
+                return lengths.Lpa(value) is { } marginBottom ? s.SetMarginBottom(marginBottom) : s;
             case PropertyId.MarginLeft:
-                return lengths.Lpa(value) is { } marginLeft ? s with { MarginLeft = marginLeft } : s;
+                return lengths.Lpa(value) is { } marginLeft ? s.SetMarginLeft(marginLeft) : s;
             case PropertyId.PaddingTop:
-                return lengths.Lp(value, nonNegative: true) is { } paddingTop ? s with { PaddingTop = paddingTop } : s;
+                return lengths.Lp(value, nonNegative: true) is { } paddingTop ? s.SetPaddingTop(paddingTop) : s;
             case PropertyId.PaddingRight:
-                return lengths.Lp(value, nonNegative: true) is { } paddingRight ? s with { PaddingRight = paddingRight } : s;
+                return lengths.Lp(value, nonNegative: true) is { } paddingRight ? s.SetPaddingRight(paddingRight) : s;
             case PropertyId.PaddingBottom:
-                return lengths.Lp(value, nonNegative: true) is { } paddingBottom ? s with { PaddingBottom = paddingBottom } : s;
+                return lengths.Lp(value, nonNegative: true) is { } paddingBottom ? s.SetPaddingBottom(paddingBottom) : s;
             case PropertyId.PaddingLeft:
-                return lengths.Lp(value, nonNegative: true) is { } paddingLeft ? s with { PaddingLeft = paddingLeft } : s;
+                return lengths.Lp(value, nonNegative: true) is { } paddingLeft ? s.SetPaddingLeft(paddingLeft) : s;
             case PropertyId.BorderTopStyle:
-                return Enum<BorderStyle>(value) is { } topStyle ? s with { BorderTopStyle = topStyle } : s;
+                return Enum<BorderStyle>(value) is { } topStyle ? s.SetBorderTopStyle(topStyle) : s;
             case PropertyId.BorderRightStyle:
-                return Enum<BorderStyle>(value) is { } rightStyle ? s with { BorderRightStyle = rightStyle } : s;
+                return Enum<BorderStyle>(value) is { } rightStyle ? s.SetBorderRightStyle(rightStyle) : s;
             case PropertyId.BorderBottomStyle:
-                return Enum<BorderStyle>(value) is { } bottomStyle ? s with { BorderBottomStyle = bottomStyle } : s;
+                return Enum<BorderStyle>(value) is { } bottomStyle ? s.SetBorderBottomStyle(bottomStyle) : s;
             case PropertyId.BorderLeftStyle:
-                return Enum<BorderStyle>(value) is { } leftStyle ? s with { BorderLeftStyle = leftStyle } : s;
+                return Enum<BorderStyle>(value) is { } leftStyle ? s.SetBorderLeftStyle(leftStyle) : s;
             case PropertyId.BorderTopLeftRadius:
-                return lengths.Radius(value) is { } topLeft ? s with { BorderTopLeftRadius = topLeft } : s;
+                return lengths.Radius(value) is { } topLeft ? s.SetBorderTopLeftRadius(topLeft) : s;
             case PropertyId.BorderTopRightRadius:
-                return lengths.Radius(value) is { } topRight ? s with { BorderTopRightRadius = topRight } : s;
+                return lengths.Radius(value) is { } topRight ? s.SetBorderTopRightRadius(topRight) : s;
             case PropertyId.BorderBottomRightRadius:
-                return lengths.Radius(value) is { } bottomRight ? s with { BorderBottomRightRadius = bottomRight } : s;
+                return lengths.Radius(value) is { } bottomRight ? s.SetBorderBottomRightRadius(bottomRight) : s;
             case PropertyId.BorderBottomLeftRadius:
-                return lengths.Radius(value) is { } bottomLeft ? s with { BorderBottomLeftRadius = bottomLeft } : s;
+                return lengths.Radius(value) is { } bottomLeft ? s.SetBorderBottomLeftRadius(bottomLeft) : s;
             case PropertyId.FontFamily:
-                return FontFamily(value) is { } families ? s with { FontFamily = families } : s;
+                return FontFamily(value) is { } families ? s.SetFontFamily(families) : s;
             case PropertyId.FontWeight:
-                return FontWeight(value, parent.FontWeight) is { } weight ? s with { FontWeight = weight } : s;
+                return FontWeight(value, parent.FontWeight) is { } weight ? s.SetFontWeight(weight) : s;
             case PropertyId.FontStyle:
-                return Enum<FontStyle>(value) is { } fontStyle ? s with { FontStyle = fontStyle } : s;
+                return Enum<FontStyle>(value) is { } fontStyle ? s.SetFontStyle(fontStyle) : s;
             case PropertyId.FontStretch:
-                return FontStretch(value) is { } stretch ? s with { FontStretch = stretch } : s;
+                return FontStretch(value) is { } stretch ? s.SetFontStretch(stretch) : s;
             case PropertyId.FontVariantCaps:
-                return Enum<FontVariantCaps>(value) is { } caps ? s with { FontVariantCaps = caps } : s;
+                return Enum<FontVariantCaps>(value) is { } caps ? s.SetFontVariantCaps(caps) : s;
             case PropertyId.FontVariantNumeric:
-                return VariantNumeric(value) is { } numeric ? s with { FontVariantNumeric = numeric } : s;
+                return VariantNumeric(value) is { } numeric ? s.SetFontVariantNumeric(numeric) : s;
             case PropertyId.FontVariantLigatures:
-                return VariantLigatures(value) is { } ligatures ? s with { FontVariantLigatures = ligatures } : s;
+                return VariantLigatures(value) is { } ligatures ? s.SetFontVariantLigatures(ligatures) : s;
             case PropertyId.FontFeatureSettings:
-                return FeatureSettings(value) is { } features ? s with { FontFeatureSettings = features } : s;
+                return FeatureSettings(value) is { } features ? s.SetFontFeatureSettings(features) : s;
             case PropertyId.FontKerning:
-                return Enum<FontKerning>(value) is { } kerning ? s with { FontKerning = kerning } : s;
+                return Enum<FontKerning>(value) is { } kerning ? s.SetFontKerning(kerning) : s;
             case PropertyId.LineHeight:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.Normal } => s with { LineHeight = new LineHeight(LineHeightKind.Normal, 0) },
-                    CssNumber number when number.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Number, number.Value) },
-                    CssPercentage percentage when percentage.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, s.FontSize * percentage.Value / 100) },
-                    CssMath math => s with { LineHeight = new LineHeight(LineHeightKind.Length, Math.Max(0, lengths.Compute(math.Expression).Resolve(s.FontSize))) },
-                    _ when lengths.Px(value) is { } px && px >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, px) },
+                    CssKeyword { Value: Keyword.Normal } => s.SetLineHeight(new LineHeight(LineHeightKind.Normal, 0)),
+                    CssNumber number when number.Value >= 0 => s.SetLineHeight(new LineHeight(LineHeightKind.Number, number.Value)),
+                    CssPercentage percentage when percentage.Value >= 0 => s.SetLineHeight(new LineHeight(LineHeightKind.Length, s.FontSize * percentage.Value / 100)),
+                    CssMath math => s.SetLineHeight(new LineHeight(LineHeightKind.Length, Math.Max(0, lengths.Compute(math.Expression).Resolve(s.FontSize)))),
+                    _ when lengths.Px(value) is { } px && px >= 0 => s.SetLineHeight(new LineHeight(LineHeightKind.Length, px)),
                     _ => s,
                 };
             case PropertyId.Color:
                 return value switch
                 {
-                    CssColorValue color => s with { Color = color.Value },
-                    CssKeyword { Value: Keyword.CurrentColor } => s with { Color = parent.Color },
+                    CssColorValue color => s.SetColor(color.Value),
+                    CssKeyword { Value: Keyword.CurrentColor } => s.SetColor(parent.Color),
                     _ => s,
                 };
             case PropertyId.TextAlign:
-                return Enum<TextAlign>(value) is { } textAlign ? s with { TextAlign = textAlign } : s;
+                return Enum<TextAlign>(value) is { } textAlign ? s.SetTextAlign(textAlign) : s;
             case PropertyId.TextDecorationLine:
-                return DecorationLine(value) is { } line ? s with { TextDecorationLine = line } : s;
+                return DecorationLine(value) is { } line ? s.SetTextDecorationLine(line) : s;
             case PropertyId.TextDecorationStyle:
-                return Enum<TextDecorationStyle>(value) is { } decorationStyle ? s with { TextDecorationStyle = decorationStyle } : s;
+                return Enum<TextDecorationStyle>(value) is { } decorationStyle ? s.SetTextDecorationStyle(decorationStyle) : s;
             case PropertyId.TextTransform:
-                return Enum<TextTransform>(value) is { } transform ? s with { TextTransform = transform } : s;
+                return Enum<TextTransform>(value) is { } transform ? s.SetTextTransform(transform) : s;
             case PropertyId.TextIndent:
-                return lengths.Lp(value) is { } indent ? s with { TextIndent = indent } : s;
+                return lengths.Lp(value) is { } indent ? s.SetTextIndent(indent) : s;
             case PropertyId.WhiteSpaceCollapse:
-                return Enum<WhiteSpaceCollapse>(value) is { } collapse ? s with { WhiteSpaceCollapse = collapse } : s;
+                return Enum<WhiteSpaceCollapse>(value) is { } collapse ? s.SetWhiteSpaceCollapse(collapse) : s;
             case PropertyId.TextWrapMode:
-                return Enum<TextWrapMode>(value) is { } wrapMode ? s with { TextWrapMode = wrapMode } : s;
+                return Enum<TextWrapMode>(value) is { } wrapMode ? s.SetTextWrapMode(wrapMode) : s;
             case PropertyId.WordBreak:
-                return Enum<WordBreak>(value) is { } wordBreak ? s with { WordBreak = wordBreak } : s;
+                return Enum<WordBreak>(value) is { } wordBreak ? s.SetWordBreak(wordBreak) : s;
             case PropertyId.OverflowWrap:
-                return Enum<OverflowWrap>(value) is { } overflowWrap ? s with { OverflowWrap = overflowWrap } : s;
+                return Enum<OverflowWrap>(value) is { } overflowWrap ? s.SetOverflowWrap(overflowWrap) : s;
             case PropertyId.LetterSpacing:
-                return Spacing(value, lengths) is { } letterSpacing ? s with { LetterSpacing = letterSpacing } : s;
+                return Spacing(value, lengths) is { } letterSpacing ? s.SetLetterSpacing(letterSpacing) : s;
             case PropertyId.WordSpacing:
-                return Spacing(value, lengths) is { } wordSpacing ? s with { WordSpacing = wordSpacing } : s;
+                return Spacing(value, lengths) is { } wordSpacing ? s.SetWordSpacing(wordSpacing) : s;
             case PropertyId.VerticalAlign:
-                return VerticalAlignOf(value, lengths) is { } verticalAlign ? s with { VerticalAlign = verticalAlign } : s;
+                return VerticalAlignOf(value, lengths) is { } verticalAlign ? s.SetVerticalAlign(verticalAlign) : s;
             case PropertyId.Direction:
-                return Enum<Direction>(value) is { } direction ? s with { Direction = direction } : s;
+                return Enum<Direction>(value) is { } direction ? s.SetDirection(direction) : s;
             case PropertyId.UnicodeBidi:
-                return Enum<UnicodeBidi>(value) is { } unicodeBidi ? s with { UnicodeBidi = unicodeBidi } : s;
+                return Enum<UnicodeBidi>(value) is { } unicodeBidi ? s.SetUnicodeBidi(unicodeBidi) : s;
             case PropertyId.WritingMode:
-                return Enum<WritingMode>(value) is { } writingMode ? s with { WritingMode = writingMode } : s;
+                return Enum<WritingMode>(value) is { } writingMode ? s.SetWritingMode(writingMode) : s;
             case PropertyId.TextOrientation:
-                return Enum<TextOrientation>(value) is { } textOrientation ? s with { TextOrientation = textOrientation } : s;
+                return Enum<TextOrientation>(value) is { } textOrientation ? s.SetTextOrientation(textOrientation) : s;
             case PropertyId.BackgroundColor:
                 return value switch
                 {
-                    CssColorValue color => s with { BackgroundColor = color.Value },
+                    CssColorValue color => s.SetBackgroundColor(color.Value),
                     _ => s,
                 };
             case PropertyId.ListStyleType:
-                return ListStyle(value) is { } listStyle ? s with { ListStyleType = listStyle } : s;
+                return ListStyle(value) is { } listStyle ? s.SetListStyleType(listStyle) : s;
             case PropertyId.ListStylePosition:
-                return Enum<ListStylePosition>(value) is { } listPosition ? s with { ListStylePosition = listPosition } : s;
+                return Enum<ListStylePosition>(value) is { } listPosition ? s.SetListStylePosition(listPosition) : s;
             case PropertyId.ListStyleImage:
-                return Image(value, lengths, s.Color) is (true, var listImage) ? s with { ListStyleImage = listImage } : s;
+                return Image(value, lengths, s.Color) is (true, var listImage) ? s.SetListStyleImage(listImage) : s;
             case PropertyId.CounterReset:
-                return CountersOf(value, 0) is { } resets ? s with { CounterReset = resets } : s;
+                return CountersOf(value, 0) is { } resets ? s.SetCounterReset(resets) : s;
             case PropertyId.CounterIncrement:
-                return CountersOf(value, 1) is { } increments ? s with { CounterIncrement = increments } : s;
+                return CountersOf(value, 1) is { } increments ? s.SetCounterIncrement(increments) : s;
             case PropertyId.CounterSet:
-                return CountersOf(value, 0) is { } sets ? s with { CounterSet = sets } : s;
+                return CountersOf(value, 0) is { } sets ? s.SetCounterSet(sets) : s;
             case PropertyId.Quotes:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.Auto } => s with { Quotes = null },
-                    CssKeyword { Value: Keyword.None } => s with { Quotes = [] },
-                    CssList list => s with { Quotes = list.Items.OfType<CssString>().Select(q => q.Value).ToArray() },
+                    CssKeyword { Value: Keyword.Auto } => s.SetQuotes(null),
+                    CssKeyword { Value: Keyword.None } => s.SetQuotes([]),
+                    CssList list => s.SetQuotes(list.Items.OfType<CssString>().Select(q => q.Value).ToArray()),
                     _ => s,
                 };
             case PropertyId.FlexDirection:
-                return Enum<FlexDirection>(value) is { } flexDirection ? s with { FlexDirection = flexDirection } : s;
+                return Enum<FlexDirection>(value) is { } flexDirection ? s.SetFlexDirection(flexDirection) : s;
             case PropertyId.FlexWrap:
-                return Enum<FlexWrap>(value) is { } flexWrap ? s with { FlexWrap = flexWrap } : s;
+                return Enum<FlexWrap>(value) is { } flexWrap ? s.SetFlexWrap(flexWrap) : s;
             case PropertyId.JustifyContent:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyContent = JustifyContent.Normal }
-                    : Enum<JustifyContent>(value) is { } justify ? s with { JustifyContent = justify } : s;
+                return value is CssKeyword { Value: Keyword.Normal } ? s.SetJustifyContent(JustifyContent.Normal)
+                    : Enum<JustifyContent>(value) is { } justify ? s.SetJustifyContent(justify) : s;
             case PropertyId.AlignItems:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignItems = AlignItems.Stretch }
-                    : Enum<AlignItems>(value) is { } alignItems ? s with { AlignItems = alignItems } : s;
+                return value is CssKeyword { Value: Keyword.Normal } ? s.SetAlignItems(AlignItems.Stretch)
+                    : Enum<AlignItems>(value) is { } alignItems ? s.SetAlignItems(alignItems) : s;
             case PropertyId.AlignSelf:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignSelf = AlignSelf.Stretch }
-                    : Enum<AlignSelf>(value) is { } alignSelf ? s with { AlignSelf = alignSelf } : s;
+                return value is CssKeyword { Value: Keyword.Normal } ? s.SetAlignSelf(AlignSelf.Stretch)
+                    : Enum<AlignSelf>(value) is { } alignSelf ? s.SetAlignSelf(alignSelf) : s;
             case PropertyId.AlignContent:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignContent = AlignContent.Stretch }
-                    : Enum<AlignContent>(value) is { } alignContent ? s with { AlignContent = alignContent } : s;
+                return value is CssKeyword { Value: Keyword.Normal } ? s.SetAlignContent(AlignContent.Stretch)
+                    : Enum<AlignContent>(value) is { } alignContent ? s.SetAlignContent(alignContent) : s;
             case PropertyId.FlexGrow:
-                return value is CssNumber { Value: >= 0 } grow ? s with { FlexGrow = grow.Value } : s;
+                return value is CssNumber { Value: >= 0 } grow ? s.SetFlexGrow(grow.Value) : s;
             case PropertyId.FlexShrink:
-                return value is CssNumber { Value: >= 0 } shrink ? s with { FlexShrink = shrink.Value } : s;
+                return value is CssNumber { Value: >= 0 } shrink ? s.SetFlexShrink(shrink.Value) : s;
             case PropertyId.FlexBasis:
-                return value is CssKeyword { Value: Keyword.Content } ? s with { FlexBasis = new LengthPercentageAuto(0, LengthKind.Content) }
-                    : lengths.Lpa(value, nonNegative: true) is { } basis ? s with { FlexBasis = basis } : s;
+                return value is CssKeyword { Value: Keyword.Content } ? s.SetFlexBasis(new LengthPercentageAuto(0, LengthKind.Content))
+                    : lengths.Lpa(value, nonNegative: true) is { } basis ? s.SetFlexBasis(basis) : s;
             case PropertyId.Order:
-                return value is CssInteger order ? s with { Order = order.Value } : s;
+                return value is CssInteger order ? s.SetOrder(order.Value) : s;
             case PropertyId.RowGap:
-                return Gap(value, lengths) is { } rowGap ? s with { RowGap = rowGap } : s;
+                return Gap(value, lengths) is { } rowGap ? s.SetRowGap(rowGap) : s;
             case PropertyId.ColumnGap:
                 return Gap(value, lengths) is { } columnGap
-                    ? s with { ColumnGap = columnGap, ColumnGapIsNormal = value is CssKeyword { Value: Keyword.Normal } }
+                    ? s.SetColumnGap(columnGap).SetColumnGapIsNormal(value is CssKeyword { Value: Keyword.Normal })
                     : s;
             // Grid
             case PropertyId.GridTemplateColumns:
-                return GridTemplate(value, lengths) is { } templateColumns ? s with { GridTemplateColumns = templateColumns } : s;
+                return GridTemplate(value, lengths) is { } templateColumns ? s.SetGridTemplateColumns(templateColumns) : s;
             case PropertyId.GridTemplateRows:
-                return GridTemplate(value, lengths) is { } templateRows ? s with { GridTemplateRows = templateRows } : s;
+                return GridTemplate(value, lengths) is { } templateRows ? s.SetGridTemplateRows(templateRows) : s;
             case PropertyId.GridTemplateAreas:
-                return value is CssKeyword { Value: Keyword.None } ? s with { GridTemplateAreas = null }
-                    : GridAreas(value) is { } areas ? s with { GridTemplateAreas = areas } : s;
+                return value is CssKeyword { Value: Keyword.None } ? s.SetGridTemplateAreas(null)
+                    : GridAreas(value) is { } areas ? s.SetGridTemplateAreas(areas) : s;
             case PropertyId.GridAutoColumns:
-                return GridAutoTracks(value, lengths) is { } autoColumns ? s with { GridAutoColumns = autoColumns } : s;
+                return GridAutoTracks(value, lengths) is { } autoColumns ? s.SetGridAutoColumns(autoColumns) : s;
             case PropertyId.GridAutoRows:
-                return GridAutoTracks(value, lengths) is { } autoRows ? s with { GridAutoRows = autoRows } : s;
+                return GridAutoTracks(value, lengths) is { } autoRows ? s.SetGridAutoRows(autoRows) : s;
             case PropertyId.GridAutoFlow:
-                return GridFlow(value) is { } flow ? s with { GridAutoFlow = flow } : s;
+                return GridFlow(value) is { } flow ? s.SetGridAutoFlow(flow) : s;
             case PropertyId.GridRowStart:
-                return GridLineOf(value) is { } rowStart ? s with { GridRowStart = rowStart } : s;
+                return GridLineOf(value) is { } rowStart ? s.SetGridRowStart(rowStart) : s;
             case PropertyId.GridRowEnd:
-                return GridLineOf(value) is { } rowEnd ? s with { GridRowEnd = rowEnd } : s;
+                return GridLineOf(value) is { } rowEnd ? s.SetGridRowEnd(rowEnd) : s;
             case PropertyId.GridColumnStart:
-                return GridLineOf(value) is { } columnStart ? s with { GridColumnStart = columnStart } : s;
+                return GridLineOf(value) is { } columnStart ? s.SetGridColumnStart(columnStart) : s;
             case PropertyId.GridColumnEnd:
-                return GridLineOf(value) is { } columnEnd ? s with { GridColumnEnd = columnEnd } : s;
+                return GridLineOf(value) is { } columnEnd ? s.SetGridColumnEnd(columnEnd) : s;
             case PropertyId.JustifyItems:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyItems = JustifyItems.Stretch }
-                    : Enum<JustifyItems>(value) is { } justifyItems ? s with { JustifyItems = justifyItems } : s;
+                return value is CssKeyword { Value: Keyword.Normal } ? s.SetJustifyItems(JustifyItems.Stretch)
+                    : Enum<JustifyItems>(value) is { } justifyItems ? s.SetJustifyItems(justifyItems) : s;
             case PropertyId.JustifySelf:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifySelf = JustifySelf.Stretch }
-                    : Enum<JustifySelf>(value) is { } justifySelf ? s with { JustifySelf = justifySelf } : s;
+                return value is CssKeyword { Value: Keyword.Normal } ? s.SetJustifySelf(JustifySelf.Stretch)
+                    : Enum<JustifySelf>(value) is { } justifySelf ? s.SetJustifySelf(justifySelf) : s;
             case PropertyId.BorderCollapse:
-                return Enum<BorderCollapse>(value) is { } borderCollapse ? s with { BorderCollapse = borderCollapse } : s;
+                return Enum<BorderCollapse>(value) is { } borderCollapse ? s.SetBorderCollapse(borderCollapse) : s;
             case PropertyId.BorderSpacing:
                 return value switch
                 {
                     CssList { Items: [var h, var v] } when lengths.Px(h) is { } hp && lengths.Px(v) is { } vp && hp >= 0 && vp >= 0 =>
-                        s with { BorderSpacingHorizontal = hp, BorderSpacingVertical = vp },
-                    _ when lengths.Px(value) is { } px && px >= 0 => s with { BorderSpacingHorizontal = px, BorderSpacingVertical = px },
+                        s.SetBorderSpacingHorizontal(hp).SetBorderSpacingVertical(vp),
+                    _ when lengths.Px(value) is { } px && px >= 0 => s.SetBorderSpacingHorizontal(px).SetBorderSpacingVertical(px),
                     _ => s,
                 };
             case PropertyId.TableLayout:
-                return Enum<TableLayout>(value) is { } tableLayout ? s with { TableLayout = tableLayout } : s;
+                return Enum<TableLayout>(value) is { } tableLayout ? s.SetTableLayout(tableLayout) : s;
             case PropertyId.CaptionSide:
-                return Enum<CaptionSide>(value) is { } captionSide ? s with { CaptionSide = captionSide } : s;
+                return Enum<CaptionSide>(value) is { } captionSide ? s.SetCaptionSide(captionSide) : s;
             case PropertyId.EmptyCells:
-                return Enum<EmptyCells>(value) is { } emptyCells ? s with { EmptyCells = emptyCells } : s;
+                return Enum<EmptyCells>(value) is { } emptyCells ? s.SetEmptyCells(emptyCells) : s;
             case PropertyId.Content:
-                return isPseudo ? s with { Content = ContentOf(value) } : s;
+                return isPseudo ? s.SetContent(ContentOf(value)) : s;
             case PropertyId.ObjectFit:
-                return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
+                return Enum<ObjectFit>(value) is { } objectFit ? s.SetObjectFit(objectFit) : s;
             case PropertyId.AspectRatio:
-                return AspectRatioOf(value) is { } aspectRatio ? s with { AspectRatio = aspectRatio } : s;
+                return AspectRatioOf(value) is { } aspectRatio ? s.SetAspectRatio(aspectRatio) : s;
             case PropertyId.ObjectPosition:
-                return ObjectPositionOf(value, lengths) is { } objectPosition ? s with { ObjectPositionX = objectPosition.X, ObjectPositionY = objectPosition.Y } : s;
+                return ObjectPositionOf(value, lengths) is { } objectPosition ? s.SetObjectPositionX(objectPosition.X).SetObjectPositionY(objectPosition.Y) : s;
             case PropertyId.TextOverflow:
-                return Enum<TextOverflow>(value) is { } textOverflow ? s with { TextOverflow = textOverflow } : s;
+                return Enum<TextOverflow>(value) is { } textOverflow ? s.SetTextOverflow(textOverflow) : s;
             case PropertyId.LineClamp:
                 return value switch
                 {
-                    CssInteger { Value: > 0 } lines => s with { LineClamp = lines.Value },
-                    CssKeyword { Value: Keyword.None } => s with { LineClamp = null },
+                    CssInteger { Value: > 0 } lines => s.SetLineClamp(lines.Value),
+                    CssKeyword { Value: Keyword.None } => s.SetLineClamp(null),
                     _ => s,
                 };
             case PropertyId.WebkitLineClamp:
                 return value switch
                 {
-                    CssInteger { Value: > 0 } lines => s with { WebkitLineClamp = lines.Value },
-                    CssKeyword { Value: Keyword.None } => s with { WebkitLineClamp = null },
+                    CssInteger { Value: > 0 } lines => s.SetWebkitLineClamp(lines.Value),
+                    CssKeyword { Value: Keyword.None } => s.SetWebkitLineClamp(null),
                     _ => s,
                 };
             case PropertyId.WebkitBoxOrient:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.Vertical } => s with { WebkitBoxOrient = BoxOrient.Vertical },
-                    CssKeyword { Value: Keyword.Horizontal } => s with { WebkitBoxOrient = BoxOrient.Horizontal },
+                    CssKeyword { Value: Keyword.Vertical } => s.SetWebkitBoxOrient(BoxOrient.Vertical),
+                    CssKeyword { Value: Keyword.Horizontal } => s.SetWebkitBoxOrient(BoxOrient.Horizontal),
                     _ => s,
                 };
             case PropertyId.Transform:
-                return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
-                    : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
+                return value is CssKeyword { Value: Keyword.None } ? s.SetTransform([])
+                    : TransformList(value, lengths) is { } functions ? s.SetTransform(functions) : s;
             case PropertyId.ClipPath:
-                return value is CssKeyword { Value: Keyword.None } ? s with { ClipPath = null }
-                    : ClipPathOf(value, lengths) is { } clipPath ? s with { ClipPath = clipPath } : s;
+                return value is CssKeyword { Value: Keyword.None } ? s.SetClipPath(null)
+                    : ClipPathOf(value, lengths) is { } clipPath ? s.SetClipPath(clipPath) : s;
             case PropertyId.TransformOrigin:
                 return Origin(value, lengths) is var (originX, originY)
-                    ? s with
-                    {
-                        TransformOriginX = originX,
-                        TransformOriginY = originY,
-                        TransformOriginZ = value is CssList { Items: [_, _, var originZ] } ? lengths.Px(originZ) ?? 0 : 0,
-                    }
+                    ? s.SetTransformOriginX(originX).SetTransformOriginY(originY).SetTransformOriginZ(value is CssList { Items: [_, _, var originZ] } ? lengths.Px(originZ) ?? 0 : 0)
                     : s;
             case PropertyId.Perspective:
-                return value is CssKeyword { Value: Keyword.None } ? s with { Perspective = null }
-                    : value is CssNumber { Value: 0 } ? s with { Perspective = 0 }
-                    : lengths.Px(value) is { } perspective and >= 0 ? s with { Perspective = perspective } : s;
+                return value is CssKeyword { Value: Keyword.None } ? s.SetPerspective(null)
+                    : value is CssNumber { Value: 0 } ? s.SetPerspective(0)
+                    : lengths.Px(value) is { } perspective and >= 0 ? s.SetPerspective(perspective) : s;
             case PropertyId.PerspectiveOrigin:
                 return Origin(value, lengths) is var (perspectiveX, perspectiveY)
-                    ? s with { PerspectiveOriginX = perspectiveX, PerspectiveOriginY = perspectiveY }
+                    ? s.SetPerspectiveOriginX(perspectiveX).SetPerspectiveOriginY(perspectiveY)
                     : s;
             case PropertyId.TransformStyle:
-                return Enum<TransformStyle>(value) is { } transformStyle ? s with { TransformStyle = transformStyle } : s;
+                return Enum<TransformStyle>(value) is { } transformStyle ? s.SetTransformStyle(transformStyle) : s;
             case PropertyId.BackfaceVisibility:
-                return Enum<BackfaceVisibility>(value) is { } backface ? s with { BackfaceVisibility = backface } : s;
+                return Enum<BackfaceVisibility>(value) is { } backface ? s.SetBackfaceVisibility(backface) : s;
             case PropertyId.Translate:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.None } => s with { Translate = null },
+                    CssKeyword { Value: Keyword.None } => s.SetTranslate(null),
                     CssList { Items: [{ } translateX, { } translateY, { } translateZ] } when TransformLength(translateX, lengths) is { } tx
                         && TransformLength(translateY, lengths) is { } ty && ZLength(translateZ, lengths) is { } tz =>
-                        s with { Translate = new TranslateTransform(tx, ty, tz) },
+                        s.SetTranslate(new TranslateTransform(tx, ty, tz)),
                     CssList { Items: [{ } translateX, { } translateY] } when TransformLength(translateX, lengths) is { } tx && TransformLength(translateY, lengths) is { } ty =>
-                        s with { Translate = new TranslateTransform(tx, ty) },
-                    _ when TransformLength(value, lengths) is { } tx => s with { Translate = new TranslateTransform(tx, new LengthPercentage(0, false)) },
+                        s.SetTranslate(new TranslateTransform(tx, ty)),
+                    _ when TransformLength(value, lengths) is { } tx => s.SetTranslate(new TranslateTransform(tx, new LengthPercentage(0, false))),
                     _ => s,
                 };
             case PropertyId.Rotate:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.None } => s with { Rotate = null },
+                    CssKeyword { Value: Keyword.None } => s.SetRotate(null),
                     CssList { Items: [CssNumber ax, CssNumber ay, CssNumber az, { } angle] } when Degrees(angle) is { } axisDegrees =>
-                        s with { Rotate = new RotateTransform(axisDegrees, ax.Value, ay.Value, az.Value) },
-                    _ when Degrees(value) is { } degrees => s with { Rotate = new RotateTransform(degrees) },
+                        s.SetRotate(new RotateTransform(axisDegrees, ax.Value, ay.Value, az.Value)),
+                    _ when Degrees(value) is { } degrees => s.SetRotate(new RotateTransform(degrees)),
                     _ => s,
                 };
             case PropertyId.Scale:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.None } => s with { Scale = null },
+                    CssKeyword { Value: Keyword.None } => s.SetScale(null),
                     CssList { Items: [{ } scaleX, { } scaleY, { } scaleZ] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy && Factor(scaleZ) is { } sz =>
-                        s with { Scale = new ScaleTransform(sx, sy, sz) },
-                    CssList { Items: [{ } scaleX, { } scaleY] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy => s with { Scale = new ScaleTransform(sx, sy) },
-                    _ when Factor(value) is { } factor => s with { Scale = new ScaleTransform(factor, factor) },
+                        s.SetScale(new ScaleTransform(sx, sy, sz)),
+                    CssList { Items: [{ } scaleX, { } scaleY] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy => s.SetScale(new ScaleTransform(sx, sy)),
+                    _ when Factor(value) is { } factor => s.SetScale(new ScaleTransform(factor, factor)),
                     _ => s,
                 };
             case PropertyId.OutlineStyle:
-                return Enum<OutlineStyle>(value) is { } outlineStyle ? s with { OutlineStyle = outlineStyle } : s;
+                return Enum<OutlineStyle>(value) is { } outlineStyle ? s.SetOutlineStyle(outlineStyle) : s;
             case PropertyId.OutlineOffset:
-                return lengths.Px(value) is { } outlineOffset ? s with { OutlineOffset = outlineOffset } : s;
+                return lengths.Px(value) is { } outlineOffset ? s.SetOutlineOffset(outlineOffset) : s;
             case PropertyId.Cursor:
-                return Enum<Cursor>(value) is { } cursor ? s with { Cursor = cursor } : s;
+                return Enum<Cursor>(value) is { } cursor ? s.SetCursor(cursor) : s;
             case PropertyId.Appearance:
-                return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
+                return Enum<Appearance>(value) is { } appearance ? s.SetAppearance(appearance) : s;
             case PropertyId.UserSelect:
-                return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
+                return Enum<UserSelect>(value) is { } userSelect ? s.SetUserSelect(userSelect) : s;
             case PropertyId.PointerEvents:
-                return Enum<PointerEvents>(value) is { } pointerEvents ? s with { PointerEvents = pointerEvents } : s;
+                return Enum<PointerEvents>(value) is { } pointerEvents ? s.SetPointerEvents(pointerEvents) : s;
             case PropertyId.ScrollBehavior:
                 return value is CssCustomIdent { Value: var behavior }
-                    ? s with { ScrollBehavior = behavior == "smooth" ? ScrollBehavior.Smooth : ScrollBehavior.Auto }
+                    ? s.SetScrollBehavior(behavior == "smooth" ? ScrollBehavior.Smooth : ScrollBehavior.Auto)
                     : s;
             case PropertyId.ScrollSnapStop:
                 return value is CssCustomIdent { Value: var stop }
-                    ? s with { ScrollSnapStop = stop == "always" ? ScrollSnapStop.Always : ScrollSnapStop.Normal }
+                    ? s.SetScrollSnapStop(stop == "always" ? ScrollSnapStop.Always : ScrollSnapStop.Normal)
                     : s;
             case PropertyId.ScrollSnapType:
                 return value is CssCustomIdent { Value: var snapType } ? SnapType(s, snapType) : s;
@@ -695,81 +734,73 @@ internal static partial class StyleComputer
                 return value is CssCustomIdent { Value: var align } && align.Split(' ') is [var block, var inline]
                     && System.Enum.TryParse<ScrollSnapAlign>(block, ignoreCase: true, out var blockAlign)
                     && System.Enum.TryParse<ScrollSnapAlign>(inline, ignoreCase: true, out var inlineAlign)
-                    ? s with { ScrollSnapAlignBlock = blockAlign, ScrollSnapAlignInline = inlineAlign }
+                    ? s.SetScrollSnapAlignBlock(blockAlign).SetScrollSnapAlignInline(inlineAlign)
                     : s;
             case PropertyId.ScrollPaddingTop:
-                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingTop ? s with { ScrollPaddingTop = scrollPaddingTop } : s;
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingTop ? s.SetScrollPaddingTop(scrollPaddingTop) : s;
             case PropertyId.ScrollPaddingRight:
-                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingRight ? s with { ScrollPaddingRight = scrollPaddingRight } : s;
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingRight ? s.SetScrollPaddingRight(scrollPaddingRight) : s;
             case PropertyId.ScrollPaddingBottom:
-                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingBottom ? s with { ScrollPaddingBottom = scrollPaddingBottom } : s;
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingBottom ? s.SetScrollPaddingBottom(scrollPaddingBottom) : s;
             case PropertyId.ScrollPaddingLeft:
-                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingLeft ? s with { ScrollPaddingLeft = scrollPaddingLeft } : s;
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingLeft ? s.SetScrollPaddingLeft(scrollPaddingLeft) : s;
             case PropertyId.ScrollMarginTop:
-                return lengths.Px(value) is { } scrollMarginTop ? s with { ScrollMarginTop = scrollMarginTop } : s;
+                return lengths.Px(value) is { } scrollMarginTop ? s.SetScrollMarginTop(scrollMarginTop) : s;
             case PropertyId.ScrollMarginRight:
-                return lengths.Px(value) is { } scrollMarginRight ? s with { ScrollMarginRight = scrollMarginRight } : s;
+                return lengths.Px(value) is { } scrollMarginRight ? s.SetScrollMarginRight(scrollMarginRight) : s;
             case PropertyId.ScrollMarginBottom:
-                return lengths.Px(value) is { } scrollMarginBottom ? s with { ScrollMarginBottom = scrollMarginBottom } : s;
+                return lengths.Px(value) is { } scrollMarginBottom ? s.SetScrollMarginBottom(scrollMarginBottom) : s;
             case PropertyId.ScrollMarginLeft:
-                return lengths.Px(value) is { } scrollMarginLeft ? s with { ScrollMarginLeft = scrollMarginLeft } : s;
+                return lengths.Px(value) is { } scrollMarginLeft ? s.SetScrollMarginLeft(scrollMarginLeft) : s;
             case PropertyId.MixBlendMode:
-                return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
+                return Enum<BlendMode>(value) is { } blendMode ? s.SetMixBlendMode(blendMode) : s;
             case PropertyId.Isolation:
-                return Enum<Isolation>(value) is { } isolation ? s with { Isolation = isolation } : s;
+                return Enum<Isolation>(value) is { } isolation ? s.SetIsolation(isolation) : s;
             case PropertyId.ColumnCount:
                 return value switch
                 {
-                    CssInteger { Value: > 0 } count => s with { ColumnCount = count.Value },
-                    CssKeyword { Value: Keyword.Auto } => s with { ColumnCount = null },
+                    CssInteger { Value: > 0 } count => s.SetColumnCount(count.Value),
+                    CssKeyword { Value: Keyword.Auto } => s.SetColumnCount(null),
                     _ => s,
                 };
             case PropertyId.ColumnWidth:
-                return value is CssKeyword { Value: Keyword.Auto } ? s with { ColumnWidth = null }
-                    : lengths.Px(value) is { } columnWidth && columnWidth >= 0 ? s with { ColumnWidth = columnWidth } : s;
+                return value is CssKeyword { Value: Keyword.Auto } ? s.SetColumnWidth(null)
+                    : lengths.Px(value) is { } columnWidth && columnWidth >= 0 ? s.SetColumnWidth(columnWidth) : s;
             case PropertyId.ColumnFill:
-                return Enum<ColumnFill>(value) is { } columnFill ? s with { ColumnFill = columnFill } : s;
+                return Enum<ColumnFill>(value) is { } columnFill ? s.SetColumnFill(columnFill) : s;
             case PropertyId.ColumnSpan:
-                return value is CssKeyword { Value: var span and (Keyword.All or Keyword.None) } ? s with { ColumnSpanAll = span == Keyword.All } : s;
+                return value is CssKeyword { Value: var span and (Keyword.All or Keyword.None) } ? s.SetColumnSpanAll(span == Keyword.All) : s;
             case PropertyId.ColumnRuleStyle:
-                return Enum<BorderStyle>(value) is { } ruleStyle ? s with { ColumnRuleStyle = ruleStyle } : s;
+                return Enum<BorderStyle>(value) is { } ruleStyle ? s.SetColumnRuleStyle(ruleStyle) : s;
             case PropertyId.BreakBefore:
-                return Enum<BreakBetween>(value) is { } breakBefore ? s with { BreakBefore = breakBefore } : s;
+                return Enum<BreakBetween>(value) is { } breakBefore ? s.SetBreakBefore(breakBefore) : s;
             case PropertyId.BreakAfter:
-                return Enum<BreakBetween>(value) is { } breakAfter ? s with { BreakAfter = breakAfter } : s;
+                return Enum<BreakBetween>(value) is { } breakAfter ? s.SetBreakAfter(breakAfter) : s;
             case PropertyId.BreakInside:
-                return Enum<BreakInside>(value) is { } breakInside ? s with { BreakInside = breakInside } : s;
+                return Enum<BreakInside>(value) is { } breakInside ? s.SetBreakInside(breakInside) : s;
             case PropertyId.ContainerType:
-                return value is CssCustomIdent { Value: var containerType } ? s with
-                {
-                    ContainerType = containerType switch
-                    {
-                        "size" => ContainerType.Size,
-                        "inline-size" => ContainerType.InlineSize,
-                        _ => ContainerType.Normal,
-                    },
-                } : s;
+                return value is CssCustomIdent { Value: var containerType } ? s.SetContainerType(containerType switch { "size" => ContainerType.Size, "inline-size" => ContainerType.InlineSize, _ => ContainerType.Normal, }) : s;
             case PropertyId.ContainerName:
                 return value switch
                 {
-                    CssKeyword { Value: Keyword.None } => s with { ContainerName = [] },
-                    CssList list => s with { ContainerName = list.Items.OfType<CssCustomIdent>().Select(i => i.Value).ToArray() },
+                    CssKeyword { Value: Keyword.None } => s.SetContainerName([]),
+                    CssList list => s.SetContainerName(list.Items.OfType<CssCustomIdent>().Select(i => i.Value).ToArray()),
                     _ => s,
                 };
             case PropertyId.Fill:
-                return SvgPaintOf(value) is { } fill ? s with { Fill = fill } : s;
+                return SvgPaintOf(value) is { } fill ? s.SetFill(fill) : s;
             case PropertyId.Stroke:
-                return SvgPaintOf(value) is { } stroke ? s with { Stroke = stroke } : s;
+                return SvgPaintOf(value) is { } stroke ? s.SetStroke(stroke) : s;
             case PropertyId.StrokeWidth:
                 return (value is CssNumber userUnits ? userUnits.Value : lengths.Px(value)) is { } strokeWidth && strokeWidth >= 0
-                    ? s with { StrokeWidth = strokeWidth }
+                    ? s.SetStrokeWidth(strokeWidth)
                     : s;
             case PropertyId.StrokeLinecap:
-                return Enum<StrokeLinecap>(value) is { } linecap ? s with { StrokeLinecap = linecap } : s;
+                return Enum<StrokeLinecap>(value) is { } linecap ? s.SetStrokeLinecap(linecap) : s;
             case PropertyId.StrokeLinejoin:
-                return Enum<StrokeLinejoin>(value) is { } linejoin ? s with { StrokeLinejoin = linejoin } : s;
+                return Enum<StrokeLinejoin>(value) is { } linejoin ? s.SetStrokeLinejoin(linejoin) : s;
             case PropertyId.StrokeDasharray:
-                return DashArray(value, lengths) is { } dashes ? s with { StrokeDasharray = dashes.Length == 0 ? null : dashes } : s;
+                return DashArray(value, lengths) is { } dashes ? s.SetStrokeDasharray(dashes.Length == 0 ? null : dashes) : s;
             case PropertyId.FillOpacity or PropertyId.StrokeOpacity:
                 float? alpha = value switch
                 {
@@ -777,9 +808,9 @@ internal static partial class StyleComputer
                     CssPercentage alphaPercentage => Math.Clamp(alphaPercentage.Value / 100, 0, 1),
                     _ => null,
                 };
-                return alpha is not { } a ? s : property == PropertyId.FillOpacity ? s with { FillOpacity = a } : s with { StrokeOpacity = a };
+                return alpha is not { } a ? s : property == PropertyId.FillOpacity ? s.SetFillOpacity(a) : s.SetStrokeOpacity(a);
             case PropertyId.FillRule:
-                return Enum<FillRule>(value) is { } fillRule ? s with { FillRule = fillRule } : s;
+                return Enum<FillRule>(value) is { } fillRule ? s.SetFillRule(fillRule) : s;
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -789,7 +820,7 @@ internal static partial class StyleComputer
 
     // The transition and animation longhands (#1184): the parser's comma list, item by item; an item of another type keeps
     // the property as it was.
-    private static ComputedStyle ApplyAnimationProperty(ComputedStyle s, PropertyId property, IReadOnlyList<CssValue> items)
+    private static StyleBuilder ApplyAnimationProperty(StyleBuilder s, PropertyId property, IReadOnlyList<CssValue> items)
     {
         List<T>? Each<T>(Func<CssValue, T?> map) where T : struct
         {
@@ -814,13 +845,13 @@ internal static partial class StyleComputer
             case PropertyId.TransitionProperty:
                 if (items is [CssKeyword { Value: Keyword.None }])
                 {
-                    return s with { TransitionProperty = [] };
+                    return s.SetTransitionProperty([]);
                 }
 
-                return items.All(i => i is CssIdent) ? s with { TransitionProperty = [.. items.Select(i => ((CssIdent)i).Value)] } : s;
+                return items.All(i => i is CssIdent) ? s.SetTransitionProperty([.. items.Select(i => ((CssIdent)i).Value)]) : s;
             case PropertyId.AnimationName:
                 return items.All(i => i is CssIdent or CssKeyword { Value: Keyword.None })
-                    ? s with { AnimationName = [.. items.Select(i => (i as CssIdent)?.Value)] }
+                    ? s.SetAnimationName([.. items.Select(i => (i as CssIdent)?.Value)])
                     : s;
             case PropertyId.TransitionTimingFunction or PropertyId.AnimationTimingFunction:
                 if (!items.All(i => i is CssEasing))
@@ -830,23 +861,23 @@ internal static partial class StyleComputer
 
                 var easings = items.Select(i => ((CssEasing)i).Value).ToList();
                 return property == PropertyId.TransitionTimingFunction
-                    ? s with { TransitionTimingFunction = easings }
-                    : s with { AnimationTimingFunction = easings };
+                    ? s.SetTransitionTimingFunction(easings)
+                    : s.SetAnimationTimingFunction(easings);
             case PropertyId.TransitionDuration:
-                return Each(Ms) is { } transitionDuration ? s with { TransitionDuration = transitionDuration } : s;
+                return Each(Ms) is { } transitionDuration ? s.SetTransitionDuration(transitionDuration) : s;
             case PropertyId.TransitionDelay:
-                return Each(Ms) is { } transitionDelay ? s with { TransitionDelay = transitionDelay } : s;
+                return Each(Ms) is { } transitionDelay ? s.SetTransitionDelay(transitionDelay) : s;
             case PropertyId.AnimationDuration:
-                return Each(Ms) is { } animationDuration ? s with { AnimationDuration = animationDuration } : s;
+                return Each(Ms) is { } animationDuration ? s.SetAnimationDuration(animationDuration) : s;
             case PropertyId.AnimationDelay:
-                return Each(Ms) is { } animationDelay ? s with { AnimationDelay = animationDelay } : s;
+                return Each(Ms) is { } animationDelay ? s.SetAnimationDelay(animationDelay) : s;
             case PropertyId.AnimationIterationCount:
                 return Each<float>(v => v switch
                 {
                     CssKeyword { Value: Keyword.Infinite } => float.PositiveInfinity,
                     CssNumber number => number.Value,
                     _ => null,
-                }) is { } counts ? s with { AnimationIterationCount = counts } : s;
+                }) is { } counts ? s.SetAnimationIterationCount(counts) : s;
             case PropertyId.AnimationDirection:
                 return Each<AnimationDirection>(v => v switch
                 {
@@ -855,7 +886,7 @@ internal static partial class StyleComputer
                     CssKeyword { Value: Keyword.Alternate } => AnimationDirection.Alternate,
                     CssKeyword { Value: Keyword.AlternateReverse } => AnimationDirection.AlternateReverse,
                     _ => null,
-                }) is { } directions ? s with { AnimationDirection = directions } : s;
+                }) is { } directions ? s.SetAnimationDirection(directions) : s;
             case PropertyId.AnimationFillMode:
                 return Each<AnimationFillMode>(v => v switch
                 {
@@ -864,206 +895,203 @@ internal static partial class StyleComputer
                     CssKeyword { Value: Keyword.Backwards } => AnimationFillMode.Backwards,
                     CssKeyword { Value: Keyword.Both } => AnimationFillMode.Both,
                     _ => null,
-                }) is { } fillModes ? s with { AnimationFillMode = fillModes } : s;
+                }) is { } fillModes ? s.SetAnimationFillMode(fillModes) : s;
             case PropertyId.AnimationPlayState:
                 return Each<AnimationPlayState>(v => v switch
                 {
                     CssKeyword { Value: Keyword.Running } => AnimationPlayState.Running,
                     CssKeyword { Value: Keyword.Paused } => AnimationPlayState.Paused,
                     _ => null,
-                }) is { } playStates ? s with { AnimationPlayState = playStates } : s;
+                }) is { } playStates ? s.SetAnimationPlayState(playStates) : s;
             default:
                 return s;
         }
     }
 
     // Copies one property from source (the parent for inherit, Initial for initial).
-    private static ComputedStyle Copy(ComputedStyle s, ComputedStyle source, PropertyId property) => property switch
+    private static StyleBuilder Copy(StyleBuilder s, ComputedStyle source, PropertyId property) => property switch
     {
-        PropertyId.Display => s with { Display = source.Display },
-        PropertyId.Position => s with { Position = source.Position },
-        PropertyId.Float => s with { Float = source.Float },
-        PropertyId.Clear => s with { Clear = source.Clear },
-        PropertyId.Top => s with { Top = source.Top },
-        PropertyId.Right => s with { Right = source.Right },
-        PropertyId.Bottom => s with { Bottom = source.Bottom },
-        PropertyId.Left => s with { Left = source.Left },
-        PropertyId.ZIndex => s with { ZIndex = source.ZIndex },
-        PropertyId.Visibility => s with { Visibility = source.Visibility },
-        PropertyId.Opacity => s with { Opacity = source.Opacity },
-        PropertyId.OverflowX => s with { OverflowX = source.OverflowX },
-        PropertyId.OverflowY => s with { OverflowY = source.OverflowY },
-        PropertyId.BoxSizing => s with { BoxSizing = source.BoxSizing },
-        PropertyId.Width => s with { Width = source.Width },
-        PropertyId.Height => s with { Height = source.Height },
-        PropertyId.MinWidth => s with { MinWidth = source.MinWidth },
-        PropertyId.MinHeight => s with { MinHeight = source.MinHeight },
-        PropertyId.MaxWidth => s with { MaxWidth = source.MaxWidth },
-        PropertyId.MaxHeight => s with { MaxHeight = source.MaxHeight },
-        PropertyId.MarginTop => s with { MarginTop = source.MarginTop },
-        PropertyId.MarginRight => s with { MarginRight = source.MarginRight },
-        PropertyId.MarginBottom => s with { MarginBottom = source.MarginBottom },
-        PropertyId.MarginLeft => s with { MarginLeft = source.MarginLeft },
-        PropertyId.PaddingTop => s with { PaddingTop = source.PaddingTop },
-        PropertyId.PaddingRight => s with { PaddingRight = source.PaddingRight },
-        PropertyId.PaddingBottom => s with { PaddingBottom = source.PaddingBottom },
-        PropertyId.PaddingLeft => s with { PaddingLeft = source.PaddingLeft },
-        PropertyId.BorderTopStyle => s with { BorderTopStyle = source.BorderTopStyle },
-        PropertyId.BorderRightStyle => s with { BorderRightStyle = source.BorderRightStyle },
-        PropertyId.BorderBottomStyle => s with { BorderBottomStyle = source.BorderBottomStyle },
-        PropertyId.BorderLeftStyle => s with { BorderLeftStyle = source.BorderLeftStyle },
-        PropertyId.BorderTopColor => s with { BorderTopColor = source.BorderTopColor },
-        PropertyId.BorderRightColor => s with { BorderRightColor = source.BorderRightColor },
-        PropertyId.BorderBottomColor => s with { BorderBottomColor = source.BorderBottomColor },
-        PropertyId.BorderLeftColor => s with { BorderLeftColor = source.BorderLeftColor },
-        PropertyId.BorderTopLeftRadius => s with { BorderTopLeftRadius = source.BorderTopLeftRadius },
-        PropertyId.BorderTopRightRadius => s with { BorderTopRightRadius = source.BorderTopRightRadius },
-        PropertyId.BorderBottomRightRadius => s with { BorderBottomRightRadius = source.BorderBottomRightRadius },
-        PropertyId.BorderBottomLeftRadius => s with { BorderBottomLeftRadius = source.BorderBottomLeftRadius },
-        PropertyId.FontFamily => s with { FontFamily = source.FontFamily },
-        PropertyId.FontWeight => s with { FontWeight = source.FontWeight },
-        PropertyId.FontStyle => s with { FontStyle = source.FontStyle },
-        PropertyId.LineHeight => s with { LineHeight = source.LineHeight },
-        PropertyId.Color => s with { Color = source.Color },
-        PropertyId.TextAlign => s with { TextAlign = source.TextAlign },
-        PropertyId.TextDecorationLine => s with { TextDecorationLine = source.TextDecorationLine },
-        PropertyId.TextDecorationColor => s with { TextDecorationColor = source.TextDecorationColor },
-        PropertyId.TextDecorationStyle => s with { TextDecorationStyle = source.TextDecorationStyle },
-        PropertyId.TextTransform => s with { TextTransform = source.TextTransform },
-        PropertyId.TextIndent => s with { TextIndent = source.TextIndent },
-        PropertyId.WhiteSpaceCollapse => s with { WhiteSpaceCollapse = source.WhiteSpaceCollapse },
-        PropertyId.TextWrapMode => s with { TextWrapMode = source.TextWrapMode },
-        PropertyId.WordBreak => s with { WordBreak = source.WordBreak },
-        PropertyId.OverflowWrap => s with { OverflowWrap = source.OverflowWrap },
-        PropertyId.LetterSpacing => s with { LetterSpacing = source.LetterSpacing },
-        PropertyId.WordSpacing => s with { WordSpacing = source.WordSpacing },
-        PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
-        PropertyId.Direction => s with { Direction = source.Direction },
-        PropertyId.UnicodeBidi => s with { UnicodeBidi = source.UnicodeBidi },
-        PropertyId.WritingMode => s with { WritingMode = source.WritingMode },
-        PropertyId.TextOrientation => s with { TextOrientation = source.TextOrientation },
-        PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
-        PropertyId.ListStyleType => s with { ListStyleType = source.ListStyleType },
-        PropertyId.ListStylePosition => s with { ListStylePosition = source.ListStylePosition },
-        PropertyId.FlexDirection => s with { FlexDirection = source.FlexDirection },
-        PropertyId.FlexWrap => s with { FlexWrap = source.FlexWrap },
-        PropertyId.JustifyContent => s with { JustifyContent = source.JustifyContent },
-        PropertyId.AlignItems => s with { AlignItems = source.AlignItems },
-        PropertyId.AlignSelf => s with { AlignSelf = source.AlignSelf },
-        PropertyId.AlignContent => s with { AlignContent = source.AlignContent },
-        PropertyId.FlexGrow => s with { FlexGrow = source.FlexGrow },
-        PropertyId.FlexShrink => s with { FlexShrink = source.FlexShrink },
-        PropertyId.FlexBasis => s with { FlexBasis = source.FlexBasis },
-        PropertyId.Order => s with { Order = source.Order },
-        PropertyId.RowGap => s with { RowGap = source.RowGap },
-        PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap, ColumnGapIsNormal = source.ColumnGapIsNormal },
-        PropertyId.GridTemplateColumns => s with { GridTemplateColumns = source.GridTemplateColumns },
-        PropertyId.GridTemplateRows => s with { GridTemplateRows = source.GridTemplateRows },
-        PropertyId.GridTemplateAreas => s with { GridTemplateAreas = source.GridTemplateAreas },
-        PropertyId.GridAutoColumns => s with { GridAutoColumns = source.GridAutoColumns },
-        PropertyId.GridAutoRows => s with { GridAutoRows = source.GridAutoRows },
-        PropertyId.GridAutoFlow => s with { GridAutoFlow = source.GridAutoFlow },
-        PropertyId.GridRowStart => s with { GridRowStart = source.GridRowStart },
-        PropertyId.GridRowEnd => s with { GridRowEnd = source.GridRowEnd },
-        PropertyId.GridColumnStart => s with { GridColumnStart = source.GridColumnStart },
-        PropertyId.GridColumnEnd => s with { GridColumnEnd = source.GridColumnEnd },
-        PropertyId.JustifyItems => s with { JustifyItems = source.JustifyItems },
-        PropertyId.JustifySelf => s with { JustifySelf = source.JustifySelf },
-        PropertyId.BorderCollapse => s with { BorderCollapse = source.BorderCollapse },
-        PropertyId.BorderSpacing => s with { BorderSpacingHorizontal = source.BorderSpacingHorizontal, BorderSpacingVertical = source.BorderSpacingVertical },
-        PropertyId.TableLayout => s with { TableLayout = source.TableLayout },
-        PropertyId.CaptionSide => s with { CaptionSide = source.CaptionSide },
-        PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
-        PropertyId.Content => s with { Content = source.Content },
-        PropertyId.ListStyleImage => s with { ListStyleImage = source.ListStyleImage },
-        PropertyId.CounterReset => s with { CounterReset = source.CounterReset },
-        PropertyId.CounterIncrement => s with { CounterIncrement = source.CounterIncrement },
-        PropertyId.CounterSet => s with { CounterSet = source.CounterSet },
-        PropertyId.Quotes => s with { Quotes = source.Quotes },
-        PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
-        PropertyId.BoxShadow => s with { BoxShadow = source.BoxShadow },
-        PropertyId.TextShadow => s with { TextShadow = source.TextShadow },
-        PropertyId.AspectRatio => s with { AspectRatio = source.AspectRatio },
-        PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
-        PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
-        PropertyId.LineClamp => s with { LineClamp = source.LineClamp },
-        PropertyId.WebkitLineClamp => s with { WebkitLineClamp = source.WebkitLineClamp },
-        PropertyId.WebkitBoxOrient => s with { WebkitBoxOrient = source.WebkitBoxOrient },
-        PropertyId.Transform => s with { Transform = source.Transform },
-        PropertyId.ClipPath => s with { ClipPath = source.ClipPath },
-        PropertyId.TransformOrigin => s with
-        {
-            TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY, TransformOriginZ = source.TransformOriginZ,
-        },
-        PropertyId.Perspective => s with { Perspective = source.Perspective },
-        PropertyId.PerspectiveOrigin => s with { PerspectiveOriginX = source.PerspectiveOriginX, PerspectiveOriginY = source.PerspectiveOriginY },
-        PropertyId.TransformStyle => s with { TransformStyle = source.TransformStyle },
-        PropertyId.BackfaceVisibility => s with { BackfaceVisibility = source.BackfaceVisibility },
-        PropertyId.Translate => s with { Translate = source.Translate },
-        PropertyId.Rotate => s with { Rotate = source.Rotate },
-        PropertyId.Scale => s with { Scale = source.Scale },
-        PropertyId.OutlineStyle => s with { OutlineStyle = source.OutlineStyle },
-        PropertyId.OutlineColor => s with { OutlineColor = source.OutlineColor },
-        PropertyId.OutlineOffset => s with { OutlineOffset = source.OutlineOffset },
-        PropertyId.Cursor => s with { Cursor = source.Cursor },
-        PropertyId.FontStretch => s with { FontStretch = source.FontStretch },
-        PropertyId.FontVariantCaps => s with { FontVariantCaps = source.FontVariantCaps },
-        PropertyId.FontVariantNumeric => s with { FontVariantNumeric = source.FontVariantNumeric },
-        PropertyId.FontVariantLigatures => s with { FontVariantLigatures = source.FontVariantLigatures },
-        PropertyId.FontFeatureSettings => s with { FontFeatureSettings = source.FontFeatureSettings },
-        PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
-        PropertyId.Appearance => s with { Appearance = source.Appearance },
-        PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
-        PropertyId.PointerEvents => s with { PointerEvents = source.PointerEvents },
-        PropertyId.ScrollBehavior => s with { ScrollBehavior = source.ScrollBehavior },
-        PropertyId.ScrollSnapType => s with { ScrollSnapAxis = source.ScrollSnapAxis, ScrollSnapStrictness = source.ScrollSnapStrictness },
-        PropertyId.ScrollSnapAlign => s with { ScrollSnapAlignBlock = source.ScrollSnapAlignBlock, ScrollSnapAlignInline = source.ScrollSnapAlignInline },
-        PropertyId.ScrollSnapStop => s with { ScrollSnapStop = source.ScrollSnapStop },
-        PropertyId.ScrollPaddingTop => s with { ScrollPaddingTop = source.ScrollPaddingTop },
-        PropertyId.ScrollPaddingRight => s with { ScrollPaddingRight = source.ScrollPaddingRight },
-        PropertyId.ScrollPaddingBottom => s with { ScrollPaddingBottom = source.ScrollPaddingBottom },
-        PropertyId.ScrollPaddingLeft => s with { ScrollPaddingLeft = source.ScrollPaddingLeft },
-        PropertyId.ScrollMarginTop => s with { ScrollMarginTop = source.ScrollMarginTop },
-        PropertyId.ScrollMarginRight => s with { ScrollMarginRight = source.ScrollMarginRight },
-        PropertyId.ScrollMarginBottom => s with { ScrollMarginBottom = source.ScrollMarginBottom },
-        PropertyId.ScrollMarginLeft => s with { ScrollMarginLeft = source.ScrollMarginLeft },
-        PropertyId.Filter => s with { Filter = source.Filter },
-        PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
-        PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
-        PropertyId.Isolation => s with { Isolation = source.Isolation },
-        PropertyId.ColumnCount => s with { ColumnCount = source.ColumnCount },
-        PropertyId.ColumnWidth => s with { ColumnWidth = source.ColumnWidth },
-        PropertyId.ColumnFill => s with { ColumnFill = source.ColumnFill },
-        PropertyId.ColumnSpan => s with { ColumnSpanAll = source.ColumnSpanAll },
-        PropertyId.ColumnRuleWidth => s with { ColumnRuleWidth = source.ColumnRuleWidth },
-        PropertyId.ColumnRuleStyle => s with { ColumnRuleStyle = source.ColumnRuleStyle },
-        PropertyId.ColumnRuleColor => s with { ColumnRuleColor = source.ColumnRuleColor },
-        PropertyId.BreakBefore => s with { BreakBefore = source.BreakBefore },
-        PropertyId.BreakAfter => s with { BreakAfter = source.BreakAfter },
-        PropertyId.BreakInside => s with { BreakInside = source.BreakInside },
-        PropertyId.ContainerType => s with { ContainerType = source.ContainerType },
-        PropertyId.ContainerName => s with { ContainerName = source.ContainerName },
-        PropertyId.Fill => s with { Fill = source.Fill },
-        PropertyId.Stroke => s with { Stroke = source.Stroke },
-        PropertyId.StrokeWidth => s with { StrokeWidth = source.StrokeWidth },
-        PropertyId.StrokeLinecap => s with { StrokeLinecap = source.StrokeLinecap },
-        PropertyId.StrokeLinejoin => s with { StrokeLinejoin = source.StrokeLinejoin },
-        PropertyId.StrokeDasharray => s with { StrokeDasharray = source.StrokeDasharray },
-        PropertyId.FillOpacity => s with { FillOpacity = source.FillOpacity },
-        PropertyId.StrokeOpacity => s with { StrokeOpacity = source.StrokeOpacity },
-        PropertyId.FillRule => s with { FillRule = source.FillRule },
-        PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
-        PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
-        PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
-        PropertyId.TransitionDelay => s with { TransitionDelay = source.TransitionDelay },
-        PropertyId.AnimationName => s with { AnimationName = source.AnimationName },
-        PropertyId.AnimationDuration => s with { AnimationDuration = source.AnimationDuration },
-        PropertyId.AnimationTimingFunction => s with { AnimationTimingFunction = source.AnimationTimingFunction },
-        PropertyId.AnimationIterationCount => s with { AnimationIterationCount = source.AnimationIterationCount },
-        PropertyId.AnimationDirection => s with { AnimationDirection = source.AnimationDirection },
-        PropertyId.AnimationFillMode => s with { AnimationFillMode = source.AnimationFillMode },
-        PropertyId.AnimationPlayState => s with { AnimationPlayState = source.AnimationPlayState },
-        PropertyId.AnimationDelay => s with { AnimationDelay = source.AnimationDelay },
+        PropertyId.Display => s.SetDisplay(source.Display),
+        PropertyId.Position => s.SetPosition(source.Position),
+        PropertyId.Float => s.SetFloat(source.Float),
+        PropertyId.Clear => s.SetClear(source.Clear),
+        PropertyId.Top => s.SetTop(source.Top),
+        PropertyId.Right => s.SetRight(source.Right),
+        PropertyId.Bottom => s.SetBottom(source.Bottom),
+        PropertyId.Left => s.SetLeft(source.Left),
+        PropertyId.ZIndex => s.SetZIndex(source.ZIndex),
+        PropertyId.Visibility => s.SetVisibility(source.Visibility),
+        PropertyId.Opacity => s.SetOpacity(source.Opacity),
+        PropertyId.OverflowX => s.SetOverflowX(source.OverflowX),
+        PropertyId.OverflowY => s.SetOverflowY(source.OverflowY),
+        PropertyId.BoxSizing => s.SetBoxSizing(source.BoxSizing),
+        PropertyId.Width => s.SetWidth(source.Width),
+        PropertyId.Height => s.SetHeight(source.Height),
+        PropertyId.MinWidth => s.SetMinWidth(source.MinWidth),
+        PropertyId.MinHeight => s.SetMinHeight(source.MinHeight),
+        PropertyId.MaxWidth => s.SetMaxWidth(source.MaxWidth),
+        PropertyId.MaxHeight => s.SetMaxHeight(source.MaxHeight),
+        PropertyId.MarginTop => s.SetMarginTop(source.MarginTop),
+        PropertyId.MarginRight => s.SetMarginRight(source.MarginRight),
+        PropertyId.MarginBottom => s.SetMarginBottom(source.MarginBottom),
+        PropertyId.MarginLeft => s.SetMarginLeft(source.MarginLeft),
+        PropertyId.PaddingTop => s.SetPaddingTop(source.PaddingTop),
+        PropertyId.PaddingRight => s.SetPaddingRight(source.PaddingRight),
+        PropertyId.PaddingBottom => s.SetPaddingBottom(source.PaddingBottom),
+        PropertyId.PaddingLeft => s.SetPaddingLeft(source.PaddingLeft),
+        PropertyId.BorderTopStyle => s.SetBorderTopStyle(source.BorderTopStyle),
+        PropertyId.BorderRightStyle => s.SetBorderRightStyle(source.BorderRightStyle),
+        PropertyId.BorderBottomStyle => s.SetBorderBottomStyle(source.BorderBottomStyle),
+        PropertyId.BorderLeftStyle => s.SetBorderLeftStyle(source.BorderLeftStyle),
+        PropertyId.BorderTopColor => s.SetBorderTopColor(source.BorderTopColor),
+        PropertyId.BorderRightColor => s.SetBorderRightColor(source.BorderRightColor),
+        PropertyId.BorderBottomColor => s.SetBorderBottomColor(source.BorderBottomColor),
+        PropertyId.BorderLeftColor => s.SetBorderLeftColor(source.BorderLeftColor),
+        PropertyId.BorderTopLeftRadius => s.SetBorderTopLeftRadius(source.BorderTopLeftRadius),
+        PropertyId.BorderTopRightRadius => s.SetBorderTopRightRadius(source.BorderTopRightRadius),
+        PropertyId.BorderBottomRightRadius => s.SetBorderBottomRightRadius(source.BorderBottomRightRadius),
+        PropertyId.BorderBottomLeftRadius => s.SetBorderBottomLeftRadius(source.BorderBottomLeftRadius),
+        PropertyId.FontFamily => s.SetFontFamily(source.FontFamily),
+        PropertyId.FontWeight => s.SetFontWeight(source.FontWeight),
+        PropertyId.FontStyle => s.SetFontStyle(source.FontStyle),
+        PropertyId.LineHeight => s.SetLineHeight(source.LineHeight),
+        PropertyId.Color => s.SetColor(source.Color),
+        PropertyId.TextAlign => s.SetTextAlign(source.TextAlign),
+        PropertyId.TextDecorationLine => s.SetTextDecorationLine(source.TextDecorationLine),
+        PropertyId.TextDecorationColor => s.SetTextDecorationColor(source.TextDecorationColor),
+        PropertyId.TextDecorationStyle => s.SetTextDecorationStyle(source.TextDecorationStyle),
+        PropertyId.TextTransform => s.SetTextTransform(source.TextTransform),
+        PropertyId.TextIndent => s.SetTextIndent(source.TextIndent),
+        PropertyId.WhiteSpaceCollapse => s.SetWhiteSpaceCollapse(source.WhiteSpaceCollapse),
+        PropertyId.TextWrapMode => s.SetTextWrapMode(source.TextWrapMode),
+        PropertyId.WordBreak => s.SetWordBreak(source.WordBreak),
+        PropertyId.OverflowWrap => s.SetOverflowWrap(source.OverflowWrap),
+        PropertyId.LetterSpacing => s.SetLetterSpacing(source.LetterSpacing),
+        PropertyId.WordSpacing => s.SetWordSpacing(source.WordSpacing),
+        PropertyId.VerticalAlign => s.SetVerticalAlign(source.VerticalAlign),
+        PropertyId.Direction => s.SetDirection(source.Direction),
+        PropertyId.UnicodeBidi => s.SetUnicodeBidi(source.UnicodeBidi),
+        PropertyId.WritingMode => s.SetWritingMode(source.WritingMode),
+        PropertyId.TextOrientation => s.SetTextOrientation(source.TextOrientation),
+        PropertyId.BackgroundColor => s.SetBackgroundColor(source.BackgroundColor),
+        PropertyId.ListStyleType => s.SetListStyleType(source.ListStyleType),
+        PropertyId.ListStylePosition => s.SetListStylePosition(source.ListStylePosition),
+        PropertyId.FlexDirection => s.SetFlexDirection(source.FlexDirection),
+        PropertyId.FlexWrap => s.SetFlexWrap(source.FlexWrap),
+        PropertyId.JustifyContent => s.SetJustifyContent(source.JustifyContent),
+        PropertyId.AlignItems => s.SetAlignItems(source.AlignItems),
+        PropertyId.AlignSelf => s.SetAlignSelf(source.AlignSelf),
+        PropertyId.AlignContent => s.SetAlignContent(source.AlignContent),
+        PropertyId.FlexGrow => s.SetFlexGrow(source.FlexGrow),
+        PropertyId.FlexShrink => s.SetFlexShrink(source.FlexShrink),
+        PropertyId.FlexBasis => s.SetFlexBasis(source.FlexBasis),
+        PropertyId.Order => s.SetOrder(source.Order),
+        PropertyId.RowGap => s.SetRowGap(source.RowGap),
+        PropertyId.ColumnGap => s.SetColumnGap(source.ColumnGap).SetColumnGapIsNormal(source.ColumnGapIsNormal),
+        PropertyId.GridTemplateColumns => s.SetGridTemplateColumns(source.GridTemplateColumns),
+        PropertyId.GridTemplateRows => s.SetGridTemplateRows(source.GridTemplateRows),
+        PropertyId.GridTemplateAreas => s.SetGridTemplateAreas(source.GridTemplateAreas),
+        PropertyId.GridAutoColumns => s.SetGridAutoColumns(source.GridAutoColumns),
+        PropertyId.GridAutoRows => s.SetGridAutoRows(source.GridAutoRows),
+        PropertyId.GridAutoFlow => s.SetGridAutoFlow(source.GridAutoFlow),
+        PropertyId.GridRowStart => s.SetGridRowStart(source.GridRowStart),
+        PropertyId.GridRowEnd => s.SetGridRowEnd(source.GridRowEnd),
+        PropertyId.GridColumnStart => s.SetGridColumnStart(source.GridColumnStart),
+        PropertyId.GridColumnEnd => s.SetGridColumnEnd(source.GridColumnEnd),
+        PropertyId.JustifyItems => s.SetJustifyItems(source.JustifyItems),
+        PropertyId.JustifySelf => s.SetJustifySelf(source.JustifySelf),
+        PropertyId.BorderCollapse => s.SetBorderCollapse(source.BorderCollapse),
+        PropertyId.BorderSpacing => s.SetBorderSpacingHorizontal(source.BorderSpacingHorizontal).SetBorderSpacingVertical(source.BorderSpacingVertical),
+        PropertyId.TableLayout => s.SetTableLayout(source.TableLayout),
+        PropertyId.CaptionSide => s.SetCaptionSide(source.CaptionSide),
+        PropertyId.EmptyCells => s.SetEmptyCells(source.EmptyCells),
+        PropertyId.Content => s.SetContent(source.Content),
+        PropertyId.ListStyleImage => s.SetListStyleImage(source.ListStyleImage),
+        PropertyId.CounterReset => s.SetCounterReset(source.CounterReset),
+        PropertyId.CounterIncrement => s.SetCounterIncrement(source.CounterIncrement),
+        PropertyId.CounterSet => s.SetCounterSet(source.CounterSet),
+        PropertyId.Quotes => s.SetQuotes(source.Quotes),
+        PropertyId.ObjectFit => s.SetObjectFit(source.ObjectFit),
+        PropertyId.BoxShadow => s.SetBoxShadow(source.BoxShadow),
+        PropertyId.TextShadow => s.SetTextShadow(source.TextShadow),
+        PropertyId.AspectRatio => s.SetAspectRatio(source.AspectRatio),
+        PropertyId.ObjectPosition => s.SetObjectPositionX(source.ObjectPositionX).SetObjectPositionY(source.ObjectPositionY),
+        PropertyId.TextOverflow => s.SetTextOverflow(source.TextOverflow),
+        PropertyId.LineClamp => s.SetLineClamp(source.LineClamp),
+        PropertyId.WebkitLineClamp => s.SetWebkitLineClamp(source.WebkitLineClamp),
+        PropertyId.WebkitBoxOrient => s.SetWebkitBoxOrient(source.WebkitBoxOrient),
+        PropertyId.Transform => s.SetTransform(source.Transform),
+        PropertyId.ClipPath => s.SetClipPath(source.ClipPath),
+        PropertyId.TransformOrigin => s.SetTransformOriginX(source.TransformOriginX).SetTransformOriginY(source.TransformOriginY).SetTransformOriginZ(source.TransformOriginZ),
+        PropertyId.Perspective => s.SetPerspective(source.Perspective),
+        PropertyId.PerspectiveOrigin => s.SetPerspectiveOriginX(source.PerspectiveOriginX).SetPerspectiveOriginY(source.PerspectiveOriginY),
+        PropertyId.TransformStyle => s.SetTransformStyle(source.TransformStyle),
+        PropertyId.BackfaceVisibility => s.SetBackfaceVisibility(source.BackfaceVisibility),
+        PropertyId.Translate => s.SetTranslate(source.Translate),
+        PropertyId.Rotate => s.SetRotate(source.Rotate),
+        PropertyId.Scale => s.SetScale(source.Scale),
+        PropertyId.OutlineStyle => s.SetOutlineStyle(source.OutlineStyle),
+        PropertyId.OutlineColor => s.SetOutlineColor(source.OutlineColor),
+        PropertyId.OutlineOffset => s.SetOutlineOffset(source.OutlineOffset),
+        PropertyId.Cursor => s.SetCursor(source.Cursor),
+        PropertyId.FontStretch => s.SetFontStretch(source.FontStretch),
+        PropertyId.FontVariantCaps => s.SetFontVariantCaps(source.FontVariantCaps),
+        PropertyId.FontVariantNumeric => s.SetFontVariantNumeric(source.FontVariantNumeric),
+        PropertyId.FontVariantLigatures => s.SetFontVariantLigatures(source.FontVariantLigatures),
+        PropertyId.FontFeatureSettings => s.SetFontFeatureSettings(source.FontFeatureSettings),
+        PropertyId.FontKerning => s.SetFontKerning(source.FontKerning),
+        PropertyId.Appearance => s.SetAppearance(source.Appearance),
+        PropertyId.UserSelect => s.SetUserSelect(source.UserSelect),
+        PropertyId.PointerEvents => s.SetPointerEvents(source.PointerEvents),
+        PropertyId.ScrollBehavior => s.SetScrollBehavior(source.ScrollBehavior),
+        PropertyId.ScrollSnapType => s.SetScrollSnapAxis(source.ScrollSnapAxis).SetScrollSnapStrictness(source.ScrollSnapStrictness),
+        PropertyId.ScrollSnapAlign => s.SetScrollSnapAlignBlock(source.ScrollSnapAlignBlock).SetScrollSnapAlignInline(source.ScrollSnapAlignInline),
+        PropertyId.ScrollSnapStop => s.SetScrollSnapStop(source.ScrollSnapStop),
+        PropertyId.ScrollPaddingTop => s.SetScrollPaddingTop(source.ScrollPaddingTop),
+        PropertyId.ScrollPaddingRight => s.SetScrollPaddingRight(source.ScrollPaddingRight),
+        PropertyId.ScrollPaddingBottom => s.SetScrollPaddingBottom(source.ScrollPaddingBottom),
+        PropertyId.ScrollPaddingLeft => s.SetScrollPaddingLeft(source.ScrollPaddingLeft),
+        PropertyId.ScrollMarginTop => s.SetScrollMarginTop(source.ScrollMarginTop),
+        PropertyId.ScrollMarginRight => s.SetScrollMarginRight(source.ScrollMarginRight),
+        PropertyId.ScrollMarginBottom => s.SetScrollMarginBottom(source.ScrollMarginBottom),
+        PropertyId.ScrollMarginLeft => s.SetScrollMarginLeft(source.ScrollMarginLeft),
+        PropertyId.Filter => s.SetFilter(source.Filter),
+        PropertyId.BackdropFilter => s.SetBackdropFilter(source.BackdropFilter),
+        PropertyId.MixBlendMode => s.SetMixBlendMode(source.MixBlendMode),
+        PropertyId.Isolation => s.SetIsolation(source.Isolation),
+        PropertyId.ColumnCount => s.SetColumnCount(source.ColumnCount),
+        PropertyId.ColumnWidth => s.SetColumnWidth(source.ColumnWidth),
+        PropertyId.ColumnFill => s.SetColumnFill(source.ColumnFill),
+        PropertyId.ColumnSpan => s.SetColumnSpanAll(source.ColumnSpanAll),
+        PropertyId.ColumnRuleWidth => s.SetColumnRuleWidth(source.ColumnRuleWidth),
+        PropertyId.ColumnRuleStyle => s.SetColumnRuleStyle(source.ColumnRuleStyle),
+        PropertyId.ColumnRuleColor => s.SetColumnRuleColor(source.ColumnRuleColor),
+        PropertyId.BreakBefore => s.SetBreakBefore(source.BreakBefore),
+        PropertyId.BreakAfter => s.SetBreakAfter(source.BreakAfter),
+        PropertyId.BreakInside => s.SetBreakInside(source.BreakInside),
+        PropertyId.ContainerType => s.SetContainerType(source.ContainerType),
+        PropertyId.ContainerName => s.SetContainerName(source.ContainerName),
+        PropertyId.Fill => s.SetFill(source.Fill),
+        PropertyId.Stroke => s.SetStroke(source.Stroke),
+        PropertyId.StrokeWidth => s.SetStrokeWidth(source.StrokeWidth),
+        PropertyId.StrokeLinecap => s.SetStrokeLinecap(source.StrokeLinecap),
+        PropertyId.StrokeLinejoin => s.SetStrokeLinejoin(source.StrokeLinejoin),
+        PropertyId.StrokeDasharray => s.SetStrokeDasharray(source.StrokeDasharray),
+        PropertyId.FillOpacity => s.SetFillOpacity(source.FillOpacity),
+        PropertyId.StrokeOpacity => s.SetStrokeOpacity(source.StrokeOpacity),
+        PropertyId.FillRule => s.SetFillRule(source.FillRule),
+        PropertyId.TransitionProperty => s.SetTransitionProperty(source.TransitionProperty),
+        PropertyId.TransitionDuration => s.SetTransitionDuration(source.TransitionDuration),
+        PropertyId.TransitionTimingFunction => s.SetTransitionTimingFunction(source.TransitionTimingFunction),
+        PropertyId.TransitionDelay => s.SetTransitionDelay(source.TransitionDelay),
+        PropertyId.AnimationName => s.SetAnimationName(source.AnimationName),
+        PropertyId.AnimationDuration => s.SetAnimationDuration(source.AnimationDuration),
+        PropertyId.AnimationTimingFunction => s.SetAnimationTimingFunction(source.AnimationTimingFunction),
+        PropertyId.AnimationIterationCount => s.SetAnimationIterationCount(source.AnimationIterationCount),
+        PropertyId.AnimationDirection => s.SetAnimationDirection(source.AnimationDirection),
+        PropertyId.AnimationFillMode => s.SetAnimationFillMode(source.AnimationFillMode),
+        PropertyId.AnimationPlayState => s.SetAnimationPlayState(source.AnimationPlayState),
+        PropertyId.AnimationDelay => s.SetAnimationDelay(source.AnimationDelay),
         _ => s,
     };
 
@@ -1477,14 +1505,10 @@ internal static partial class StyleComputer
     }
 
     // scroll-snap-type's normalised text: "none", or the axis and the strictness.
-    private static ComputedStyle SnapType(ComputedStyle s, string text) =>
+    private static StyleBuilder SnapType(StyleBuilder s, string text) =>
         text.Split(' ') is [var axis, var strictness] && System.Enum.TryParse<ScrollSnapAxis>(axis, ignoreCase: true, out var snapAxis)
-            ? s with
-            {
-                ScrollSnapAxis = snapAxis,
-                ScrollSnapStrictness = strictness == "mandatory" ? ScrollSnapStrictness.Mandatory : ScrollSnapStrictness.Proximity,
-            }
-            : s with { ScrollSnapAxis = ScrollSnapAxis.None, ScrollSnapStrictness = ScrollSnapStrictness.Proximity };
+            ? s.SetScrollSnapAxis(snapAxis).SetScrollSnapStrictness(strictness == "mandatory" ? ScrollSnapStrictness.Mandatory : ScrollSnapStrictness.Proximity)
+            : s.SetScrollSnapAxis(ScrollSnapAxis.None).SetScrollSnapStrictness(ScrollSnapStrictness.Proximity);
 
     private static T? Enum<T>(CssValue value)
         where T : struct, System.Enum =>

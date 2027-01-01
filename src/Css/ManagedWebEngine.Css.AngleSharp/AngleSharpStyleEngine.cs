@@ -930,8 +930,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         }
 
         VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
-        var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder);
-        return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
+        return StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder, customProperties);
     }
 
     // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
