@@ -242,8 +242,8 @@ public sealed class DateIntlTests
 
     /// <summary>
     /// Intl.DateTimeFormat in de-AT, en-US and ja-JP (#1605): Vienna across both daylight saving changes with the time zone
-    /// names, offset zones beyond .NET's ±14:00, UTC's links as given, the hc keyword, the styles, the era and the legacy
-    /// constructor.
+    /// names, offset zones beyond .NET's ±14:00, UTC's links as given, the hc keyword, the styles, the era, the legacy
+    /// constructor, and the en and de data of IntlTables: day periods, the German weekday and the shared fields of a range.
     /// </summary>
     [Fact]
     public void DateTimeFormatAcrossTheDaylightSavingChangesInVienna()
@@ -266,6 +266,15 @@ public sealed class DateIntlTests
                 new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', hour12: true }).resolvedOptions().hourCycle);
             console.log(new Intl.DateTimeFormat('en-US', { year: 'numeric', era: 'short', timeZone: 'UTC' }).format(-62151602400000),
                 new Intl.DateTimeFormat('en-US-u-nu-arab', { second: 'numeric', fractionalSecondDigits: 3 }).format(789));
+            var hours = [0, 9, 12, 15, 19].map(function (h) { return Date.UTC(2024, 6, 15, h - 2); });
+            console.log(hours.map(function (t) { return new Intl.DateTimeFormat('en', { hour: 'numeric', dayPeriod: 'long' }).format(t); }).join('|'));
+            console.log(hours.map(function (t) { return new Intl.DateTimeFormat('de-AT', { dayPeriod: 'short' }).format(t); }).join('|'));
+            console.log(new Intl.DateTimeFormat('de-AT', { weekday: 'short', day: 'numeric', month: 'long' }).format(new Date(2022, 11, 24)));
+            var range = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+            console.log(range.formatRange(before, before + 2 * 86400000), '|', range.formatRange(before, back), '|',
+                new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric' }).formatRange(after, after + 3600000), '|',
+                new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'short', day: 'numeric' }).formatRange(before, before + 2 * 86400000));
+            console.log(range.formatRangeToParts(before, before + 2 * 86400000).map(function (p) { return p.value + ':' + p.source; }).join('|'));
             var legacy = Object.create(Intl.DateTimeFormat.prototype);
             console.log(Intl.DateTimeFormat.call(legacy) === legacy, Intl.DateTimeFormat.prototype.resolvedOptions.call(legacy).locale,
                 Object.prototype.toString.call(new Intl.DateTimeFormat()));
@@ -281,6 +290,11 @@ public sealed class DateIntlTests
             5:36 PM -21:00 Etc/UCT
             en-US en-US-u-hc-h11 h11
             1 BC ٠٠٫٧٨٩
+            12 at night|9 in the morning|12 noon|3 in the afternoon|7 in the evening
+            nachts|morgens|mittags|nachm.|abends
+            Sa., 24. Dezember
+            Mar 31 – Apr 2, 2024 | Mar 31 – Oct 27, 2024 | 3:00 – 4:00 AM | 2024年3月31日 – 2024年4月2日
+            Mar:startRange| :startRange|31:startRange| – :shared|Apr:endRange| :endRange|2:endRange|, :shared|2024:shared
             true en-US [object Intl.DateTimeFormat]
             """.ReplaceLineEndings("\n"), output);
     }

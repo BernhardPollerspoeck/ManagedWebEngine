@@ -174,6 +174,8 @@ internal sealed class DateTimeFormatter
         {
             'd' when t.Count < 3 => ('d', Day == "2-digit" ? 2 : 1, t.Text),
             'd' => ('d', Weekday == "long" ? 4 : Weekday == "short" ? 3 : 5, t.Text),
+            // In ja and zh the pattern's 月 follows the month, whose names are only the number with 月 (CLDR: "3月" is M月).
+            'M' when Language is "ja" or "zh" && Month is not "2-digit" => ('M', 1, t.Text),
             'M' => ('M', Month switch { "2-digit" => 2, "short" => 3, "long" => 4, "narrow" => 5, _ => 1 }, t.Text),
             'y' => ('y', Year == "2-digit" ? 2 : 4, t.Text),
             _ => t,
@@ -194,13 +196,16 @@ internal sealed class DateTimeFormatter
             tokens.Add(('t', 2, string.Empty));
         }
 
-        tokens = tokens.Select(t => t.Field is 'h' or 'H' ? (twelve ? 'h' : 'H', t.Count, t.Text) : t).ToList();
+        // With dayPeriod a 12-hour clock shows the flexible day period ("at night") in place of AM/PM, after a plain space (CLDR's "h B").
+        var flexible = DayPeriod is not null && twelve;
+        tokens = tokens.Select(t => t.Field is 'h' or 'H' ? (twelve ? 'h' : 'H', t.Count, t.Text) : t.Field == 't' && flexible ? ('B', t.Count, t.Text)
+            : t.Field == '\0' && flexible ? (t.Field, t.Count, t.Text.Replace('\u202F', ' ')) : t).ToList();
         var reduced = Reduce(tokens, (f, _) => f switch
         {
             'h' or 'H' => TimeStyle is not null || Hour is not null,
             'm' => TimeStyle is not null || Minute is not null,
             's' => TimeStyle is not null || Second is not null,
-            't' => twelve && (TimeStyle is not null || Hour is not null),
+            't' or 'B' => twelve && (TimeStyle is not null || Hour is not null),
             _ => false,
         });
         var result = new List<(char Field, int Count, string Text)>();
@@ -264,6 +269,16 @@ internal sealed class DateTimeFormatter
                 pattern.Add(('z', 1, string.Empty));
             }
         }
+        else if (DayPeriod is not null)
+        {
+            // dayPeriod without an hour: the day period alone.
+            if (hasDate)
+            {
+                pattern.Add(('\0', 0, ", "));
+            }
+
+            pattern.Add(('B', 1, string.Empty));
+        }
 
         if (Era is not null)
         {
@@ -299,7 +314,7 @@ internal sealed class DateTimeFormatter
                 'd' when count < 3 => new Part("day", Number(DateFromTime(local), count)),
                 'd' => new Part("weekday", count switch
                 {
-                    3 => info.AbbreviatedDayNames[weekday],
+                    3 => IntlTables.AbbreviatedWeekday(Language, info.AbbreviatedDayNames[weekday]),
                     5 => info.DayNames[weekday][..1],
                     _ => info.DayNames[weekday],
                 }),
@@ -318,6 +333,8 @@ internal sealed class DateTimeFormatter
                 's' => new Part("second", Number(SecFromTime(local), 2)),
                 'f' => new Part("fractionalSecond", Number(MsFromTime(local), 3)[..count]),
                 't' => new Part("dayPeriod", hour < 12 ? info.AMDesignator : info.PMDesignator),
+                'B' => new Part("dayPeriod", IntlTables.DayPeriod(Language, DayPeriod ?? "short", (int)hour, MinFromTime(local) == 0 && SecFromTime(local) == 0)
+                    ?? (hour < 12 ? info.AMDesignator : info.PMDesignator)),
                 'g' => new Part("era", YearFromTime(local) > 0 ? (Language == "de" ? "n. Chr." : "AD") : (Language == "de" ? "v. Chr." : "BC")),
                 'z' => new Part("timeZoneName", ZoneName(tv, count == 4 ? "long" : TimeZoneName ?? "short")),
                 _ => new Part("literal", string.Empty),
@@ -377,7 +394,12 @@ internal sealed class DateTimeFormatter
         return shortOffset;
     }
 
-    /// <summary>formatRange: one text when both format the same, else both joined by an en dash.</summary>
+    /// <summary>
+    /// formatRange: one text when both format the same. Otherwise both ends joined by an en dash; in en and de (CLDR's
+    /// interval formats) the fields larger than the largest one that differs stay shared when they stand before or after
+    /// the differing ones ("Jan 3 – 5, 2019", "10:00 – 11:00 AM"), while a numeric date, a differing date with a time, a
+    /// time with seconds (CLDR has no interval format for them), the era or the time zone name repeat the whole format.
+    /// </summary>
     public List<Part> FormatRangeToParts(double start, double end)
     {
         var first = FormatToParts(start);
@@ -387,9 +409,18 @@ internal sealed class DateTimeFormatter
             return first.Select(p => p with { Source = "shared" }).ToList();
         }
 
-        var parts = first.Select(p => p with { Source = "startRange" }).ToList();
+        var pattern = Pattern();
+        static int Rank(char field) => field switch { 'y' => 6, 'M' => 5, 'd' => 4, 't' or 'B' => 3, 'h' or 'H' => 2, 'm' => 1, 's' or 'f' => 0, _ => -1 };
+        var largest = Enumerable.Range(0, pattern.Count).Where(i => first[i].Value != second[i].Value).Max(i => pattern[i].Field is 'g' or 'z' ? 7 : Rank(pattern[i].Field));
+        var numericDate = pattern.Any(t => t.Field == 'M' && t.Count < 3) || !pattern.Any(t => t.Field == 'M');
+        var full = !IntlTables.SharesRangeFields(Language) || largest == 7 || pattern.Any(t => t.Field == 's') || largest >= 4 && (numericDate || pattern.Any(t => Rank(t.Field) is >= 0 and <= 3));
+        var inSpan = Enumerable.Range(0, pattern.Count).Where(i => full || Rank(pattern[i].Field) is >= 0 && Rank(pattern[i].Field) <= largest).ToList();
+        var (from, to) = (inSpan[0], inSpan[^1]);
+        var parts = first.Take(from).Select(p => p with { Source = "shared" }).ToList();
+        parts.AddRange(first.Skip(from).Take(to - from + 1).Select(p => p with { Source = "startRange" }));
         parts.Add(new Part("literal", " – ", "shared"));
-        parts.AddRange(second.Select(p => p with { Source = "endRange" }));
+        parts.AddRange(second.Skip(from).Take(to - from + 1).Select(p => p with { Source = "endRange" }));
+        parts.AddRange(first.Skip(to + 1).Select(p => p with { Source = "shared" }));
         return parts;
     }
 
