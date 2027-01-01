@@ -203,26 +203,28 @@ reset its memory. The gate of the nightly run is as exposed to these kills on `m
 A sheet appended at the end of the order, or one rule inserted or deleted through CSSOM, no longer drops the rule set and
 restyles the whole document: the rule set is extended (or built again for a rule inside the order) and only the elements in
 the buckets of the new or removed rules (id, class, tag) are restyled. A sheet inserted in the middle, removed or disabled,
-`@import`, `@layer`, `@keyframes`, universal, `:has()` and shadow-crossing rules still restyle the whole tree (`@font-face` and `@page` do not: the cascade never reads them); the style
-engine keeps the reason (`LastFullRestyleReason`, for tests; the real-sites summary has no column for it yet). The document
-keeps its style and link elements as they are inserted and removed, so collecting its sheets no longer walks the document.
+`@import`, `@layer`, `@keyframes`, universal, `:has()` and shadow-crossing rules still restyle the whole tree
+(`@font-face` and `@page` do not: the cascade never reads them); the style engine keeps the reason
+(`LastFullRestyleReason`, for tests; the real-sites summary has no column for it yet). The document keeps its style and
+link elements as they are inserted and removed, so collecting its sheets no longer walks the document.
 
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia and heise> <folder> --layout-metrics`,
-main (09ea03281) then the branch, one run each, back to back on the same 2 cores with nothing else running:
+main (09ea03281) then the branch's final state, one run each, back to back on the same 2 cores with nothing else running:
 
 | Site | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| wikipedia | 6 → 6 | 8215 → 7798 | 5 → 5 | 5393 → 5294 | 5 → 5 | 19295 → 19383 | 12438 → 12537 |
-| heise | 11 → 11 | 7644 → 7216 | 9 → 9 | 3088 → 3142 | 8 → 8 | 13267 → 13038 | 7940 → 7697 |
+| wikipedia | 6 → 6 | 9509 → 8865 | 5 → 5 | 6124 → 5439 | 5 → 5 | 22059 → 20663 | 13689 → 13227 |
+| heise | 10 → 10 | 8338 → 7291 | 8 → 8 | 3245 → 3119 | 7 → 7 | 14549 → 13283 | 8699 → 8938 |
 
-The number of recalculations stays, and their time changes within the noise of one run. So the six long recalculations of
-wikipedia are not sheets appended at the end: they come from DOM changes (the ticket for exact invalidation on DOM changes),
-from sheets that arrive before others (linked sheets and their @import targets load in any order, which restyles the whole
-document), or from the first styling of the page. Which of these it is needs the reason in the measurement. (Measured
-before `@font-face` and `@page` were let through the incremental path.)
+The number of recalculations stays, and their time moves within the noise of one run (an earlier pair of runs gave
+8215 → 7798 and 7644 → 7216 style ms). So the six long recalculations of wikipedia are not sheets appended at the end:
+they come from DOM changes (the ticket for exact invalidation on DOM changes), from sheets that arrive before others
+(linked sheets and their @import targets load in any order, which restyles the whole document), or from the first styling
+of the page. Which of these it is needs the reason in the measurement.
 
-Correctness on the branch: the WPT reftests with `--gate` 0 regressions (28 pages timed out in the full run on the loaded
-machine and all 28 passed with `--only`), `css/cssom/` and `css/cssom-view/` 0 regressions, Acid2 passed.
+Correctness on the branch: the WPT reftests with `--gate` 0 regressions (pages that timed out on the loaded machine passed
+with `--only`), `css/cssom/` and `css/cssom-view/` 0 regressions, Acid2 passed, the reference pages 115 of 115 unchanged
+(without `animations/` and `print/`; the two `webgpu/` pages differ only because the container has no GPU adapter).
 
 ## Measure again
 
