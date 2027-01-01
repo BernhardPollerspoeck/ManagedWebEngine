@@ -247,6 +247,12 @@ internal sealed partial class DomBindings
         Dom.Text => "Text",
         CharacterData => "CharacterData",
         Element { IsHtml: true } element => _htmlInterfaceByLocalName.GetValueOrDefault(element.LocalName, "HTMLElement"),
+        Element { NamespaceUri: Namespaces.Svg } element => element.LocalName switch
+        {
+            "svg" => "SVGSVGElement",
+            "a" => "SVGAElement",
+            _ => "SVGElement",
+        },
         Element => "Element",
         Node => "Node",
         LocationData => "Location",
