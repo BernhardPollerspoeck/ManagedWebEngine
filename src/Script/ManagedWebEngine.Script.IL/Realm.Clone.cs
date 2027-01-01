@@ -15,7 +15,8 @@ namespace ManagedWebEngine.Script.IL;
 /// SharedArrayBuffer travels as its memory itself (<see cref="ClonedArrayBuffer.Shared"/>), only from and into a cross-origin
 /// isolated realm, as in Chrome; every realm that receives the same memory gets the same <see cref="SharedBlock"/>, so
 /// Atomics.wait and notify meet across realms and threads. Transferred message ports and streams (#1640, piped through a
-/// message channel as in Jint) travel too. Anything else (functions, symbols, proxies, other host objects) is a DataCloneError. The handles are the tool values' (Realm.Values.cs, #1473).
+/// message channel as in Jint) travel too. Anything else (functions, symbols, proxies, other host objects) is a
+/// DataCloneError. The handles are the tool values' (Realm.Values.cs, #1473).
 /// </summary>
 internal sealed partial class Realm
 {

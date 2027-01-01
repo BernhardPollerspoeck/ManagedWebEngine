@@ -233,4 +233,25 @@ public sealed class NetworkBindingsTests
             console.log([transfer.types.join(','), transfer.getData('text/plain'), transfer.files.length + ' ' + transfer.files[0].name].join('|'));
             """));
     }
+
+    [Fact]
+    public void FileInputTakesTheFilesOfADataTransfer()
+    {
+        // The files of a file input (#1640): a FileList a script assigns lands in the element's state and comes back as one
+        // FileList object until the files change.
+        Assert.Equal("0 true|2 a.txt 1 b.bin 3 true|null", Run("""
+            const input = document.createElement('input');
+            input.type = 'file';
+            const out = [input.files.length + ' ' + (input.files === input.files)];
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(['x'], 'a.txt', { type: 'text/plain' }));
+            transfer.items.add(new File([new Uint8Array([1, 2, 3])], 'b.bin'));
+            input.files = transfer.files;
+            const files = input.files;
+            out.push([files.length, files[0].name, files[0].size, files[1].name, files[1].size, files === input.files].join(' '));
+            const text = document.createElement('input');
+            out.push(String(text.files));
+            console.log(out.join('|'));
+            """));
+    }
 }

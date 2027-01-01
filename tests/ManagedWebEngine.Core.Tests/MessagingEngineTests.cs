@@ -9,8 +9,9 @@ using ManagedWebEngine.Script.Jint;
 namespace ManagedWebEngine.Core.Tests;
 
 /// <summary>
-/// structuredClone, MessageChannel with a transferred port and a transferred ReadableStream (#1640), BroadcastChannel between two pages and window.postMessage on a
-/// real page of a local server (#1493): the shared messaging JavaScript gives the same results on Jint and on the own engine.
+/// structuredClone, MessageChannel with a transferred port and a transferred ReadableStream (#1640), BroadcastChannel
+/// between two pages and window.postMessage on a real page of a local server (#1493): the shared messaging JavaScript gives
+/// the same results on Jint and on the own engine.
 /// </summary>
 public sealed class MessagingEngineTests
 {

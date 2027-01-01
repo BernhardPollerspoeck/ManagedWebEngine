@@ -79,8 +79,14 @@ public sealed class AnimationFrameTests
     {
         await using var session = await FrameSession.OpenAsync("""
             <style>@keyframes k { to { opacity: 0 } } #c { animation: k 10s linear }</style>
-            <p id="b">Script</p><p id="c">CSS</p>
+            <p id="b">Script</p><p id="c">CSS</p><iframe id="f" srcdoc="<p id=i>in</p>"></iframe>
             <script>
+              // An element of a same-origin iframe is a valid target (#1640): in the own engine it comes from another realm.
+              document.getElementById('f').onload = (e) => {
+                const inner = e.target.contentDocument.getElementById('i');
+                const effect = new KeyframeEffect(inner, { opacity: [1, 0] }, 1000);
+                console.log(`iframe ${effect.target === inner} ${inner.animate({ opacity: [1, 0] }, 1000).effect.target === inner}`);
+              };
               const box = document.getElementById('b');
               const a = box.animate([{ opacity: 0, transform: 'translateX(0px)' }, { opacity: 0.5, transform: 'translateX(100px)' }],
                 { duration: 50, fill: 'forwards' });
@@ -102,6 +108,7 @@ public sealed class AnimationFrameTests
         await session.WaitForConsoleAsync("ready false");
         await session.WaitForConsoleAsync("finished 0.5 0");
         await session.WaitForConsoleAsync("event finish true");
+        await session.WaitForConsoleAsync("iframe true true");
     }
 
     private sealed class FrameSession : IAsyncDisposable

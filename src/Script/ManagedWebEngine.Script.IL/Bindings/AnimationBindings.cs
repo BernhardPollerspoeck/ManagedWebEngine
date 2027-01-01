@@ -14,6 +14,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 internal sealed class AnimationBindings
 {
     private readonly Realm _realm;
+    private readonly DomBindings _dom;
     private readonly ConditionalWeakTable<JsObject, IScriptAnimation> _animations = new();
     private readonly ConditionalWeakTable<IScriptAnimation, JsObject> _animationHandles = new();
     private readonly ConditionalWeakTable<JsObject, IScriptAnimationEffect> _effects = new();
@@ -22,6 +23,7 @@ internal sealed class AnimationBindings
     public AnimationBindings(Realm realm, DomBindings dom)
     {
         _realm = realm;
+        _dom = dom;
         var host = realm.Host;
         var native = new JsObject(realm.ObjectPrototype);
         void Set(string name, Func<object[], object> body) =>
@@ -40,7 +42,7 @@ internal sealed class AnimationBindings
             : Runtime.CreateArray([]));
 
         // Effects.
-        Set("target", args => dom.Wrap(EffectOf(args).Target));
+        Set("target", args => WrapTarget(EffectOf(args).Target));
         Set("setTarget", args =>
         {
             EffectOf(args).Target = ElementOf(WebIdl.Arg(args, 1));
@@ -172,7 +174,27 @@ internal sealed class AnimationBindings
     private static object Nullable(double? value) => value is { } v ? v : null!;
 
     // An element of any realm of the page (a same-origin iframe's too, #1640), as in Jint.
-    private static Element? ElementOf(object value) => value is HostObject { Target: Element element } ? element : null;
+    private Element? ElementOf(object value)
+    {
+        if (value is not HostObject { Target: Element element } wrapper)
+        {
+            return null;
+        }
+
+        if (wrapper.Bindings != _dom)
+        {
+            // An element of another realm keeps its own wrapper as the effect's target, so target === element there too.
+            _foreignWrappers.AddOrUpdate(element, wrapper);
+        }
+
+        return element;
+    }
+
+    // The wrappers of targets that are elements of another realm (a same-origin iframe's, #1640), by element.
+    private readonly ConditionalWeakTable<Element, HostObject> _foreignWrappers = new();
+
+    private object WrapTarget(Element? target) =>
+        target is not null && _foreignWrappers.TryGetValue(target, out var wrapper) ? wrapper : _dom.Wrap(target);
 
     private JsObject Handle(IScriptAnimation animation) => _animationHandles.GetValue(animation, a =>
     {

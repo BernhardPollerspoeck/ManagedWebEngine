@@ -99,6 +99,36 @@ public sealed class FileInputTests : IDisposable
         Assert.Contains("Content-Disposition: form-data; name=\"note\"\r\n\r\nhi\r\n", body);
     }
 
+    // The own engine's file input and form entry natives (#1640): the FileList, new FormData(form) and the form post. The
+    // change line leaves out input.value, which the own engine does not bind for form controls yet.
+    [Fact]
+    public async Task The_own_engine_gives_the_chosen_file_to_the_file_list_form_data_and_the_form()
+    {
+        var path = Path.Combine(_folder, "notes.txt");
+        await File.WriteAllTextAsync(path, "Hello file", TestContext.Current.CancellationToken);
+        await using var server = Server();
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/form"),
+            new ManagedWebEngine.Script.IL.ILScriptEngine());
+
+        await session.ClickAsync(30, 10, 1000);
+        var request = await session.ReadUntilAsync<FilePickerRequested>();
+        await session.SendAsync(new FilesChosen(Id, request.RequestId, [new ChosenFile(path)]));
+        var change = await ConsoleAsync(session, "change");
+        Assert.StartsWith("change 1 notes.txt 10 text/plain ", change);
+        Assert.EndsWith(" true true", change);
+        Assert.Equal("fetched 200", await ConsoleAsync(session, "fetched"));
+        var fetched = Encoding.UTF8.GetString(server.Received.Single(r => r.Target == "/fetched").Body);
+        Assert.Contains("name=\"doc\"; filename=\"notes.txt\"\r\nContent-Type: text/plain\r\n\r\nHello file\r\n", fetched);
+        Assert.Contains("name=\"note\"\r\n\r\nhi\r\n", fetched);
+
+        await session.ClickAsync(30, 70, 3000);
+        var form = (await session.SyncAsync()).OfType<FormSubmitted>().Single();
+        await session.SendAsync(new Navigate(Id, new NavigationId(2), form.Url, form.Method, form.Body, form.ContentType));
+        await session.ReadUntilAsync<NavigationCommitted>(m => m.Navigation == new NavigationId(2));
+        Assert.Contains("name=\"doc\"; filename=\"notes.txt\"\r\nContent-Type: text/plain\r\n\r\nHello file\r\n",
+            Encoding.UTF8.GetString(server.Received.Single(r => r.Target == "/echo").Body));
+    }
+
     [Fact]
     public async Task Cancel_leaves_the_input_empty_and_a_label_and_the_keyboard_open_the_picker_too()
     {

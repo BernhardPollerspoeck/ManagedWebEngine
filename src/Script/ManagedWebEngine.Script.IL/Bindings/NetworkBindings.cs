@@ -76,7 +76,6 @@ internal sealed class NetworkBindings
         Set(native, "inputFiles", 2, InputFiles);
         Set(native, "setInputFiles", 2, SetInputFiles);
         Set(native, "formEntries", 2, FormEntries);
-        Set(native, "formAssociatedEntries", 1, FormAssociatedEntries);
 
         DefineDataTransferNatives(native);
         realm.RunBindingScript(NetworkScript.Source, NetworkScript.SourceUrl, [native, streams]);
@@ -455,21 +454,6 @@ internal sealed class NetworkBindings
             ? Runtime.CreateArray([entry.Name, entry.Value,
                 Runtime.CreateArray([file.Name, file.Type, (double)file.LastModified, Binary(file.Bytes), file.RelativePath])])
             : Runtime.CreateArray([entry.Name, entry.Value]))]);
-    }
-
-    /// <summary>
-    /// formAssociatedEntries(element): null for an element that is no form-associated custom element, else the entries it adds
-    /// to new FormData(form), each [name, string] or [name, [name, type, lastModified, bytes]] (#1307, as Jint's).
-    /// </summary>
-    private static object FormAssociatedEntries(object[] args)
-    {
-        if (WebIdl.Arg(args, 0) is not HostObject { Target: Element element } || !FormValidation.IsFormAssociatedCustomElement(element))
-        {
-            return null!;
-        }
-
-        IReadOnlyList<FormEntry> entries = FormValidation.IsDisabled(element) ? [] : element.Internals!.Entries();
-        return Runtime.CreateArray([.. entries.Select(entry => Runtime.CreateArray([entry.Name, entry.File is { } file ? FileEntry(file) : entry.Value]))]);
     }
 
     /// <summary>
