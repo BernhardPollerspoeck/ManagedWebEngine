@@ -13,6 +13,9 @@ namespace ManagedWebEngine.Html.AngleSharp;
 /// </summary>
 internal sealed class DomConverter(Document document, DeclarativeShadowRoots? shadowRoots, bool scriptsAlreadyStarted)
 {
+    // Inside template content or a shadow root: its scripts are not marked, as the walk over the children before #1621.
+    private int _hiddenDepth;
+
     public void CopyChildren(AsDom.INode source, Node target)
     {
         foreach (var child in source.ChildNodes)
@@ -31,19 +34,21 @@ internal sealed class DomConverter(Document document, DeclarativeShadowRoots? sh
                 {
                     // The fragment parser's declarative shadow root: the template's content becomes the root's children, the
                     // template itself is not inserted (HTML 13.2.6.4.4, "in head", a template start tag).
-                    CopyChildren(declarative.Content, attached);
+                    CopyHidden(declarative.Content, attached);
                     break;
                 }
 
                 var copy = CreateElement(element);
                 if (element is IHtmlTemplateElement template && copy is TemplateElement templateCopy)
                 {
-                    CopyChildren(template.Content, templateCopy.Content);
+                    CopyHidden(template.Content, templateCopy.Content);
                 }
 
                 if (element.ShadowRoot is { } shadow)
                 {
+                    _hiddenDepth++;
                     CopyShadowRoot(element, shadow, copy);
+                    _hiddenDepth--;
                 }
 
                 CopyChildren(element, copy);
@@ -60,6 +65,13 @@ internal sealed class DomConverter(Document document, DeclarativeShadowRoots? sh
                     doctype.Name ?? string.Empty, doctype.PublicIdentifier ?? string.Empty, doctype.SystemIdentifier ?? string.Empty));
                 break;
         }
+    }
+
+    private void CopyHidden(AsDom.INode source, Node target)
+    {
+        _hiddenDepth++;
+        CopyChildren(source, target);
+        _hiddenDepth--;
     }
 
     /// <summary>The shadow root mode of a <c>shadowrootmode</c> value (ASCII case-insensitive), null for any other value.</summary>
@@ -129,8 +141,9 @@ internal sealed class DomConverter(Document document, DeclarativeShadowRoots? sh
             }
         }
 
-        // Scripts of markup a script parsed never run (HTML "already started"), HTML and SVG scripts alike.
-        if (scriptsAlreadyStarted && element.LocalName == "script")
+        // Scripts of markup a script parsed never run (HTML "already started"), HTML and SVG scripts alike; those in template
+        // content and shadow roots as before #1621, unmarked.
+        if (scriptsAlreadyStarted && _hiddenDepth == 0 && element.LocalName == "script")
         {
             element.ScriptStarted = true;
         }
