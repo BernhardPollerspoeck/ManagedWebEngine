@@ -209,23 +209,27 @@ the buckets of the new or removed rules (id, class, tag) are restyled. A sheet i
 link elements as they are inserted and removed, so collecting its sheets no longer walks the document.
 
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia and heise> <folder> --layout-metrics`,
-main (09ea03281) then the branch's final state, one run each, back to back on the same 2 cores with nothing else running:
+main (09ea03281) then the branch at 44141ed43 (a style or link element a script inserts no longer marks its parent's whole
+subtree: only its siblings and the parent alone), one run each, back to back on the same 2 cores with nothing else running:
 
 | Site | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| wikipedia | 6 → 6 | 9509 → 8865 | 5 → 5 | 6124 → 5439 | 5 → 5 | 22059 → 20663 | 13689 → 13227 |
-| heise | 10 → 10 | 8338 → 7291 | 8 → 8 | 3245 → 3119 | 7 → 7 | 14549 → 13283 | 8699 → 8938 |
+| wikipedia | 5 → 5 | 10539 → 8328 | 4 → 4 | 5171 → 5392 | 4 → 4 | 23282 → 20287 | 16609 → 13981 |
+| heise | 8 → 13 | 8408 → 7255 | 6 → 11 | 2691 → 3949 | 5 → 10 | 13919 → 14280 | 8515 → 8421 |
 
-The number of recalculations stays, and their time moves within the noise of one run (an earlier pair of runs gave
-8215 → 7798 and 7644 → 7216 style ms). So the six long recalculations of wikipedia are not sheets appended at the end:
-they come from DOM changes (the ticket for exact invalidation on DOM changes), from sheets that arrive before others
-(linked sheets and their @import targets load in any order, which restyles the whole document), or from the first styling
-of the page. Which of these it is needs the reason in the measurement.
+Wikipedia's style time drops by about a fifth and its longest style and layout task from 16.6 to 14.0 s; the number of
+recalculations stays. heise recalculates more often in the same settle time, each one cheaper (style time 8.4 → 7.3 s in
+13 instead of 8). One run each, so the figures move by some 10 % from run to run (the runs of earlier states
+gave 8215 → 7798 and 9509 → 8865 style ms for wikipedia). The long recalculations that remain come from DOM changes (the
+ticket for exact invalidation on DOM changes), from sheets that arrive before others (linked sheets and their @import
+targets load in any order, which restyles the whole document), or from the first styling of the page. Which of these it
+is needs the reason in the measurement.
 
-Correctness on the branch: the WPT reftests with `--gate` 0 regressions (pages that timed out on the loaded machine passed
-with `--only`; `css/filter-effects/filter-effect-remove-unattached.html` fails alone on main 09ea03281 just as on the
-branch), `css/cssom/` and `css/cssom-view/` 0 regressions, Acid2 passed, the reference pages 115 of 115 unchanged (without
-`animations/` and `print/`; the two `webgpu/` pages differ only because the container has no GPU adapter).
+Correctness at 44141ed43: the WPT reftests with `--gate` 0 regressions (two pages whose render process ended in the full
+run passed three times with `--only`; `css/filter-effects/filter-effect-remove-unattached.html`, which an earlier run
+listed, fails alone on main 09ea03281 as well and passed in this run), the reference pages 115 of 115 unchanged (without
+`animations/` and `print/`; the two `webgpu/` pages differ only because the container has no GPU adapter), `css/cssom/`
+and `css/cssom-view/` 0 regressions, Acid2 passed.
 
 ## Measure again
 
