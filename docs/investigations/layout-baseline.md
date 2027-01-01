@@ -260,7 +260,28 @@ What the numbers say:
 
 ### Real sites with Script.IL
 
-The run with `--engine il` follows below once it is through.
+The same with `--engine il` (took 8 min). Script 0 ms: Script.IL reports no script time yet (see Google below).
+
+| Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| wikipedia | Script.IL | L | 21.8 | 9363 | 5620 | 82069 | Initial 1, StyleSheets 1, Insertion 1, Attribute 1 | 8 | 13193 = script 0, style 4901, layout 2702 |
+| github | Script.IL | T | - | 19365 | 3308 | 6725 | Initial 1 | 4 | 23120 = script 0, style 16413, layout 3132 |
+| microsoft-learn | Script.IL | L | 18.8 | 2455 | 1111 | 1679 | Initial 1, Insertion 1, Attribute 1 | 7 | 6124 = script 0, style 1851, layout 623 |
+| heise | Script.IL | T | - | - | - | - | - | - | - |
+| orf | Script.IL | T | - | 4282 | 2446 | 5989 | Initial 1, StyleSheets 1, Insertion 1, Attribute 1 | 8 | 7609 = script 0, style 1308, layout 1400 |
+| wordpress-news | Script.IL | L | 17.6 | 4438 | 1407 | 4110 | Initial 1, Insertion 1, Attribute 1 | 13 | 7312 = script 0, style 3570, layout 764 |
+| hacker-news | Script.IL | L | 8.2 | 591 | 797 | 782 | Initial 1 | 3 | 4400 = script 0, style 584, layout 716 |
+| reddit | Script.IL | L | 2.6 | 422 | 406 | 22 | Initial 1 | 3 | 1478 = script 0, style 422, layout 401 |
+| timelane | Script.IL | L | 8.4 | 991 | 2462 | 1578 | Initial 1, Attribute 1 | 5 | 3330 = script 0, style 498, layout 922 |
+| proxypass | Script.IL | L | 23.1 | 2570 | 2249 | 2207 | Initial 1, Insertion 1 | 8 | 7565 = script 0, style 884, layout 1985 |
+| nodus | Script.IL | L | 9.9 | 773 | 979 | 1116 | Initial 9, Viewport 4, StyleSheets 2, Insertion 2 | 29 | 2309 = script 0, style 199, layout 16 |
+| qsp | Script.IL | L | 5.0 | 851 | 1026 | 772 | Initial 1, Attribute 1 | 5 | 3463 = script 0, style 850, layout 593 |
+| vandle | Script.IL | L | 15.3 | 1078 | 4255 | 884 | Initial 1 | 9 | 6867 = script 0, style 892, layout 1801 |
+| anvil | Script.IL | L | 5.9 | 394 | 758 | 416 | Initial 1 | 7 | 3816 = script 0, style 360, layout 647 |
+
+Script.IL timed out on github, heise and orf (Jint on github only); on github its first style took 16.4 s of a 23.1 s task.
+The restyled elements and full recalculations are the same as with Jint on most sites: they come from the pages' markup and
+sheets, not from the script engine.
 
 ### Google sign-in, both identities and both engines
 
