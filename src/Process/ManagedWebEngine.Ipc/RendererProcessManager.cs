@@ -1440,8 +1440,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     }
 
     // Called under _lock: once every renderer answered, the host gets the top-level page's figures with its frames' work
-    // added: style, layout, paint, raster, script and task time of the counters and the latest frame, and the content. The
-    // frames delivered, the long tasks and the process memory stay the top-level renderer's.
+    // added: style, layout, paint, raster, script and task time of the counters and the latest frame, the content, the restyled
+    // elements and the full style recalculations per reason (#1613). The frames delivered, the long tasks (latest and longest)
+    // and the process memory stay the top-level renderer's.
     private void MetricsGathered(long id, MetricsGathering gathering)
     {
         if (gathering.Waiting.Count > 0)
@@ -1456,8 +1457,16 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         var (counters, last, content) = (top.Counters, top.LastFrame, top.Content);
+        var restyled = top.RestyledElements;
+        var fullRecalcs = top.FullStyleRecalcs.ToDictionary(r => r.Reason, r => r.Count);
         foreach (var part in gathering.Parts.Where(p => p != top))
         {
+            restyled += part.RestyledElements;
+            foreach (var recalc in part.FullStyleRecalcs)
+            {
+                fullRecalcs[recalc.Reason] = fullRecalcs.GetValueOrDefault(recalc.Reason) + recalc.Count;
+            }
+
             counters = counters with
             {
                 StyleRecalcs = counters.StyleRecalcs + part.Counters.StyleRecalcs,
@@ -1477,7 +1486,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 content.Canvases + part.Content.Canvases, content.CanvasBytes + part.Content.CanvasBytes);
         }
 
-        _toHost.Writer.TryWrite(top with { RequestId = gathering.RequestId, Counters = counters, LastFrame = last, Content = content });
+        _toHost.Writer.TryWrite(top with
+        {
+            RequestId = gathering.RequestId,
+            Counters = counters,
+            LastFrame = last,
+            Content = content,
+            RestyledElements = restyled,
+            FullStyleRecalcs = [.. fullRecalcs.OrderBy(r => r.Key).Select(r => new FullStyleRecalcCount(r.Key, r.Value))],
+        });
     }
 
     private sealed class MetricsGathering(PageState top, long requestId, List<PageState> waiting)

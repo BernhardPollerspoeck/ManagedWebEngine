@@ -185,9 +185,6 @@ internal sealed partial class DomBindings
         yield return new FunctionMember("@@iterator", (JsFunction)array.GetOwn("values")!.Value, Enumerable: false);
     }
 
-    // HTML's "click in progress flag" of each element whose click() runs, kept with the element for every realm that reaches it.
-    private static readonly ConditionalWeakTable<Element, object> ClicksInProgress = new();
-
     private IEnumerable<InterfaceDefinition> HtmlInterfaceDefinitions()
     {
         yield return new InterfaceDefinition("HTMLElement", "Element", 0, null,
@@ -211,29 +208,10 @@ internal sealed partial class DomBindings
                 FocusOperations.Blur(This<Element>(self));
                 return Undefined.Value;
             }),
-            // click() (HTML 6.4.6): nothing for a disabled form control or while the element's click is in progress, otherwise a
-            // synthetic click, untrusted, that bubbles, is cancelable and composed.
+            // click() (HTML 6.4.6) through the shared ClickOperations, as Jint's (#1614).
             new OperationMember("click", 0, (self, _) =>
             {
-                var element = This<Element>(self);
-                if (element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" && FormValidation.IsDisabled(element)
-                    || !ClicksInProgress.TryAdd(element, element))
-                {
-                    return Undefined.Value;
-                }
-
-                try
-                {
-                    element.DispatchEvent(new MouseEvent("click")
-                    {
-                        Bubbles = true, Cancelable = true, Composed = true, View = element.NodeDocument.DefaultView,
-                    });
-                }
-                finally
-                {
-                    ClicksInProgress.Remove(element);
-                }
-
+                ClickOperations.Click(This<Element>(self));
                 return Undefined.Value;
             }),
             // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set
@@ -275,6 +253,26 @@ internal sealed partial class DomBindings
                         element.GetOrCreateFormState(element.GetAttribute("value") ?? string.Empty).Checked = WebIdl.Boolean(value);
                     }));
                 }
+            }
+
+            if (definition.Name == "HTMLSelectElement")
+            {
+                // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection, as Jint's.
+                members.Add(new AttributeMember("options", self => Wrap(_options.GetValue(This<Element>(self),
+                    select => new HtmlCollectionData(select, childrenOnly: false, element => FormValidation.IsListedOption(select, element))))));
+            }
+
+            if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")
+            {
+                members.Add(new OperationMember("setRangeText", 1, (self, args) =>
+                {
+                    var element = This<Element>(self);
+                    var ranged = args.Length > 2;
+                    TextControlOperations.SetRangeText(element, () => element.GetAttribute("value") ?? string.Empty, args.Length,
+                        WebIdl.DomString(WebIdl.Arg(args, 0)), ranged ? UnsignedLong(args[1]) : null, ranged ? UnsignedLong(args[2]) : null,
+                        args.Length > 3 && args[3] is not Undefined ? WebIdl.DomString(args[3]) : "preserve");
+                    return Undefined.Value;
+                }));
             }
 
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);

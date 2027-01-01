@@ -187,8 +187,8 @@ internal static class Summary
     private static void StyleAndLayout(StringBuilder text, IReadOnlyList<SiteResult> results)
     {
         text.Append("\n### Style and layout\n\n")
-            .Append("| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | Long tasks StyleLayout | their ms | longest ms |\n")
-            .Append("|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
+            .Append("| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | Long tasks StyleLayout | their ms | longest ms | Restyled elements | Full style recalcs |\n")
+            .Append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
         foreach (var result in results)
         {
             LayoutRow(text, result.Site, "ManagedWebEngine", result.Engine);
@@ -200,7 +200,35 @@ internal static class Summary
 
         text.Append("\nThe engine's performance counters at the end of the settle time, before the screenshots (the page's whole lifetime, ")
             .Append("forced layouts of scripts included); long tasks StyleLayout: the tasks over 50 ms that went mostly to style and layout, ")
-            .Append("among the latest 50 long tasks the engine keeps. `-`: the engine did not answer.\n");
+            .Append("among the latest 50 long tasks the engine keeps. Restyled elements: the elements the style engine computed again; ")
+            .Append("full style recalcs: the style updates that styled the whole document (or its root's or body's subtree) again, by reason ")
+            .Append("(Initial, StyleSheets, Viewport, Insertion under the document, its root or body, Attribute of the root or body, Other). ")
+            .Append("`-`: the engine did not answer.\n");
+
+        text.Append("\n#### Longest tasks\n\n")
+            .Append("| Site | Run | Task ms | Script ms | Style ms | Layout ms | Restyled | Full recalcs |\n")
+            .Append("|---|---|---:|---:|---:|---:|---:|---|\n");
+        foreach (var result in results)
+        {
+            TaskRows(text, result.Site, "ManagedWebEngine", result.Engine);
+            if (result.EngineMasked is { } firefox)
+            {
+                TaskRows(text, result.Site, "Firefox mask", firefox);
+            }
+        }
+
+        text.Append("\nThe page's five longest tasks of its lifetime (the engine keeps the 20 longest), where their time went; the rest of a ")
+            .Append("task is parse, paint and other work.\n");
+    }
+
+    private static void TaskRows(StringBuilder text, Site site, string run, BrowserResult result)
+    {
+        foreach (var task in result.Evidence?.Layout?.LongestTasks ?? [])
+        {
+            var full = task.FullStyleRecalcs == 0 ? "-" : string.Create(CultureInfo.InvariantCulture, $"{task.FullStyleRecalcs} ({Cell(task.Reasons)})");
+            text.Append(CultureInfo.InvariantCulture,
+                $"| {site.Name} | {run} | {task.DurationMs:0} | {task.ScriptMs:0} | {task.StyleMs:0} | {task.LayoutMs:0} | {task.RestyledElements} | {full} |\n");
+        }
     }
 
     private static void LayoutRow(StringBuilder text, Site site, string run, BrowserResult result)
@@ -208,8 +236,8 @@ internal static class Summary
         text.Append(CultureInfo.InvariantCulture, $"| {site.Name} | {run} | ");
         text.Append(result.Evidence?.Layout is { } layout
             ? string.Create(CultureInfo.InvariantCulture,
-                $"{layout.StyleRecalcs} | {layout.StyleMs:0} | {layout.Layouts} | {layout.LayoutMs:0} | {layout.StyleLayoutTasks} | {layout.StyleLayoutTaskMs:0} | {layout.LongestStyleLayoutTaskMs:0} |\n")
-            : "- | - | - | - | - | - | - |\n");
+                $"{layout.StyleRecalcs} | {layout.StyleMs:0} | {layout.Layouts} | {layout.LayoutMs:0} | {layout.StyleLayoutTasks} | {layout.StyleLayoutTaskMs:0} | {layout.LongestStyleLayoutTaskMs:0} | {layout.RestyledElements} | {(layout.FullStyleRecalcs.Length == 0 ? "-" : Cell(layout.FullStyleRecalcs))} |\n")
+            : "- | - | - | - | - | - | - | - | - |\n");
     }
 
     private static string Ms(double? ms) => ms is { } value ? value.ToString("0", CultureInfo.InvariantCulture) + " ms" : "? ms";

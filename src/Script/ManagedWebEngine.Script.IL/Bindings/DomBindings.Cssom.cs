@@ -335,10 +335,32 @@ internal sealed partial class DomBindings
             new AttributeMember("styleSheets", self => Wrap(SheetList(This<Document>(self)))),
             new AttributeMember("domain", self => This<Document>(self).Origin is { IsOpaque: false } origin ? origin.Host : string.Empty,
                 (self, value) => Host.SetDocumentDomain(This<Document>(self), WebIdl.DomString(value))),
+            AdoptedStyleSheets("Document", self => This<Document>(self)),
         ], null);
         DefineMembers(_prototypes["ShadowRoot"],
-            [new AttributeMember("styleSheets", self => Wrap(SheetList(This<ShadowRoot>(self))))], null);
+        [
+            new AttributeMember("styleSheets", self => Wrap(SheetList(This<ShadowRoot>(self)))),
+            AdoptedStyleSheets("ShadowRoot", self => This<ShadowRoot>(self)),
+        ], null);
     }
+
+    // adoptedStyleSheets of Document and ShadowRoot: a new array of the sheets, and the setter that checks and sets them;
+    // AdoptedStyleSheetsScript makes them an observable array (#1606).
+    private AttributeMember AdoptedStyleSheets(string interfaceName, Func<object, Node> root) => new("adoptedStyleSheets", self =>
+    {
+        var array = new JsArray(Realm.ArrayPrototype);
+        array.Items.AddRange(CssomRules.AdoptedSheets(root(self)).Select(Wrap));
+        return array;
+    }, (self, value) =>
+    {
+        var target = root(self);
+        CssomRules.SetAdoptedSheets(target, WebIdl.Sequence(value, item => item is HostObject { Target: CssStyleSheet sheet } wrapper && wrapper.Bindings == this
+            ? sheet.IsConstructed
+                ? sheet
+                : throw DomError("NotAllowedError", $"Failed to set the 'adoptedStyleSheets' property on '{interfaceName}': Can't adopt non-constructed stylesheets.")
+            : throw Operations.TypeError($"Failed to set the 'adoptedStyleSheets' property on '{interfaceName}': Failed to convert value to 'CSSStyleSheet'."),
+            $"Failed to set the 'adoptedStyleSheets' property on '{interfaceName}'"));
+    });
 
     private SheetListData SheetList(Node root) => _sheetLists.GetValue(root, key => new SheetListData(key));
 

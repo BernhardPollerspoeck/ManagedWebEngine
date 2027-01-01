@@ -239,10 +239,11 @@ public sealed class InlineFormattingContext : IFormattingContext
     {
         var text = new System.Text.StringBuilder();
         var positions = new List<int>();
+        // The inline boxes open at this point, so a forced line break can close and reopen their bidi contexts.
+        var open = new List<ComputedStyle>();
         foreach (var item in items)
         {
             var style = item.Box.Style;
-            var rtl = style.Direction == Direction.Rtl;
             switch (item.Kind)
             {
                 case InlineItemKind.Text:
@@ -253,25 +254,32 @@ public sealed class InlineFormattingContext : IFormattingContext
                     positions.Add(text.Length);
                     text.Append('\uFFFC');
                     break;
-                case InlineItemKind.Open:
-                    text.Append(style.UnicodeBidi switch
+                case InlineItemKind.ForcedBreak:
+                    // A forced line break (a preserved line feed, br) ends a bidi paragraph; the embeddings and isolates open
+                    // around it close before it and open again after it (CSS Writing Modes 3, 2.4.2), as in Chrome.
+                    for (var i = open.Count - 1; i >= 0; i--)
                     {
-                        UnicodeBidi.Embed => rtl ? "\u202B" : "\u202A",
-                        UnicodeBidi.Isolate => rtl ? "\u2067" : "\u2066",
-                        UnicodeBidi.BidiOverride => rtl ? "\u202E" : "\u202D",
-                        UnicodeBidi.IsolateOverride => rtl ? "\u2067\u202E" : "\u2066\u202D",
-                        UnicodeBidi.Plaintext => "\u2068",
-                        _ => string.Empty,
-                    });
+                        text.Append(BidiCloser(open[i]));
+                    }
+
+                    text.Append('\u2029');
+                    foreach (var outer in open)
+                    {
+                        text.Append(BidiOpener(outer));
+                    }
+
+                    break;
+                case InlineItemKind.Open:
+                    open.Add(style);
+                    text.Append(BidiOpener(style));
                     break;
                 case InlineItemKind.Close:
-                    text.Append(style.UnicodeBidi switch
+                    if (open.Count > 0)
                     {
-                        UnicodeBidi.Embed or UnicodeBidi.BidiOverride => "\u202C",
-                        UnicodeBidi.Isolate or UnicodeBidi.Plaintext => "\u2069",
-                        UnicodeBidi.IsolateOverride => "\u202C\u2069",
-                        _ => string.Empty,
-                    });
+                        open.RemoveAt(open.Count - 1);
+                    }
+
+                    text.Append(BidiCloser(style));
                     break;
             }
         }
@@ -290,6 +298,30 @@ public sealed class InlineFormattingContext : IFormattingContext
             }
         }
     }
+
+    // The bidi control characters that open an inline box's embedding, isolate or override (CSS Writing Modes 3, 2.4.2).
+    private static string BidiOpener(ComputedStyle style)
+    {
+        var rtl = style.Direction == Direction.Rtl;
+        return style.UnicodeBidi switch
+        {
+            UnicodeBidi.Embed => rtl ? "\u202B" : "\u202A",
+            UnicodeBidi.Isolate => rtl ? "\u2067" : "\u2066",
+            UnicodeBidi.BidiOverride => rtl ? "\u202E" : "\u202D",
+            UnicodeBidi.IsolateOverride => rtl ? "\u2067\u202E" : "\u2066\u202D",
+            UnicodeBidi.Plaintext => "\u2068",
+            _ => string.Empty,
+        };
+    }
+
+    // The bidi control characters that close what BidiOpener opened.
+    private static string BidiCloser(ComputedStyle style) => style.UnicodeBidi switch
+    {
+        UnicodeBidi.Embed or UnicodeBidi.BidiOverride => "\u202C",
+        UnicodeBidi.Isolate or UnicodeBidi.Plaintext => "\u2069",
+        UnicodeBidi.IsolateOverride => "\u202C\u2069",
+        _ => string.Empty,
+    };
 
     // In a vertical line, a character that stands upright takes a cell of 1em along the line (ticket #1294).
     private static ShapedText Shape(InlineItem item, ILayoutContext context)
@@ -558,20 +590,47 @@ public sealed class InlineFormattingContext : IFormattingContext
             return line;
         }
 
-        var ellipsis = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
-        var limit = Math.Max(0, contentWidth - ellipsis.Width);
-        var end = 0f;
-        var children = Cut(line.Children, 0, limit, ref end);
+        var shaped = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
         var metrics = LayoutHelpers.MetricsOf(style, context.Fonts);
-        var x = end;
-        foreach (var run in ellipsis.Runs)
+        var ellipsis = new List<TextFragment>();
+        var x = 0f;
+        foreach (var run in shaped.Runs)
         {
-            children.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
+            ellipsis.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
                 null, style, run, metrics.Ascent));
             x += run.Width;
         }
 
-        return new LineFragment(line.Offset, line.Size, children, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
+        return EllipsizeAt(line, ellipsis, contentWidth);
+    }
+
+    /// <summary>
+    /// The line <paramref name="full"/> cut for text-overflow: ellipsis at <paramref name="visibleRight"/> (the content width,
+    /// or the end of a scrolled container's visible part, #1607): the glyphs before the ellipsis and the ellipsis after them;
+    /// the line as it is when it ends before that edge.
+    /// </summary>
+    internal static LineFragment EllipsizeAt(LineFragment full, IReadOnlyList<TextFragment> ellipsis, float visibleRight)
+    {
+        if (RightEdge(full.Children, 0) <= visibleRight + Epsilon)
+        {
+            return full;
+        }
+
+        var width = ellipsis.Sum(e => e.Size.Width);
+        var end = 0f;
+        var children = Cut(full.Children, 0, Math.Max(0, visibleRight - width), ref end);
+        foreach (var part in ellipsis)
+        {
+            children.Add(new TextFragment(new Point(end + part.Offset.X, part.Offset.Y), part.Size, null, part.Style, part.Glyphs,
+                part.Baseline));
+        }
+
+        return new LineFragment(full.Offset, full.Size, children, full.Baseline)
+        {
+            EndsWithForcedBreak = full.EndsWithForcedBreak,
+            Unellipsized = full,
+            Ellipsis = ellipsis,
+        };
     }
 
     // The last line of a clamped box (line-clamp, CSS Overflow 4 §4.3) ends with "…" (shaped with the block container's

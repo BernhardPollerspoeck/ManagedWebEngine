@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
+using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -180,10 +181,11 @@ internal sealed partial class DomBindings : ICustomElementReactions
     /// For an HTML element interface: the HTML element constructor of custom elements (<c>super()</c> of a class that extends
     /// it), given <c>new.target</c>.
     /// </param>
+    /// <param name="prototypeObject">The interface's prototype object, when it is not an ordinary object (Window.prototype).</param>
     private ObjectInstance Interface(string name, string? parent, Func<ObjectInstance, JsValue[], ObjectInstance>? construct = null,
-        Func<ObjectInstance, ObjectInstance>? constructHtml = null)
+        Func<ObjectInstance, ObjectInstance>? constructHtml = null, ObjectInstance? prototypeObject = null)
     {
-        var prototype = new JsObject(Engine);
+        var prototype = prototypeObject ?? new JsObject(Engine);
         prototype.Prototype = parent is null ? Engine.Intrinsics.Object.PrototypeObject : _prototypes[parent];
         var constructor = construct is null && constructHtml is null
             ? new ClrFunction(Engine, name, (_, _) => throw TypeError("Illegal constructor"))
@@ -256,6 +258,13 @@ internal sealed partial class DomBindings : ICustomElementReactions
         new(Engine.Construct(_domExceptionConstructor, message, name));
 
     private JavaScriptException TypeError(string message) => new(Engine.Intrinsics.TypeError, message);
+
+    // A TypeError or RangeError of the engine-neutral binding rules (BindingError, #1475) as the JavaScript error it names.
+    private JavaScriptException ErrorOf(BindingError error) => error.ErrorName switch
+    {
+        "RangeError" => new((ErrorConstructor)Engine.Global.Get("RangeError"), error.Message),
+        _ => TypeError(error.Message),
+    };
 
     private T This<T>(JsValue thisObject)
         where T : Node =>

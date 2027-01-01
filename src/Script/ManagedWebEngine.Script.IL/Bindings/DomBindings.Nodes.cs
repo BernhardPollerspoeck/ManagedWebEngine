@@ -14,6 +14,7 @@ internal sealed partial class DomBindings
     // The live lists of a node, so node.childNodes === node.childNodes (and the same for children, classList, attributes).
     private readonly ConditionalWeakTable<Node, NodeListData> _childNodes = new();
     private readonly ConditionalWeakTable<Node, HtmlCollectionData> _children = new();
+    private readonly ConditionalWeakTable<Element, HtmlCollectionData> _options = new();
     private readonly ConditionalWeakTable<Element, TokenListData> _classLists = new();
     private readonly ConditionalWeakTable<Element, NamedNodeMapData> _attributeMaps = new();
     private readonly ConditionalWeakTable<Element, Dictionary<int, AttrData>> _attrs = new();
@@ -390,6 +391,11 @@ internal sealed partial class DomBindings
         {
             var parent = This<Node>(self);
             parent.InsertBefore(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)), parent.FirstChild);
+            return Undefined.Value;
+        }),
+        new OperationMember("replaceChildren", 0, (self, args) =>
+        {
+            NodeOperations.ReplaceChildren(This<Node>(self), NodesOrStrings(args));
             return Undefined.Value;
         }),
         new OperationMember("querySelector", 1, (self, args) =>

@@ -151,6 +151,31 @@ public sealed class UrlCheckTests : IAsyncDisposable
         Assert.Equal((185, 28, 28), PixelOf(frame, 5, 5));
     }
 
+    [Fact]
+    public async Task A_script_click_on_the_continue_link_of_a_framed_warning_page_does_not_reach_the_host()
+    {
+        // #1614: the page around a flagged frame of its own origin reaches the warning page's links through contentDocument;
+        // their click() fires the event but the engine's actions stay the user's.
+        _site["index.html"] = "<body><iframe src=\"frame.html\"></iframe></body>";
+        _site["frame.html"] = "<body><p>framed</p></body>";
+        var check = new ScriptedUrlCheck().Flag(Origin + "frame.html", UrlVerdict.Malware);
+        await OpenAsync(check, until: m => m is LoadStateChanged { State: LoadState.Complete }, script: new Script.Jint.JintScriptEngine());
+
+        var evaluated = await SendUntilAsync(new EvaluateScript(Page, 7, """
+            (() => {
+              const link = document.querySelector('iframe').contentDocument.querySelector('a.continue');
+              let clicks = 0;
+              link.addEventListener('click', () => clicks++);
+              link.click();
+              return link.textContent + ' ' + clicks;
+            })()
+            """, true, false, null), m => m is ScriptEvaluated { RequestId: 7 });
+        var after = await SendUntilAsync(new GetPageText(Page, 8), m => m is PageText);
+
+        Assert.Equal("\"Continue anyway 1\"", ((ScriptEvaluated)evaluated[^1]).Result?.Json);
+        Assert.DoesNotContain(evaluated.Concat(after), m => m is UnsafeUrlContinueRequested);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_messages is not null)
@@ -164,7 +189,8 @@ public sealed class UrlCheckTests : IAsyncDisposable
         }
     }
 
-    private async Task<List<EngineMessage>> OpenAsync(IUrlCheck? check, Func<EngineMessage, bool> until)
+    private async Task<List<EngineMessage>> OpenAsync(IUrlCheck? check, Func<EngineMessage, bool> until,
+        Script.IScriptEngine? script = null)
     {
         _site.ResetServed();
         var paint = new SkiaPaintBackend();
@@ -185,6 +211,11 @@ public sealed class UrlCheckTests : IAsyncDisposable
             Compositor = new LayerCompositor(paint),
             UrlCheck = check,
         };
+        if (script is not null)
+        {
+            services = services with { Script = script };
+        }
+
         _connection = InProcessEngine.Start(services);
         _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         await _connection.SendAsync(new CreatePage(Page, 800, 600, 1), TestContext.Current.CancellationToken);

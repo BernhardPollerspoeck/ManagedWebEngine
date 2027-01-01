@@ -43,6 +43,21 @@ internal sealed partial class Realm
 
     private ScriptOrigin? OriginAt(int depth) => _frames[depth].Function is { } function ? function.Origin : _frames[depth].Origin;
 
+    /// <summary>
+    /// Forgets the frame a job's first call takes (one above <paramref name="depth"/>, the job's base), so that
+    /// <see cref="FirstCallUrl"/> names no script of an earlier job (#1613).
+    /// </summary>
+    private void ForgetFirstCall(int depth)
+    {
+        if (depth + 1 < _frames.Length)
+        {
+            _frames[depth + 1] = default;
+        }
+    }
+
+    /// <summary>The URL of the script of a job's first call above <paramref name="depth"/> (a callback's function), null if none ran.</summary>
+    private string? FirstCallUrl(int depth) => depth + 1 < _frames.Length && OriginAt(depth + 1) is { } origin ? origin.Owner ?? origin.Url : null;
+
     /// <summary>A new frame at the current depth (EnterCall raised it): its function, or for a top level its origin.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void PushFrame(ScriptFunctionObject? function, ScriptOrigin? origin)
