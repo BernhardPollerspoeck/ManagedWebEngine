@@ -44,10 +44,15 @@ public sealed class ChangeNotificationTests
             p.SetAttribute(name, "v");
             Assert.Equal(NodeFlags.AttributeStyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
             Assert.Equal([name], p.ChangedAttributes!);
+            if (name == "id")
+            {
+                Assert.Equal(["v"], p.ChangedIds!);
+            }
+            else if (name == "class")
+            {
+                Assert.Equal(["v"], p.ChangedClasses!);
+            }
         }
-
-        Assert.Equal(["v"], p.ChangedIds!);
-        Assert.Equal(["v"], p.ChangedClasses!);
     }
 
     [Fact]
