@@ -119,14 +119,10 @@ internal sealed partial class DomBindings
                 {
                     return Operations.Call(Operations.Get(promise, "reject"), promise, [exception.Value], "Promise.reject");
                 }
-                catch (DomException exception)
+                catch (Exception exception) when (exception is DomException or BindingError)
                 {
                     // Rejected with the error the member's own error handling would throw (#1622: no second Guard).
-                    return Operations.Call(Operations.Get(promise, "reject"), promise, [DomError(exception.Name, exception.Message).Value], "Promise.reject");
-                }
-                catch (BindingError error)
-                {
-                    return Operations.Call(Operations.Get(promise, "reject"), promise, [Realm.MakeError(error.ErrorName, error.Message)], "Promise.reject");
+                    return Operations.Call(Operations.Get(promise, "reject"), promise, [ToJsThrow(exception).Value], "Promise.reject");
                 }
 
                 return Operations.Call(Operations.Get(promise, "resolve"), promise, [self], "Promise.resolve");

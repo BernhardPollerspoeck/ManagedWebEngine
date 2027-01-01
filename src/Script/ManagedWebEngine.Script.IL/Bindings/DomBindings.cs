@@ -134,8 +134,9 @@ internal sealed partial class DomBindings
     /// <summary>
     /// Defines the members of a table on <paramref name="target"/> (an interface's prototype, or the global object for the
     /// window's, WebIDL [Global]): operations as native functions, attributes as accessors, constants also on the interface object.
-    /// Every member is a <see cref="MemberFunction"/>, which runs it once through the error handling of <see cref="Guard"/>, so
-    /// a DOMException or a rule's error of the engine-neutral code reaches script; its body does not guard itself again.
+    /// Every member is a <see cref="MemberFunction"/>, which runs it once through its own error handling (the same as
+    /// <see cref="Guard"/>'s, <see cref="ToJsThrow"/>), so a DOMException or a rule's error of the engine-neutral code reaches
+    /// script; its body does not guard itself again.
     /// </summary>
     private void DefineMembers(JsObject target, IEnumerable<InterfaceMember> members, JsObject? interfaceObject)
     {
@@ -148,12 +149,12 @@ internal sealed partial class DomBindings
             {
                 case OperationMember operation:
                     target.DefineOwn(operation.Name, new PropertySlot(
-                        new MemberFunction(this, operation.Name, operation.Length, window, operation.Call, null, null), PropertyFlags.All));
+                        MemberFunction.Operation(this, operation.Name, operation.Length, window, operation.Call), PropertyFlags.All));
                     break;
                 case AttributeMember attribute:
-                    var getter = new MemberFunction(this, "get " + attribute.Name, 0, window, null, attribute.Get, null);
+                    var getter = MemberFunction.Getter(this, "get " + attribute.Name, window, attribute.Get);
                     object setter = attribute.Set is { } set
-                        ? new MemberFunction(this, "set " + attribute.Name, 1, window, null, null, set)
+                        ? MemberFunction.Setter(this, "set " + attribute.Name, window, set)
                         : Undefined.Value;
                     target.DefineOwn(attribute.Name, new PropertySlot(Undefined.Value,
                         PropertyFlags.Accessor | PropertyFlags.Enumerable | PropertyFlags.Configurable) { Getter = getter, Setter = setter });
@@ -366,13 +367,9 @@ internal sealed partial class DomBindings
         {
             return body();
         }
-        catch (DomException exception)
+        catch (Exception exception) when (exception is DomException or Script.Bindings.BindingError)
         {
-            throw DomError(exception.Name, exception.Message);
-        }
-        catch (Script.Bindings.BindingError error)
-        {
-            throw new JsThrow(Realm.MakeError(error.ErrorName, error.Message));
+            throw ToJsThrow(exception);
         }
         finally
         {
@@ -382,6 +379,18 @@ internal sealed partial class DomBindings
             }
         }
     }
+
+    /// <summary>
+    /// The JavaScript error of a <see cref="DomException"/> (a DOMException of this realm with its name and message) or of a
+    /// <see cref="Script.Bindings.BindingError"/> (the TypeError or RangeError it names), ready to throw: the one mapping of
+    /// <see cref="Guard"/>, <see cref="MemberFunction"/> and the promise members that reject with it.
+    /// </summary>
+    public JsThrow ToJsThrow(Exception exception) => exception switch
+    {
+        DomException dom => DomError(dom.Name, dom.Message),
+        Script.Bindings.BindingError error => new JsThrow(Realm.MakeError(error.ErrorName, error.Message)),
+        _ => throw new ArgumentException("Neither a DomException nor a BindingError.", nameof(exception)),
+    };
 
     /// <summary>A JavaScript DOMException of this realm, ready to throw.</summary>
     public JsThrow DomError(string name, string message) => new(Wrap(new DomExceptionData(name, message)));
@@ -401,7 +410,7 @@ internal sealed partial class DomBindings
         private readonly Func<object, object>? _get;
         private readonly Action<object, object>? _set;
 
-        public MemberFunction(DomBindings bindings, string name, int length, bool window,
+        private MemberFunction(DomBindings bindings, string name, int length, bool window,
             Func<object, object[], object>? operation, Func<object, object>? get, Action<object, object>? set)
             : base(bindings.Realm, name, length)
         {
@@ -412,12 +421,26 @@ internal sealed partial class DomBindings
             _set = set;
         }
 
+        /// <summary>An operation: it takes its arguments, also when it is some accessor's getter or setter.</summary>
+        public static MemberFunction Operation(DomBindings bindings, string name, int length, bool window, Func<object, object[], object> call) =>
+            new(bindings, name, length, window, call, null, null);
+
+        /// <summary>An attribute's getter: it takes no argument.</summary>
+        public static MemberFunction Getter(DomBindings bindings, string name, bool window, Func<object, object> get) =>
+            new(bindings, name, 0, window, null, get, null);
+
+        /// <summary>An attribute's setter: it takes the value, its first argument.</summary>
+        public static MemberFunction Setter(DomBindings bindings, string name, bool window, Action<object, object> set) =>
+            new(bindings, name, 1, window, null, null, set);
+
         public override object Call(object thisValue, object[] arguments) =>
             Invoke(thisValue, arguments, arguments.Length > 0 ? arguments[0] : Undefined.Value);
 
         public override object CallGetter(object thisValue) => Invoke(thisValue, [], Undefined.Value);
 
-        public override void CallSetter(object thisValue, object value) => Invoke(thisValue, [], value);
+        // An operation used as an accessor's setter gets the value as its argument, as through Call (#1622 review).
+        public override void CallSetter(object thisValue, object value) =>
+            Invoke(thisValue, _operation is null ? [] : [value], value);
 
         /// <summary>The member's body; <paramref name="value"/> is a setter's value (its first argument).</summary>
         private object Invoke(object thisValue, object[] arguments, object value)
@@ -445,13 +468,9 @@ internal sealed partial class DomBindings
 
                 return _operation!(thisValue, arguments);
             }
-            catch (DomException exception)
+            catch (Exception exception) when (exception is DomException or Script.Bindings.BindingError)
             {
-                throw bindings.DomError(exception.Name, exception.Message);
-            }
-            catch (Script.Bindings.BindingError error)
-            {
-                throw new JsThrow(bindings.Realm.MakeError(error.ErrorName, error.Message));
+                throw bindings.ToJsThrow(exception);
             }
             finally
             {

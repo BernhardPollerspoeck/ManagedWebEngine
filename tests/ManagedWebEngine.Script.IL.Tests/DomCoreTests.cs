@@ -224,7 +224,7 @@ public sealed class DomCoreTests
         // accessor's function called with call(), and its errors, are the same as before.
         Assert.Equal(
             "DIV|DIV|function get nodeName() { [native code] }|0|a|b|TypeError:Illegal invocation|TypeError:Illegal invocation"
-            + "|NoModificationAllowedError:true|NoModificationAllowedError:true|HierarchyRequestError:true|connected:x-e|after", Run("""
+            + "|NoModificationAllowedError:true|NoModificationAllowedError:true|HierarchyRequestError:true|connected:x-e|after|P|DIV", Run("""
             const div = document.createElement('div');
             const nodeName = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get;
             const id = Object.getOwnPropertyDescriptor(Element.prototype, 'id');
@@ -245,6 +245,11 @@ public sealed class DomCoreTests
             customElements.define('x-e', class extends HTMLElement { connectedCallback() { console.log('connected:' + this.localName); } });
             document.body.append(document.createElement('x-e'));
             console.log('after');
+            // An operation as an accessor's setter gets the value as its argument, an attribute's getter as its getter answers.
+            Object.defineProperty(div, 'kid', { set: Node.prototype.appendChild, get: nodeName, configurable: true });
+            div.kid = document.createElement('p');
+            console.log(div.lastChild.nodeName);
+            console.log(div.kid);
             """));
     }
 }
