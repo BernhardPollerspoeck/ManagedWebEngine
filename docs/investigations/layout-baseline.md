@@ -260,28 +260,30 @@ What the numbers say:
 
 ### Real sites with Script.IL
 
-The same with `--engine il` (took 8 min). Script 0 ms: Script.IL reports no script time yet (see Google below).
+The same with `--engine il` (took 5.5 min), measured again after Script.IL reports its script time (#1613: the realm's
+outermost jobs call `IScriptHost.ScriptRan` as Jint's do; before, every Script.IL task showed script 0 ms).
 
 | Site | Engine | Status | s | Style ms | Layout ms | Restyled elements | Full style recalcs | Long tasks | Longest task ms |
 |---|---|---|---:|---:|---:|---:|---|---:|---|
-| wikipedia | Script.IL | L | 21.8 | 9363 | 5620 | 82069 | Initial 1, StyleSheets 1, Insertion 1, Attribute 1 | 8 | 13193 = script 0, style 4901, layout 2702 |
-| github | Script.IL | T | - | 19365 | 3308 | 6725 | Initial 1 | 4 | 23120 = script 0, style 16413, layout 3132 |
-| microsoft-learn | Script.IL | L | 18.8 | 2455 | 1111 | 1679 | Initial 1, Insertion 1, Attribute 1 | 7 | 6124 = script 0, style 1851, layout 623 |
-| heise | Script.IL | T | - | - | - | - | - | - | - |
-| orf | Script.IL | T | - | 4282 | 2446 | 5989 | Initial 1, StyleSheets 1, Insertion 1, Attribute 1 | 8 | 7609 = script 0, style 1308, layout 1400 |
-| wordpress-news | Script.IL | L | 17.6 | 4438 | 1407 | 4110 | Initial 1, Insertion 1, Attribute 1 | 13 | 7312 = script 0, style 3570, layout 764 |
-| hacker-news | Script.IL | L | 8.2 | 591 | 797 | 782 | Initial 1 | 3 | 4400 = script 0, style 584, layout 716 |
-| reddit | Script.IL | L | 2.6 | 422 | 406 | 22 | Initial 1 | 3 | 1478 = script 0, style 422, layout 401 |
-| timelane | Script.IL | L | 8.4 | 991 | 2462 | 1578 | Initial 1, Attribute 1 | 5 | 3330 = script 0, style 498, layout 922 |
-| proxypass | Script.IL | L | 23.1 | 2570 | 2249 | 2207 | Initial 1, Insertion 1 | 8 | 7565 = script 0, style 884, layout 1985 |
-| nodus | Script.IL | L | 9.9 | 773 | 979 | 1116 | Initial 9, Viewport 4, StyleSheets 2, Insertion 2 | 29 | 2309 = script 0, style 199, layout 16 |
-| qsp | Script.IL | L | 5.0 | 851 | 1026 | 772 | Initial 1, Attribute 1 | 5 | 3463 = script 0, style 850, layout 593 |
-| vandle | Script.IL | L | 15.3 | 1078 | 4255 | 884 | Initial 1 | 9 | 6867 = script 0, style 892, layout 1801 |
-| anvil | Script.IL | L | 5.9 | 394 | 758 | 416 | Initial 1 | 7 | 3816 = script 0, style 360, layout 647 |
+| wikipedia | Script.IL | L | 20.5 | 8852 | 5618 | 82069 | Initial 1, StyleSheets 1, Insertion 1, Attribute 1 | 11 | 12494 = script 35, style 4509, layout 2537 |
+| github | Script.IL | T | - | 6669 | 2142 | 6771 | Initial 1, StyleSheets 1 | 9 | 8472 = script 27, style 5221, layout 1744 |
+| microsoft-learn | Script.IL | L | 9.3 | 1292 | 541 | 1679 | Initial 1, Insertion 1, Attribute 1 | 10 | 3332 = script 70, style 953, layout 356 |
+| heise | Script.IL | L | 21.9 | 9533 | 2647 | 31700 | Initial 2, Insertion 2, StyleSheets 1 | 17 | 7049 = script 130, style 4330, layout 955 |
+| orf | Script.IL | L | 20.0 | 6176 | 1124 | 9388 | Initial 2, StyleSheets 2, Insertion 2, Attribute 1 | 21 | 4177 = script 3902, style 0, layout 0 |
+| wordpress-news | Script.IL | L | 12.3 | 4160 | 1060 | 4110 | Initial 1, Insertion 1, Attribute 1 | 13 | 4486 = script 1324, style 2054, layout 523 |
+| hacker-news | Script.IL | L | 3.2 | 252 | 373 | 782 | Initial 1 | 3 | 1777 = script 27, style 250, layout 355 |
+| reddit | Script.IL | L | 1.4 | 144 | 226 | 22 | Initial 1 | 2 | 838 = script 51, style 0, layout 0 |
+| timelane | Script.IL | L | 5.5 | 868 | 1272 | 1578 | Initial 1, Attribute 1 | 7 | 2446 = script 64, style 432, layout 589 |
+| proxypass | Script.IL | L | 5.8 | 1070 | 617 | 2614 | Initial 1, Insertion 1 | 12 | 2378 = script 38, style 328, layout 535 |
+| nodus | Script.IL | L | 7.8 | 609 | 887 | 1116 | Initial 9, Viewport 4, StyleSheets 2, Insertion 2 | 19 | 1964 = script 32, style 282, layout 430 |
+| qsp | Script.IL | L | 3.7 | 573 | 795 | 772 | Initial 1, Attribute 1 | 3 | 2487 = script 65, style 572, layout 489 |
+| vandle | Script.IL | L | 5.5 | 561 | 1234 | 884 | Initial 1 | 16 | 2918 = script 27, style 502, layout 729 |
+| anvil | Script.IL | L | 4.0 | 327 | 575 | 416 | Initial 1 | 8 | 2732 = script 36, style 298, layout 493 |
 
-Script.IL timed out on github, heise and orf (Jint on github only); on github its first style took 16.4 s of a 23.1 s task.
-The restyled elements and full recalculations are the same as with Jint on most sites: they come from the pages' markup and
-sheets, not from the script engine.
+Script.IL timed out on github only, as Jint. The restyled elements and full recalculations are the same as with Jint on most
+sites: they come from the pages' markup and sheets, not from the script engine (heise restyles more with Script.IL, 31700
+against 18465, with one more Initial and Insertion: its scripts get further). orf's longest task is script (3.9 s), as Jint's
+second longest (5.0 s).
 
 ### Google sign-in, both identities and both engines
 
@@ -292,14 +294,13 @@ and once with `--engine il`: the own identity (lite flow) and the Firefox mask (
 |---|---|---|---:|---:|---:|---:|---|---:|---|
 | google-signin | Jint | L | 6.8 | 357 | 424 | 520 | Initial 4, Insertion 2 | 7 | 3618 = script 220, style 305, layout 330 |
 | google-signin | Jint, Firefox mask | L | 20.8 | 3155 | 4678 | 9996 | Attribute 2, Initial 1, StyleSheets 1 | 24 | 7104 = script 7098, style 808, layout 934 |
-| google-signin | Script.IL | L | 17.4 | 355 | 291 | 350 | Initial 3, Insertion 1 | 3 | 3406 = script 0, style 354, layout 250 |
-| google-signin | Script.IL, Firefox mask | L | 10.7 | 1177 | 1165 | 1219 | Initial 1, Attribute 1 | 3 | 4440 = script 0, style 1174, layout 606 |
+| google-signin | Script.IL | L | 8.0 | 361 | 309 | 350 | Initial 3, Insertion 1 | 6 | 3194 = script 3194, style 0, layout 0 |
+| google-signin | Script.IL, Firefox mask | L | 10.2 | 1094 | 1196 | 1219 | Initial 1, Attribute 1 | 5 | 4318 = script 1083, style 1091, layout 634 |
 
 With the Firefox mask Jint spends 7.1 s of its longest task in script (style 0.8 s and layout 0.9 s of it forced by the
-script), 10000 restyled elements and two full recalculations for an attribute of the root or body. Script.IL reports no
-script time at all (script 0 ms in every task, and the page's `ScriptMs` is 0): the own engine does not call
-`IScriptHost.ScriptRan` yet, which the counters take the script time from (Jint's `JintRealm.Entered`/`Left`). Its tasks'
-script part is therefore in "other"; a finding for the epic, not fixed here.
+script), 10000 restyled elements and two full recalculations for an attribute of the root or body. Script.IL's rows are of the
+second measurement, with its script time: its longest task of the own identity is script only (3.2 s), with the mask script,
+style and layout about a third each (1.1, 1.1 and 0.6 s of 4.3 s).
 
 ### Speedometer
 
@@ -358,19 +359,51 @@ again (`StyleSheets`, `Insertion`), and about 100 MB are allocated per update on
 
 `StyleGcBenchmarks` styles the page of `DomChangeBenchmarks` (2000 list items, 200 paragraphs) after a switched class, once on a
 document that was never laid out and once on one that was (its nodes hold the box tree and the layout caches of #1478 and
-#1479, 22 MB more heap after the last collection: 58 against 36 MB). The style update alone takes the same time and allocates
-the same in both (20.3 against 19.1 ms, 27.8 MB each, 1500 against 1667 gen0 collections per 1000 updates). The garbage
-collections the benchmark logs ("Style GC" lines in `summary.md`) include BenchmarkDotNet's own forced collections between
-iterations, so their pause per update (26 against 27 ms) is no measure of the style phase; the counts of gen0 collections per
-update are (87 in 33 updates against 129 in 53, the same rate).
+#1479, 22 MB more heap after the last collection: 58 against 36 MB). Measured alone, the style update takes the same time and
+allocates the same in both (20.3 against 19.1 ms, 27.8 MB each): the cascade itself does not get slower.
 
-So the style engine does not get slower on a laid-out document, and a larger heap alone does not make its collections more
-expensive: the 50 ms are not in the cascade. They are narrowed down to what the page's pipeline counts as its style phase
-around `UpdateStyles` (`RenderingPipeline.LayOut` measures from before `beforeStyle`, the style sheets' update, and the
-animations' restore to after the animation timeline's update) or to the collections that the layout's allocations start and
-that fall into the next style phase. The next step is a trace of the sample page with the runtime's GC events
-(`dotnet-trace collect --providers Microsoft-Windows-DotNETRuntime:0x1:4` around the headless render, or an `EventListener`
-on the GC keyword), which this session did not get to.
+The trace with the runtime's GC events shows where the time goes when layout runs between the style updates, as in the
+engine. `dotnet run --project tests/ManagedWebEngine.Benchmarks -c Release -- --style-gc-trace` switches the class 60 times
+(after 10 warm-up switches) and listens to the GC events of its own process (an `EventListener` on the GC keyword of
+`Microsoft-Windows-DotNETRuntime`: `GCStart` with its generation, the threads' suspension and restart); each collection and
+its pause is assigned to the phase it falls in. Three runs:
+
+| Run | Style ms per switch | Layout ms per switch | GCs in style (gen0/1/2) | GC pause in style, ms per switch | GCs in layout (gen0/1/2) | GC pause in layout, ms per switch | Heap after, MB |
+|---|---:|---:|---|---:|---|---:|---:|
+| styled only | 15.5 | 0.0 | 103/0/0 | 0.50 | 0/0/0 | 0.00 | 12 |
+| styled and laid out | 22.1 | 8.2 | 99/4/0 | 5.63 | 4/0/0 | 0.21 | 38 |
+| styled only | 15.8 | 0.0 | 103/0/0 | 0.52 | 0/0/0 | 0.00 | 12 |
+| styled and laid out | 21.8 | 8.4 | 99/4/0 | 5.79 | 4/0/0 | 0.22 | 38 |
+| styled only | 16.8 | 0.0 | 103/0/0 | 0.55 | 0/0/0 | 0.00 | 12 |
+| styled and laid out | 21.0 | 8.3 | 97/5/0 | 5.68 | 6/0/0 | 0.31 | 37 |
+
+**Cause:** with a laid-out document the style phase takes 4 to 7 ms more per switch, and 5.1 to 5.3 ms of it are GC pause in
+the style phase: gen1 collections (4 to 5 in 60 switches, none without layout) at about 75 ms each, against 0.5 ms of gen0
+pause per switch without layout. The style update allocates most (28 MB per switch, about 1.7 gen0 collections), so the
+collections that the layout's allocations bring due fall into the next style phase, and a gen1 collection has to mark the live
+box tree and layout caches (26 MB more heap). The style phase pays for the layout's heap, not for its own work; that is why
+server GC and a larger gen0 budget did not change it, and why the difference on the sample page (about 50 ms per switched
+class, one gen1 collection in most of its style phases) is a multiple of the per-switch figure here. What helps is allocating
+less in the style update (28 MB for 2000 restyled elements) and keeping the layout's long-lived data small; both are work of
+the epic's other tickets.
+
+### What the counting costs
+
+The ticket's open point: the counters are on without an option if they cost at most 2 %. `DomChangeBenchmarks` on `main`
+at `09ea03281` (a worktree of origin/main, the base of the branch) and on the branch, twice each in turn, short job:
+
+| Change | main, run 1 | main, run 2 | branch, run 1 | branch, run 2 | allocated |
+|---|---:|---:|---:|---:|---:|
+| Typing | 4.7 ms | 3.3 ms | 4.5 ms | 3.9 ms | 0.5 MB |
+| ListInsert | 135.5 ms | 139.3 ms | 163.2 ms | 140.5 ms | 163 MB |
+| ClassToggle | 104.6 ms | 155.9 ms | 154.6 ms | 153.3 ms | 29.5 MB |
+
+The runs of one side spread by up to 50 % on the busy host, far more than 2 %; the branch is within the spread of `main` in
+every case, and the allocations are the same (ClassToggle 30249.63 KB in all four runs; the other two differ only in one run on
+`main`): the counting allocates nothing. What the counting adds is fixed
+and small against a style update: per update a few additions and the struct `StyleUpdateStats`, per subtree mark of a node two
+type checks, per long task one entry in a priority queue of 20. So the counters stay on without an option; a machine without
+other load can measure the 2 % with the same commands.
 
 ## Measure again
 
@@ -387,6 +420,7 @@ The numbers of #1613 per engine: the real sites and Google with `--engine il` on
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/rs-il --layout-metrics --engine il
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-il --firefox-mask --settle-seconds 8 --layout-metrics --engine il
 tests/run-benchmarks.sh artifacts/benchmarks-1613 --filter '*DesignToken*' '*RealmBenchmarks*' '*HtmlFragment*' '*StyleGc*'
+dotnet run --project tests/ManagedWebEngine.Benchmarks -c Release -- --style-gc-trace
 ```
 
 Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`
