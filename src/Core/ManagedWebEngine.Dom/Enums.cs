@@ -51,6 +51,19 @@ public enum NodeFlags : ushort
 
     /// <summary>Some flat-tree descendant has <see cref="SelfLayoutDirty"/>: the boxes of this node are built again, its clean children's are kept.</summary>
     ChildLayoutDirty = 1 << 6,
+
+    /// <summary>
+    /// A class, the id or another attribute of this element changed (#1615), recorded in <see cref="Element.ChangedClasses"/>,
+    /// <see cref="Element.ChangedIds"/> and <see cref="Element.ChangedAttributes"/>; the style engine decides what to recompute
+    /// (the element, its subtree, its siblings), as only it knows which selectors use them.
+    /// </summary>
+    AttributeStyleDirty = 1 << 7,
+
+    /// <summary>
+    /// A child of this node was inserted or removed (#1615); the inserted node carries <see cref="SubtreeStyleDirty"/> itself.
+    /// The style engine restyles the other children only for structural or sibling selectors, the node itself for :empty.
+    /// </summary>
+    ChildListStyleDirty = 1 << 8,
 }
 
 /// <summary>The dynamic state of an element that the dynamic pseudo-classes match (:hover, :active, :focus, ...); set by Core from input.</summary>

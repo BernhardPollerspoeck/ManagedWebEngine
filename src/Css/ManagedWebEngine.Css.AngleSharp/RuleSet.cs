@@ -14,6 +14,16 @@ internal sealed class RuleSet
     private readonly Dictionary<string, List<MatchedRule>> _byTag = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<MatchedRule> _universal = [];
 
+    // The invalidation sets (#1615): what a change of a class, an id or an attribute name restyles, from the positions where
+    // the selectors use it. Case-insensitive, so quirks mode's class and id matching is covered too.
+    private readonly Dictionary<string, Invalidation> _classInvalidation = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Invalidation> _idInvalidation = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Invalidation> _attributeInvalidation = new(StringComparer.OrdinalIgnoreCase);
+
+    // What a change of any other attribute restyles beyond the element and its subtree: pseudo-classes such as :checked,
+    // :disabled or :link depend on attributes no set names.
+    private Invalidation _anyAttributeInvalidation;
+
     // A shadow tree's rules for its host (rightmost compound with :host or :host-context) and its ::slotted() rules: matched
     // only against the host and the slotted elements, never through the buckets.
     private readonly List<MatchedRule> _hostRules = [];
@@ -70,6 +80,111 @@ internal sealed class RuleSet
     /// element, which of them it matched, and re-checks them only on elements whose descendants (or siblings) changed.
     /// </summary>
     public List<HasCompound> HasCompounds { get; } = [];
+
+    /// <summary>
+    /// Some selector has a sibling combinator (+, ~) or a structural pseudo-class (:nth-*, :first/last/only-*) outside :has():
+    /// an inserted or removed child can restyle the other children of its parent (#1615).
+    /// </summary>
+    public bool HasStructuralRules => _structuralAnyTag || _structuralTags.Count > 0;
+
+    // The tags of the compounds with a structural pseudo-class or right of a sibling combinator; any tag for a compound
+    // without a type selector or inside a selector argument.
+    private readonly HashSet<string> _structuralTags = new(StringComparer.OrdinalIgnoreCase);
+    private bool _structuralAnyTag;
+
+    /// <summary>
+    /// True if an inserted or removed child of <paramref name="parent"/> restyles all its children (#1615): some structural
+    /// compound can match one of them (details &gt; summary:first-of-type of the user-agent sheet only where a summary is).
+    /// </summary>
+    public bool IsStructuralFor(Node parent)
+    {
+        if (_structuralAnyTag)
+        {
+            return true;
+        }
+
+        if (_structuralTags.Count == 0)
+        {
+            return false;
+        }
+
+        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element && _structuralTags.Contains(element.LocalName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void NoteStructural(CompoundSelector? compound)
+    {
+        if (compound is not null)
+        {
+            foreach (var simple in compound.Simple)
+            {
+                if (simple is TypeSelector { LocalName: not "*" } type)
+                {
+                    _structuralTags.Add(type.LocalName);
+                    return;
+                }
+            }
+        }
+
+        _structuralAnyTag = true;
+    }
+
+    /// <summary>Some selector has a sibling combinator (+, ~) outside :has(): a restyled element restyles its following siblings.</summary>
+    public bool HasSiblingCombinators { get; private set; }
+
+    /// <summary>Some selector has :empty: an inserted or removed child restyles its parent with its subtree and following siblings.</summary>
+    public bool HasEmpty { get; private set; }
+
+    /// <summary>
+    /// What the recorded class, id and attribute changes of <paramref name="element"/> restyle by the selectors of this set
+    /// (#1615): a class or id no selector uses restyles nothing; the style attribute restyles the element; any other attribute
+    /// restyles the element with its subtree (presentational hints, :lang(), :dir() and :disabled look at ancestors).
+    /// </summary>
+    public Invalidation InvalidationFor(Element element)
+    {
+        var result = Invalidation.None;
+        if (element.ChangedClasses is { } classes)
+        {
+            for (var i = 0; i < classes.Count; i++)
+            {
+                result |= _classInvalidation.GetValueOrDefault(classes[i]);
+            }
+        }
+
+        if (element.ChangedIds is { } ids)
+        {
+            for (var i = 0; i < ids.Count; i++)
+            {
+                result |= _idInvalidation.GetValueOrDefault(ids[i]);
+            }
+        }
+
+        if (element.ChangedAttributes is { } names)
+        {
+            for (var i = 0; i < names.Count; i++)
+            {
+                var name = names[i];
+                result |= _attributeInvalidation.GetValueOrDefault(name);
+                if (name == "style")
+                {
+                    result |= Invalidation.Self;
+                }
+                else if (name is not ("class" or "id"))
+                {
+                    result |= Invalidation.Self | Invalidation.Subtree | _anyAttributeInvalidation;
+                }
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>Some :has() argument looks at following siblings: a change re-checks the siblings of the changed element too.</summary>
     public bool HasLooksAtSiblings { get; private set; }
@@ -230,6 +345,7 @@ internal sealed class RuleSet
     {
         NoteStates(rule.Selector);
         NoteHas(rule.Selector, nested: false);
+        NoteInvalidation(rule.Selector, null);
         var rightmost = rule.Selector.Compounds[^1].Simple;
         if (rule.Selector.Part is { } part)
         {
@@ -323,6 +439,109 @@ internal sealed class RuleSet
             }
         }
     }
+
+    // The invalidation sets (#1615), as NoteStates for the states: a class, id or attribute in the subject compound restyles
+    // the element, left of a child or descendant combinator its subtree, left of a sibling combinator its following siblings;
+    // the subject of a selector argument counts as the compound it sits in, its other compounds for every position. The
+    // argument of :nth-child(An+B of S) counts for all children of the parent; :has() arguments are the :has() check's work.
+    private void NoteInvalidation(ComplexSelector selector, Invalidation? outer)
+    {
+        var last = selector.Compounds.Count - 1;
+        for (var c = 0; c < last; c++)
+        {
+            if (selector.Combinators[c] is Combinator.NextSibling or Combinator.SubsequentSibling)
+            {
+                HasSiblingCombinators = true;
+                NoteStructural(outer is null ? selector.Compounds[c + 1] : null);
+            }
+        }
+
+        for (var i = 0; i <= last; i++)
+        {
+            Invalidation position;
+            if (outer is { } around)
+            {
+                position = i == last ? around : around | Invalidation.Self | Invalidation.Subtree | Invalidation.Siblings;
+            }
+            else
+            {
+                position = i == last ? Invalidation.Self : Invalidation.None;
+                for (var c = i; c < last; c++)
+                {
+                    position |= selector.Combinators[c] is Combinator.Child or Combinator.Descendant ? Invalidation.Subtree : Invalidation.Siblings;
+                }
+            }
+
+            NoteInvalidation(selector.Compounds[i], position, outer is null);
+        }
+    }
+
+    private void NoteInvalidation(CompoundSelector compound, Invalidation position, bool topLevel)
+    {
+        var simples = compound.Simple;
+        for (var s = 0; s < simples.Count; s++)
+        {
+            switch (simples[s])
+            {
+                case IdSelector id:
+                    Note(_idInvalidation, id.Id, position);
+                    break;
+                case ClassSelector @class:
+                    Note(_classInvalidation, @class.ClassName, position);
+                    break;
+                case AttributeSelector attribute:
+                    Note(_attributeInvalidation, attribute.LocalName, position);
+                    break;
+                case PseudoClassSelector pseudo:
+                    NoteInvalidation(pseudo, position, topLevel ? compound : null);
+                    break;
+            }
+        }
+    }
+
+    private void NoteInvalidation(PseudoClassSelector pseudo, Invalidation position, CompoundSelector? compound)
+    {
+        switch (pseudo.Kind)
+        {
+            case PseudoClass.FirstChild or PseudoClass.LastChild or PseudoClass.OnlyChild or PseudoClass.FirstOfType
+                or PseudoClass.LastOfType or PseudoClass.OnlyOfType or PseudoClass.NthChild or PseudoClass.NthLastChild
+                or PseudoClass.NthOfType or PseudoClass.NthLastOfType:
+                NoteStructural(compound);
+                NoteArgument(pseudo, position | Invalidation.AllSiblings);
+                break;
+            case PseudoClass.Empty:
+                HasEmpty = true;
+                break;
+            case PseudoClass.Not or PseudoClass.Is or PseudoClass.Where:
+                NoteArgument(pseudo, position);
+                break;
+            // :has() is re-checked on the ancestors and siblings of a change; a shadow host and the documents with shadow trees
+            // restyle conservatively (:host(), :host-context()); the states are NoteStates' part.
+            case PseudoClass.Has or PseudoClass.Host or PseudoClass.HostContext or PseudoClass.Root or PseudoClass.Hover
+                or PseudoClass.Active or PseudoClass.Focus or PseudoClass.FocusVisible or PseudoClass.FocusWithin
+                or PseudoClass.Target or PseudoClass.Modal or PseudoClass.PopoverOpen or PseudoClass.Fullscreen
+                or PseudoClass.Autofill or PseudoClass.Defined or PseudoClass.State:
+                break;
+            default:
+                _anyAttributeInvalidation |= position;
+                NoteArgument(pseudo, position);
+                break;
+        }
+    }
+
+    private void NoteArgument(PseudoClassSelector pseudo, Invalidation position)
+    {
+        if (pseudo.Argument is { } argument)
+        {
+            for (var a = 0; a < argument.Selectors.Count; a++)
+            {
+                NoteInvalidation(argument.Selectors[a], position);
+            }
+        }
+    }
+
+    private static void Note(Dictionary<string, Invalidation> map, string key, Invalidation position) =>
+        map[key] = map.GetValueOrDefault(key) | position;
 
     // Collects the compounds with a :has() and where their result matters: in the subject compound for the element itself,
     // left of a child or descendant combinator for its subtree, left of a sibling combinator for its following siblings. A
@@ -442,6 +661,13 @@ internal sealed class RuleSet
         return list;
     }
 }
+
+/// <summary>
+/// What a change of a class, an id or an attribute restyles (#1615): the element, its subtree, its following siblings (with
+/// their subtrees), all children of its parent (with their subtrees).
+/// </summary>
+[Flags]
+internal enum Invalidation : byte { None = 0, Self = 1, Subtree = 2, Siblings = 4, AllSiblings = 8 }
 
 /// <summary>Where the result of a :has() matters: the element itself, its subtree, its following siblings.</summary>
 [Flags]

@@ -1,0 +1,284 @@
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Css.AngleSharp.Tests;
+
+/// <summary>
+/// The fine invalidation of DOM changes (#1615): after each kind of change (class, id, attribute, style attribute, insert,
+/// remove) the incremental style update gives the same styles as a full recomputation, and it restyles only what the rules
+/// need.
+/// </summary>
+public sealed class DomChangeInvalidationTests
+{
+    private static readonly Url PageUrl = Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException();
+
+    public static TheoryData<string> Rules =>
+    [
+        ".a { color: rgb(0, 128, 0) } .a span { color: rgb(0, 0, 255) } .list > .a { font-size: 20px }",
+        "#x { color: rgb(0, 128, 0) } #x + p { color: rgb(0, 0, 255) } #x ~ p span { color: rgb(255, 0, 0) } #list #x span { font-size: 30px }",
+        "[data-x] { color: rgb(0, 128, 0) } [data-x] + p { color: rgb(0, 0, 255) } [data-x] span { font-size: 25px } [class~=a] { font-size: 12px }",
+        ".a + p { color: rgb(0, 128, 0) } .a ~ p span { color: rgb(0, 0, 255) } :is(.a + p) span { font-size: 22px }",
+        "p:nth-child(2n) { color: rgb(0, 128, 0) } p:nth-child(odd of .a) { color: rgb(0, 0, 255) } p:nth-last-child(1 of .a) span { font-size: 18px }",
+        "p:first-child { color: rgb(0, 128, 0) } p:last-child { color: rgb(0, 0, 255) } p:only-child { color: rgb(255, 0, 0) } p:first-of-type span { font-size: 21px }",
+        "div:empty { color: rgb(0, 128, 0) } div:empty + div { color: rgb(0, 0, 255) } :not(:empty) > span { font-size: 19px }",
+        ".list:has(.a) { color: rgb(0, 128, 0) } p:has(+ .a) { color: rgb(0, 0, 255) } div:has(span.a) p { color: rgb(255, 0, 0) }",
+        "p { color: rgb(255, 0, 0) } :not(.a) > span { color: rgb(0, 128, 0) } .list { font-size: 14px } span { font-size: 1.5em }",
+    ];
+
+    public static TheoryData<string> Changes =>
+    [
+        "add-class", "remove-class", "unused-class", "set-id", "remove-id", "set-attribute", "remove-attribute", "style-attribute",
+        "insert", "remove", "fill-empty", "empty-a-div", "class-on-span",
+    ];
+
+    public static TheoryData<string, string> RulesAndChanges()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var rules in Rules)
+        {
+            foreach (var change in Changes)
+            {
+                data.Add(rules.Data, change.Data);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(RulesAndChanges))]
+    public void A_change_gives_the_styles_of_a_full_recomputation(string css, string change)
+    {
+        var page = Page(out var items, out var boxes);
+        var engine = Styled(page, css);
+
+        // One change of the kind, styled, then a second one of the same element, so stale flags would show too.
+        Change(page, items, boxes, change);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        var incremental = Snapshot(page.Document);
+
+        var full = Styled(page, css);
+        Assert.True(full.RestyledElements > 0);
+        var expected = Snapshot(page.Document);
+
+        Assert.Equal(expected.Count, incremental.Count);
+        foreach (var (element, style) in expected)
+        {
+            Assert.True(Equals(style, incremental[element]),
+                $"<{element.LocalName} class=\"{element.GetAttribute("class")}\" id=\"{element.Id}\"> differs after {change}");
+        }
+    }
+
+    [Fact]
+    public void A_class_no_rule_uses_restyles_nothing_and_a_used_one_only_the_element()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "p { color: rgb(255, 0, 0) } .a { color: rgb(0, 128, 0) } .list { font-size: 14px }");
+
+        items[2].SetAttribute("class", "unused");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(0, engine.RestyledElements);
+
+        items[2].SetAttribute("class", "unused a");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        // The item, and its span, which inherits the new colour.
+        Assert.Equal(2, engine.RestyledElements);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(items[2]).Color);
+    }
+
+    [Fact]
+    public void An_id_in_an_ancestor_position_restyles_the_subtree_but_not_the_siblings()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "#x span { color: rgb(0, 128, 0) }");
+
+        items[2].SetAttribute("id", "x");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        // The item and its span.
+        Assert.Equal(2, engine.RestyledElements);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of((Element)items[2].FirstChild!).Color);
+    }
+
+    [Fact]
+    public void A_class_left_of_a_sibling_combinator_restyles_the_following_siblings()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, ".a + p { color: rgb(0, 128, 0) }");
+
+        items[2].SetAttribute("class", "a");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        // The item itself is not the subject of any rule; the three following items, and their spans, which inherit the colour.
+        Assert.Equal(6, engine.RestyledElements);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(items[3]).Color);
+    }
+
+    [Fact]
+    public void The_style_attribute_restyles_the_element_and_passes_inherited_values_to_its_children()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "p { color: rgb(255, 0, 0) }");
+
+        items[2].SetAttribute("style", "color: rgb(0, 0, 255)");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        // The item; its span inherits the new colour.
+        Assert.Equal(2, engine.RestyledElements);
+        Assert.Equal(new Color(0, 0, 255, 255), StyledDocument.Of((Element)items[2].FirstChild!).Color);
+    }
+
+    [Fact]
+    public void Inserting_and_removing_an_item_restyles_only_the_new_item_without_structural_rules()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "li { color: rgb(255, 0, 0) } .a { color: rgb(0, 128, 0) }");
+        var list = items[0].ParentElement!;
+
+        var inserted = page.Document.CreateElement("p");
+        list.InsertBefore(inserted, items[3]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(1, engine.RestyledElements);
+
+        list.RemoveChild(inserted);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(0, engine.RestyledElements);
+    }
+
+    [Fact]
+    public void Inserting_an_item_restyles_its_siblings_with_structural_rules()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "p:nth-child(2n) { color: rgb(0, 128, 0) }");
+        var list = items[0].ParentElement!;
+
+        list.InsertBefore(page.Document.CreateElement("p"), items[3]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        // All seven items with their six spans.
+        Assert.Equal(13, engine.RestyledElements);
+    }
+
+    [Fact]
+    public void A_structural_rule_of_another_tag_leaves_the_siblings_alone()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "li:first-child { color: rgb(0, 128, 0) } p { color: rgb(255, 0, 0) }");
+        var list = items[0].ParentElement!;
+
+        list.InsertBefore(page.Document.CreateElement("p"), items[0]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(1, engine.RestyledElements);
+    }
+
+    // body > div.list#list > six p, each with a span (the first with class a); two divs, one empty, one with a span.
+    private static StyledDocument Page(out Element[] items, out Element[] boxes)
+    {
+        var page = new StyledDocument();
+        var list = page.Add("div", ("class", "list"), ("id", "list"));
+        items = new Element[6];
+        for (var i = 0; i < items.Length; i++)
+        {
+            items[i] = i == 0 ? page.Add(list, "p", ("class", "a")) : page.Add(list, "p");
+            page.Add(items[i], "span");
+        }
+
+        var empty = page.Add("div");
+        var full = page.Add("div");
+        page.Add(full, "span");
+        page.Add("div");
+        boxes = [empty, full];
+        return page;
+    }
+
+    private static void Change(StyledDocument page, Element[] items, Element[] boxes, string change)
+    {
+        switch (change)
+        {
+            case "add-class":
+                items[2].SetAttribute("class", "a");
+                break;
+            case "remove-class":
+                items[0].SetAttribute("class", "");
+                break;
+            case "unused-class":
+                items[2].SetAttribute("class", "unused");
+                break;
+            case "set-id":
+                items[2].SetAttribute("id", "x");
+                break;
+            case "remove-id":
+                items[0].SetAttribute("id", "x");
+                items[0].RemoveAttribute("id");
+                items[3].SetAttribute("id", "x");
+                break;
+            case "set-attribute":
+                items[2].SetAttribute("data-x", "1");
+                break;
+            case "remove-attribute":
+                items[0].SetAttribute("data-x", "1");
+                items[0].RemoveAttribute("data-x");
+                break;
+            case "style-attribute":
+                items[2].SetAttribute("style", "font-size: 40px; color: rgb(1, 2, 3)");
+                break;
+            case "insert":
+                items[0].ParentNode!.InsertBefore(page.Document.CreateElement("p"), items[3]);
+                break;
+            case "remove":
+                items[0].ParentNode!.RemoveChild(items[0]);
+                break;
+            case "fill-empty":
+                page.Add(boxes[0], "span");
+                break;
+            case "empty-a-div":
+                boxes[1].RemoveChild(boxes[1].FirstChild!);
+                break;
+            case "class-on-span":
+                ((Element)items[4].FirstChild!).SetAttribute("class", "a");
+                break;
+        }
+    }
+
+    private static AngleSharpStyleEngine Styled(StyledDocument page, string css)
+    {
+        var parser = new AngleSharpCssParser();
+        var engine = new AngleSharpStyleEngine(parser);
+        engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet(css, new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        return engine;
+    }
+
+    private static Dictionary<Element, ComputedStyle> Snapshot(Document document)
+    {
+        var result = new Dictionary<Element, ComputedStyle>();
+        for (Node? node = document.DocumentElement; node is not null; node = Next(node, document))
+        {
+            if (node is Element element && element.IsConnected)
+            {
+                result[element] = StyledDocument.Of(element);
+            }
+        }
+
+        return result;
+    }
+
+    private static Node? Next(Node node, Node root)
+    {
+        if (node.FirstChild is { } child)
+        {
+            return child;
+        }
+
+        for (var current = node; current != root; current = current.ParentNode!)
+        {
+            if (current.NextSibling is { } next)
+            {
+                return next;
+            }
+        }
+
+        return null;
+    }
+}

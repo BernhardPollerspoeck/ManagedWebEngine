@@ -306,6 +306,69 @@ public class Element : Node
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
 
+    // More recorded class, id and attribute changes than this restyle the element, its subtree and its parent's subtree.
+    private const int MaxRecordedChanges = 32;
+
+    /// <summary>
+    /// The class names that were added or removed since the style engine last looked (#1615; a name added and removed again
+    /// stays in); null for none. Set with <see cref="NodeFlags.AttributeStyleDirty"/>.
+    /// </summary>
+    public List<string>? ChangedClasses { get; private set; }
+
+    /// <summary>The old and the new id since the style engine last looked (#1615); null for none.</summary>
+    public List<string>? ChangedIds { get; private set; }
+
+    /// <summary>The local names of the other attributes (style included) that changed since the style engine last looked (#1615); null for none.</summary>
+    public List<string>? ChangedAttributes { get; private set; }
+
+    /// <summary>Called by the style engine after it handled the class, id and attribute changes.</summary>
+    public void ClearChangedAttributes()
+    {
+        ChangedClasses = null;
+        ChangedIds = null;
+        ChangedAttributes = null;
+    }
+
+    private int ChangeCount => (ChangedClasses?.Count ?? 0) + (ChangedIds?.Count ?? 0) + (ChangedAttributes?.Count ?? 0);
+
+    // The classes in one of the lists but not in the other.
+    private void RecordChangedClasses(ClassList old, ClassList current)
+    {
+        for (var i = 0; i < old.Count; i++)
+        {
+            if (!current.Contains(old[i]))
+            {
+                Record(ChangedClasses ??= [], old[i]);
+            }
+        }
+
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (!old.Contains(current[i]))
+            {
+                Record(ChangedClasses ??= [], current[i]);
+            }
+        }
+    }
+
+    private void RecordChangedId(string? id)
+    {
+        if (id is not null)
+        {
+            Record(ChangedIds ??= [], id);
+        }
+    }
+
+    private void RecordChangedAttribute(string name) => Record(ChangedAttributes ??= [], name);
+
+    private static void Record(List<string> list, string name)
+    {
+        if (!list.Contains(name))
+        {
+            list.Add(name);
+        }
+    }
+
     /// <summary>
     /// The 1-based line of the element's start tag in the document's source, set by the HTML parser for the inspector (the
     /// line of a style element's rules); 0 if unknown (created by script, from a fragment).
@@ -467,20 +530,38 @@ public class Element : Node
     private void AttributeChanged(Attribute attribute, string? oldValue, string? newValue)
     {
         var affectsSubtree = false;
+        var recorded = false;
         if (attribute.NamespaceUri is null)
         {
             switch (attribute.LocalName)
             {
                 case AttributeNames.Id:
+                    var oldId = Id;
                     UpdateId(newValue);
-                    affectsSubtree = true;
+                    if (oldId != Id)
+                    {
+                        RecordChangedId(oldId);
+                        RecordChangedId(Id);
+                    }
+
+                    if (oldValue != newValue)
+                    {
+                        RecordChangedAttribute(AttributeNames.Id);
+                    }
+
+                    recorded = true;
                     break;
                 case AttributeNames.Class:
+                    var oldClasses = _classList;
                     _classList = ClassList.Parse(newValue);
-                    affectsSubtree = true;
-                    break;
-                case AttributeNames.Style:
-                    affectsSubtree = true;
+                    RecordChangedClasses(oldClasses, _classList);
+                    // Attribute selectors on class see the whole value, its order and spaces included.
+                    if (oldValue != newValue)
+                    {
+                        RecordChangedAttribute(AttributeNames.Class);
+                    }
+
+                    recorded = true;
                     break;
                 // A host's exportparts forwards the parts of its shadow tree to its own tree's ::part() rules (#1306).
                 case "exportparts":
@@ -512,7 +593,26 @@ public class Element : Node
         }
         else
         {
-            MarkStyleDirty();
+            if (!recorded)
+            {
+                RecordChangedAttribute(attribute.LocalName);
+            }
+
+            if (ChangeCount > MaxRecordedChanges)
+            {
+                // Too many changes since the last style update (an element out of the document, changed in a loop): the
+                // element is restyled as a whole, with its subtree and its siblings.
+                ClearChangedAttributes();
+                MarkSubtreeStyleDirty();
+                if (ParentNode is { } parent)
+                {
+                    parent.MarkSubtreeStyleDirty();
+                }
+            }
+            else
+            {
+                MarkAttributeStyleDirty();
+            }
         }
 
         MarkSelfLayoutDirty();
