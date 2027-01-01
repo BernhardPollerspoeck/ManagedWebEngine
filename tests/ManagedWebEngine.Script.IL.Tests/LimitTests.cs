@@ -19,6 +19,8 @@ public sealed class LimitTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var result = realm.Evaluate(new ScriptSource("for (;;) { try { } finally { } }", "loop.js"));
         Assert.Equal(ScriptErrorKind.Limit, result.Error?.Kind);
+        // Jint's text (#1640): the WPT runner recognises a page stopped at the limit by it.
+        Assert.Equal("The script ran longer than the time limit and was stopped.", result.Error?.Message);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
         // A catch in the script cannot swallow the limit.
         Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("try { while (true) {} } catch (e) {}", "catch.js")).Error?.Kind);

@@ -481,7 +481,7 @@ internal sealed partial class Realm
 
                 if (timeout == remaining)
                 {
-                    throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
+                    throw new ScriptLimitException("The script ran longer than the time limit and was stopped.");
                 }
 
                 slice = slice < TimeSpan.FromDays(1) ? slice * 2 : Regex.InfiniteMatchTimeout;

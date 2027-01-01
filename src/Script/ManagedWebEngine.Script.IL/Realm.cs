@@ -287,7 +287,8 @@ internal sealed partial class Realm : IScriptRealm
     {
         if (Stopwatch.GetTimestamp() > _deadline)
         {
-            throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
+            // Jint's text (#1640), which the page's console shows and the WPT runner recognises.
+            throw new ScriptLimitException("The script ran longer than the time limit and was stopped.");
         }
 
         if (_options.Cancellation.IsCancellationRequested)
