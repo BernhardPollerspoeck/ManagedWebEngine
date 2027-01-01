@@ -238,6 +238,14 @@ public static class FormValidation
         return [.. Descendants(radio.NodeDocument).Where(e => IsRadio(e) && e.GetAttribute("name") == name && FormOwner(e) == owner)];
     }
 
+    /// <summary>
+    /// Whether <paramref name="element"/> is one of the options <see cref="Options"/> lists for <paramref name="select"/>: the
+    /// filter of the live select.options (#1607).
+    /// </summary>
+    public static bool IsListedOption(Element select, Element element) =>
+        element.LocalName == "option"
+        && (element.ParentNode == select || element.ParentNode is Element { LocalName: "optgroup" } group && group.ParentNode == select);
+
     /// <summary>The options of a select in tree order (its option children and those of its optgroup children).</summary>
     public static List<Element> Options(Element select)
     {

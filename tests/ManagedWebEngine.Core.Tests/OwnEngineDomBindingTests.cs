@@ -148,6 +148,53 @@ public sealed class OwnEngineDomBindingTests
         Assert.Equal(["true false false", "2 null 3"], log);
     }
 
+    [Fact]
+    public void SetRangeText_replaces_a_range_of_the_value_and_checks_its_arguments()
+    {
+        // setRangeText of input and textarea (#1607); the own engine has no value or selection attributes of text controls yet,
+        // so the replaced value shows in the rendering only (the WPT reftests of textfieldselection) and here its errors, a call with two
+        // arguments included.
+        var log = Run("""
+            const input = document.createElement('input');
+            input.setAttribute('value', 'Hello');
+            input.setRangeText('abaner', 1, 4);
+            document.createElement('textarea').setRangeText('x', 0, 0, 'select');
+            log('replaced');
+            try { input.setRangeText('z', 3, 1); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 0, 1, 'sideways'); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 1); } catch (e) { log(e.name); }
+            const mail = document.createElement('input');
+            mail.setAttribute('type', 'email');
+            try { mail.setRangeText('z'); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["replaced", "IndexSizeError", "TypeError", "TypeError", "InvalidStateError"], log);
+    }
+
+    [Fact]
+    public void Select_options_lists_the_option_children_and_those_of_its_optgroups_live()
+    {
+        // select.options (#1607): an option in another element of the select is not in the list.
+        var log = Run("""
+            const select = document.createElement('select');
+            const a = document.createElement('option');
+            a.textContent = 'a';
+            select.appendChild(a);
+            const group = document.createElement('optgroup');
+            select.appendChild(group);
+            const b = document.createElement('option');
+            b.textContent = 'b';
+            group.appendChild(b);
+            select.appendChild(document.createElement('div')).appendChild(document.createElement('option'));
+            const options = select.options;
+            log(options.length, options[0].textContent, options[1].textContent, options === select.options);
+            select.appendChild(document.createElement('option'));
+            log(options.length);
+            """);
+
+        Assert.Equal(["2 a b true", "3"], log);
+    }
+
     private static List<string> Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

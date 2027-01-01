@@ -92,6 +92,13 @@ public sealed class PaintPhase : IPaintPhase
             return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
         }
 
+        if (plan.ScrollsAnEllipsis(scrollOffsets))
+        {
+            // A cut line's container is scrolled sideways (#1607): this frame is painted without scroll layers, the next
+            // with them again once it is back at 0.
+            return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
+        }
+
         return plan.Apply(list, new Point(viewportCssPx.X, viewportCssPx.Y), scrollOffsets);
     }
 
@@ -160,7 +167,8 @@ public sealed class PaintPhase : IPaintPhase
     public DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets)
     {
         ArgumentNullException.ThrowIfNull(previous);
-        return ScrollPlan.Of(previous)?.Apply(previous, scroll, scrollOffsets);
+        // A scrolled container with a line cut by text-overflow: ellipsis needs a new paint (#1607): null, as without a plan.
+        return ScrollPlan.Of(previous) is { } plan && !plan.ScrollsAnEllipsis(scrollOffsets) ? plan.Apply(previous, scroll, scrollOffsets) : null;
     }
 
     public DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
@@ -888,7 +896,7 @@ public sealed class PaintPhase : IPaintPhase
                         break;
                     case LineFragment line:
                         var linePosition = Add(parentPosition, line.Offset);
-                        foreach (var item in line.Children)
+                        foreach (var item in VisibleChildren(parent, line))
                         {
                             PaintInline(item, linePosition, decorations);
                         }
@@ -899,6 +907,28 @@ public sealed class PaintPhase : IPaintPhase
                         break;
                 }
             }
+        }
+
+        // A line cut by text-overflow: ellipsis in a scrolled container is cut again at the end of its visible part (CSS
+        // Overflow 4, 4.1; #1607): scrolled to its end, the line shows its whole text. A focused text control shows its whole
+        // line, as in Chrome, so its caret and selection can reach every character. With scroll layers the container is at 0
+        // here; the plan notes it, so a sideways scroll paints again (ScrollPlan.ScrollsAnEllipsis).
+        private IReadOnlyList<Fragment> VisibleChildren(BoxFragment parent, LineFragment line)
+        {
+            if (line is not { Unellipsized: { } full, Ellipsis: { } ellipsis } || !parent.IsScrollContainer || parent.Node is not { } node)
+            {
+                return line.Children;
+            }
+
+            if (node is Element { State: var state } && state.HasFlag(ElementState.Focus)
+                && FormControls.KindOf((Element)node) is FormControlKind.TextField or FormControlKind.TextArea)
+            {
+                return full.Children;
+            }
+
+            plan?.Ellipsis(node);
+            var scrollX = offsets is not null && offsets.TryGetValue(node, out var offset) ? offset.X : 0;
+            return scrollX == 0 ? line.Children : InlineFormattingContext.EllipsizeAt(full, ellipsis, scrollX + line.Size.Width).Children;
         }
 
         private void PaintInline(Fragment fragment, Point parentPosition, Decoration[] decorations)

@@ -890,6 +890,85 @@ public sealed class DomBindingTests
         Assert.Equal("xyz", Assert.IsType<Element>(document.Body!.LastChild).Nonce);
     }
 
+    [Fact]
+    public void SetRangeText_replaces_a_range_of_the_value_and_moves_the_selection()
+    {
+        // setRangeText of input and textarea (#1607): the value and the selection modes, and its errors.
+        var (log, _) = Run("""
+            const input = document.createElement('input');
+            input.value = 'Hello';
+            input.setRangeText('abaner', 1, 4);
+            const area = document.createElement('textarea');
+            area.textContent = 'one two';
+            area.setSelectionRange(4, 7);
+            area.setRangeText('2');
+            area.setRangeText('x', 0, 0, 'select');
+            log(area.selectionStart, area.selectionEnd);
+            area.setRangeText('y', 1, 1, 'end');
+            log(area.selectionStart, area.selectionEnd);
+            try { input.setRangeText('z', 3, 1); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 0, 1, 'sideways'); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 1); } catch (e) { log(e.name); }
+            const mail = document.createElement('input');
+            mail.type = 'email';
+            try { mail.setRangeText('z'); } catch (e) { log(e.name); }
+            log(input.value, area.value);
+            """);
+
+        Assert.Equal(
+        [
+            "0 1",
+            "2 2",
+            "IndexSizeError",
+            "TypeError",
+            "TypeError",
+            "InvalidStateError",
+            "Habanero xyone 2",
+        ], log);
+    }
+
+    [Fact]
+    public void Select_options_lists_the_option_children_and_those_of_its_optgroups_live()
+    {
+        // select.options (#1607): an option in another element of the select is not in the list.
+        var (log, _) = Run("""
+            const select = document.createElement('select');
+            const a = document.createElement('option');
+            a.textContent = 'a';
+            select.appendChild(a);
+            const group = document.createElement('optgroup');
+            select.appendChild(group);
+            const b = document.createElement('option');
+            b.textContent = 'b';
+            group.appendChild(b);
+            select.appendChild(document.createElement('div')).appendChild(document.createElement('option'));
+            const options = select.options;
+            log(options.length, options[0].textContent, options[1].textContent, options === select.options);
+            select.appendChild(document.createElement('option'));
+            log(options.length);
+            """);
+
+        Assert.Equal(["2 a b true", "3"], log);
+    }
+
+    [Fact]
+    public void SetRangeText_on_a_password_the_host_filled_works_on_the_empty_value_scripts_see()
+    {
+        // #1392, #1607: the hidden password is neither extended nor cut; the script's result is its own and readable.
+        var document = new Document(Fakes.Url("https://dom.test/"));
+        var input = document.CreateElement("input");
+        input.SetAttribute("type", "password");
+        var state = input.GetOrCreateFormState(string.Empty);
+        state.SetValue("secret", 6);
+        state.ValueHiddenFromScript = true;
+
+        ManagedWebEngine.Script.Bindings.TextControlOperations.SetRangeText(input, () => string.Empty, 1, "x", null, null, "preserve");
+
+        Assert.Equal("x", state.Value);
+        Assert.False(state.ValueHiddenFromScript);
+        Assert.Equal((0, 0), (state.SelectionStart, state.SelectionEnd));
+    }
+
     private static (List<string> Log, Document Document) Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

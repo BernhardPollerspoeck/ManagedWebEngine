@@ -277,6 +277,26 @@ internal sealed partial class DomBindings
                 }
             }
 
+            if (definition.Name == "HTMLSelectElement")
+            {
+                // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection, as Jint's.
+                members.Add(new AttributeMember("options", self => Wrap(_options.GetValue(This<Element>(self),
+                    select => new HtmlCollectionData(select, childrenOnly: false, element => FormValidation.IsListedOption(select, element))))));
+            }
+
+            if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")
+            {
+                members.Add(new OperationMember("setRangeText", 1, (self, args) => Guard(() =>
+                {
+                    var element = This<Element>(self);
+                    var ranged = args.Length > 2;
+                    TextControlOperations.SetRangeText(element, () => element.GetAttribute("value") ?? string.Empty, args.Length,
+                        WebIdl.DomString(WebIdl.Arg(args, 0)), ranged ? UnsignedLong(args[1]) : null, ranged ? UnsignedLong(args[2]) : null,
+                        args.Length > 3 && args[3] is not Undefined ? WebIdl.DomString(args[3]) : "preserve");
+                    return Undefined.Value;
+                })));
+            }
+
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);
         }
 
