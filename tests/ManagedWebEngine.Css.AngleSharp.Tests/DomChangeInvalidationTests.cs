@@ -178,6 +178,42 @@ public sealed class DomChangeInvalidationTests
     }
 
     [Fact]
+    public void Changing_the_type_of_the_default_button_restyles_the_next_one()
+    {
+        var page = new StyledDocument();
+        var form = page.Add("form");
+        var first = page.Add(form, "button");
+        var second = page.Add(page.Add(form, "div"), "button");
+        const string Css = "button { color: rgb(255, 0, 0) } button:default { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(first).Color);
+
+        first.SetAttribute("type", "button");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(second).Color);
+        AssertSameAsFull(page, engine, Css, "the type of the default button changed");
+    }
+
+    [Fact]
+    public void Enabling_the_first_option_restyles_the_option_checked_by_default()
+    {
+        var page = new StyledDocument();
+        var select = page.Add("select");
+        var first = page.Add(select, "option", ("disabled", ""));
+        var second = page.Add(select, "option");
+        const string Css = "option { color: rgb(255, 0, 0) } option:checked { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(second).Color);
+
+        first.RemoveAttribute("disabled");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(second).Color);
+        AssertSameAsFull(page, engine, Css, "the first option enabled");
+    }
+
+    [Fact]
     public void Inserting_a_sibling_before_a_shadow_host_restyles_its_host_rules()
     {
         var page = new StyledDocument();

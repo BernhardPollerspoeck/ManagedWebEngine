@@ -61,7 +61,8 @@ public enum NodeFlags : ushort
 
     /// <summary>
     /// A child of this node was inserted or removed (#1615); the inserted node carries <see cref="SubtreeStyleDirty"/> itself.
-    /// The style engine restyles the other children only for structural or sibling selectors, the node itself for :empty.
+    /// The style engine restyles the other children only for structural or sibling selectors, the node itself for selectors
+    /// that depend on its children (:empty, :dir(), the validity of a form, :checked of a select's options, ...).
     /// </summary>
     ChildListStyleDirty = 1 << 8,
 }

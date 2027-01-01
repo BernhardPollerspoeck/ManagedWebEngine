@@ -754,10 +754,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             invalidation |= Invalidation.Self | Invalidation.Subtree | (scope.HasSiblingCombinators ? Invalidation.Siblings : Invalidation.None);
         }
 
-        if (scope.HasFormStructural && (flags & NodeFlags.ChildStyleDirty) != 0 && element is { IsHtml: true, LocalName: "select" or "form" }
-            && HasChildListChangeBelow(element))
+        if (scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
+            && element is { IsHtml: true, LocalName: "select" or "form" }
+            && HasFormChangeBelow(element))
         {
-            // :checked, :default and :indeterminate look across the select's options and the form's controls.
+            // :checked, :default and :indeterminate look across the select's options and the form's controls and their
+            // attributes (the first submit button, the first enabled option, the radio group).
             invalidation |= Invalidation.Self | Invalidation.Subtree;
         }
 
@@ -808,17 +810,31 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return (has & HasPositions.Siblings) != 0 || (invalidation & Invalidation.Siblings) != 0;
     }
 
-    // True if a child was inserted into or removed from the node or a descendant: along the ChildStyleDirty path only.
-    private static bool HasChildListChangeBelow(Node node)
+    // True if a child was inserted into or removed from the node or a descendant, or an attribute other than class, id and
+    // style of one of them changed (type, disabled, selected, name, ...): along the ChildStyleDirty path only.
+    private static bool HasFormChangeBelow(Node node)
     {
-        if ((node.Flags & NodeFlags.ChildListStyleDirty) != 0)
+        var flags = node.Flags;
+        if ((flags & NodeFlags.ChildListStyleDirty) != 0)
         {
             return true;
         }
 
+        if ((flags & NodeFlags.AttributeStyleDirty) != 0 && node is Element { ChangedAttributes: { } names })
+        {
+            for (var i = 0; i < names.Count; i++)
+            {
+                if (names[i] is not ("class" or "id" or "style"))
+                {
+                    return true;
+                }
+            }
+        }
+
         for (var child = node.FirstChild; child is not null; child = child.NextSibling)
         {
-            if ((child.Flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty)) != 0 && HasChildListChangeBelow(child))
+            if ((child.Flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
+                && HasFormChangeBelow(child))
             {
                 return true;
             }

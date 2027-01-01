@@ -89,8 +89,7 @@ internal sealed class RuleSet
     public bool HasStructuralRules => _structuralAnyTag || _structuralTags.Count > 0;
 
     // The tags of the compounds with a structural pseudo-class, with :checked, :default or :indeterminate, or right of a
-    // sibling combinator; any tag for a compound
-    // without a type selector or inside a selector argument.
+    // sibling combinator; any tag for a compound without a type selector or inside a selector argument.
     private readonly HashSet<string> _structuralTags = new(StringComparer.OrdinalIgnoreCase);
     private bool _structuralAnyTag;
 
@@ -175,7 +174,8 @@ internal sealed class RuleSet
 
     /// <summary>
     /// Some selector has :checked, :default or :indeterminate, which the matcher derives from other elements of a select or a
-    /// form: a child list change anywhere in a select or a form restyles it with its subtree.
+    /// form: a child list change or an attribute change (other than class, id and style) anywhere in a select or a form
+    /// restyles it with its subtree.
     /// </summary>
     public bool HasFormStructural { get; private set; }
 
