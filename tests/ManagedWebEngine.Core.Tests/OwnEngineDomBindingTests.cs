@@ -148,6 +148,27 @@ public sealed class OwnEngineDomBindingTests
         Assert.Equal(["true false false", "2 null 3"], log);
     }
 
+    [Fact]
+    public void SetRangeText_replaces_a_range_of_the_value_and_checks_its_arguments()
+    {
+        // setRangeText of input and textarea (#1607); the own engine has no value or selection attributes of text controls yet,
+        // so the replaced value shows in the rendering only (the WPT reftests of textfieldselection) and here its errors.
+        var log = Run("""
+            const input = document.createElement('input');
+            input.setAttribute('value', 'Hello');
+            input.setRangeText('abaner', 1, 4);
+            document.createElement('textarea').setRangeText('x', 0, 0, 'select');
+            log('replaced');
+            try { input.setRangeText('z', 3, 1); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 0, 1, 'sideways'); } catch (e) { log(e.name); }
+            const mail = document.createElement('input');
+            mail.setAttribute('type', 'email');
+            try { mail.setRangeText('z'); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["replaced", "IndexSizeError", "TypeError", "InvalidStateError"], log);
+    }
+
     private static List<string> Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

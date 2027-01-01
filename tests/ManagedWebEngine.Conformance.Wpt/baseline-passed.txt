@@ -4501,7 +4501,11 @@ html/dom/elements/global-attributes/dir_auto-pre-N-EN.html
 html/dom/elements/global-attributes/dir_auto-pre-N-between-Rs.html
 html/dom/elements/global-attributes/dir_auto-pre-mixed.html
 html/dom/elements/global-attributes/dir_auto-textarea-N-EN.html
+html/dom/elements/global-attributes/dir_auto-textarea-N-between-Rs.html
+html/dom/elements/global-attributes/dir_auto-textarea-mixed.html
 html/dom/elements/global-attributes/dir_auto-textarea-script-N-EN.html
+html/dom/elements/global-attributes/dir_auto-textarea-script-N-between-Rs.html
+html/dom/elements/global-attributes/dir_auto-textarea-script-mixed.html
 html/dom/elements/global-attributes/lang-xyzzy.html
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001a.html
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001b.html
@@ -4530,6 +4534,8 @@ html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-ch
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009a.html
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009b.html
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009c.html
+html/semantics/forms/textfieldselection/setRangeText-repaint-input.html
+html/semantics/forms/textfieldselection/setRangeText-repaint-textarea.html
 html/semantics/forms/the-datalist-element/input-text-datalist-appearance.html
 html/semantics/forms/the-datalist-element/input-text-datalist-removal.html
 html/semantics/forms/the-input-element/auto-direction-dynamic.html
@@ -4547,6 +4553,10 @@ html/semantics/forms/the-input-element/range-setattribute-value.html
 html/semantics/forms/the-input-element/range-tick-marks-04.html
 html/semantics/forms/the-input-element/range-tick-marks-05.html
 html/semantics/forms/the-input-element/type-change-to-same-type.html
+html/semantics/forms/the-meter-element/meter-appearance-none-even-less-good-value-rendering.html
+html/semantics/forms/the-meter-element/meter-appearance-none-optimum-value-rendering.html
+html/semantics/forms/the-meter-element/meter-appearance-none-rendering.html
+html/semantics/forms/the-meter-element/meter-appearance-none-suboptimum-value-rendering.html
 html/semantics/forms/the-meter-element/meter-min-rendering.html
 html/semantics/forms/the-meter-element/meter-widget.html
 html/semantics/forms/the-option-element/dynamic-img-alt-change-rendering.html
@@ -4576,7 +4586,9 @@ html/semantics/forms/the-select-element/select-multiple-size-1.html
 html/semantics/forms/the-select-element/select-multiple-size-4.html
 html/semantics/forms/the-select-element/select-toggle-multiple.html
 html/semantics/forms/the-textarea-element/multiline-placeholder-cr.html
+html/semantics/forms/the-textarea-element/multiline-placeholder-crlf.html
 html/semantics/forms/the-textarea-element/multiline-placeholder.html
+html/semantics/forms/the-textarea-element/textarea-newline-bidi.html
 html/semantics/forms/the-textarea-element/wrap-reflect-1a.html
 html/semantics/forms/the-textarea-element/wrap-reflect-1b.html
 html/semantics/interactive-elements/the-details-element/details-add-summary.html
