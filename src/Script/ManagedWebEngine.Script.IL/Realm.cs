@@ -110,8 +110,9 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new CanvasBindings(this);
                 // WebGPU (#1495): navigator.gpu and getContext('webgpu'); its adapters and devices go with the realm.
                 _gpu = new GpuBindings(this);
-                // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context.
-                _ = new WebGlBindings(this);
+                // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context; installed on
+                // first use (#1623).
+                InstallWebGl();
                 // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
                 RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
                 // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.

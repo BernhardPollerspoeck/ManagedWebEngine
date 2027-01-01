@@ -1,4 +1,6 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu.WebGl;
+using ManagedWebEngine.Gpu.WebGl.Tests;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Wasm.Compiler;
 
@@ -83,5 +85,36 @@ public sealed class LazyBindingGroupTests
             delete globalThis.WebAssembly;
             [AudioContext, 'WebAssembly' in globalThis, typeof WebAssembly, typeof OfflineAudioContext].join(' ')
             """));
+    }
+
+    [Fact]
+    public void WebGl_installs_on_its_first_context_and_getContext_stays_one_function()
+    {
+        var engine = new ILScriptEngine();
+        var host = new TestHost
+        {
+            WebGl = (attributes, webgl2) => new WebGlContext(new FakeGles(), 300, 150, attributes, () => { }, () => { }, webgl2),
+        };
+        var eager = NewRealm(engine, host);
+        var realm = NewRealm(engine, host);
+        var global = (JsGlobalObject)((Realm)realm).GlobalObject;
+        var pending = global.PendingNames;
+        // A 2D context and no id at all leave WebGL pending and answer as in the realm that installed it at once; getContext is
+        // the same function before and after.
+        const string Others = """
+            globalThis.before = HTMLCanvasElement.prototype.getContext;
+            globalThis.canvas = document.createElement('canvas');
+            [String(canvas.getContext('2d')), canvas.getContext() === null, before.name, before.length].join(' ')
+            """;
+        Assert.Equal(Eval(eager, host, Others), Eval(realm, host, Others));
+        Assert.EndsWith("true getContext 2", Eval(realm, host, "[canvas.getContext() === null, before.name, before.length].join(' ')"), StringComparison.Ordinal);
+        Assert.Equal(pending, global.PendingNames);
+        Assert.Equal("true true true true null", Eval(realm, host, """
+            const gl = document.createElement('canvas').getContext('webgl2');
+            const second = document.createElement('canvas');
+            [gl instanceof WebGL2RenderingContext, gl.getParameter(gl.MAX_TEXTURE_SIZE) > 0, HTMLCanvasElement.prototype.getContext === before,
+              second.getContext('webgl') instanceof WebGLRenderingContext, String(second.getContext('2d'))].join(' ')
+            """));
+        Assert.True(global.PendingNames < pending);
     }
 }
