@@ -68,6 +68,9 @@ public sealed partial class BoxTreeBuilder
             case FormControlKind.TextArea:
                 control = BuildTextArea(element, control, children);
                 break;
+            case FormControlKind.Meter:
+                // The meter's bar has no content: the paint phase draws it in the control's content box.
+                break;
         }
 
         if (element.FormState?.ValidationMessage is { Length: > 0 } message)
