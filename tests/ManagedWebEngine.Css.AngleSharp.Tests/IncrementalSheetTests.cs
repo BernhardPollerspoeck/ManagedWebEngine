@@ -57,7 +57,8 @@ public sealed class IncrementalSheetTests
         var first = Sheet("div { color: red } p { color: blue }");
         page.Set(first);
 
-        var appended = Sheet(".x { color: green; font-size: 30px } #target { color: green }");
+        var appended = Sheet("@font-face { font-family: Web; src: url(web.woff2) } .x { color: green; font-size: 30px } #target { color: green }");
+        Assert.IsType<FontFaceRule>(appended.Rules[0]);
         page.Set(first, appended);
 
         // The .x div, its span (inherits the new colour) and the p: not the 19 other divs.

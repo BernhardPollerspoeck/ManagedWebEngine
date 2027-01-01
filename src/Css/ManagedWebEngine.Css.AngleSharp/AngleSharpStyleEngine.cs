@@ -208,7 +208,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // Why rules cannot be added or removed alone: an @import, @layer or @keyframes rule, or another at-rule with an effect
-    // beyond the elements its selectors match. Null if they can. A @media rule that does not match has no effect.
+    // beyond the elements its selectors match. Null if they can. A @media rule that does not match has no effect, nor have
+    // @font-face and @page on the computed styles.
     private static string? UnsupportedRule(IReadOnlyList<CssRule> rules, StyleEnvironment environment)
     {
         foreach (var rule in rules)
@@ -216,6 +217,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var reason = rule switch
             {
                 StyleRule => null,
+                // The cascade never reads them: @font-face loads in Core, @page is read from the sheets for print.
+                FontFaceRule or PageRule => null,
                 MediaRule media => MediaEvaluator.Matches(media.Media, environment) ? UnsupportedRule(media.Rules, environment) : null,
                 SupportsRule supports => supports.Supported ? UnsupportedRule(supports.Rules, environment) : null,
                 ContainerRule container => UnsupportedRule(container.Rules, environment),
