@@ -1403,6 +1403,22 @@ css/CSS2/tables/table-anonymous-objects-177.xht
 css/CSS2/tables/table-anonymous-objects-178.xht
 css/CSS2/tables/table-anonymous-objects-179.xht
 css/CSS2/tables/table-anonymous-objects-180.xht
+css/CSS2/tables/table-anonymous-objects-181.xht
+css/CSS2/tables/table-anonymous-objects-182.xht
+css/CSS2/tables/table-anonymous-objects-183.xht
+css/CSS2/tables/table-anonymous-objects-184.xht
+css/CSS2/tables/table-anonymous-objects-185.xht
+css/CSS2/tables/table-anonymous-objects-186.xht
+css/CSS2/tables/table-anonymous-objects-187.xht
+css/CSS2/tables/table-anonymous-objects-188.xht
+css/CSS2/tables/table-anonymous-objects-189.xht
+css/CSS2/tables/table-anonymous-objects-190.xht
+css/CSS2/tables/table-anonymous-objects-191.xht
+css/CSS2/tables/table-anonymous-objects-192.xht
+css/CSS2/tables/table-anonymous-objects-193.xht
+css/CSS2/tables/table-anonymous-objects-194.xht
+css/CSS2/tables/table-anonymous-objects-195.xht
+css/CSS2/tables/table-anonymous-objects-196.xht
 css/CSS2/tables/table-anonymous-objects-197.xht
 css/CSS2/tables/table-anonymous-objects-198.xht
 css/CSS2/tables/table-anonymous-objects-199.xht
@@ -1446,6 +1462,7 @@ css/CSS2/text/letter-spacing-008.xht
 css/CSS2/text/letter-spacing-016.xht
 css/CSS2/text/letter-spacing-017.xht
 css/CSS2/text/letter-spacing-018.xht
+css/CSS2/text/letter-spacing-019.xht
 css/CSS2/text/letter-spacing-020.xht
 css/CSS2/text/letter-spacing-028.xht
 css/CSS2/text/letter-spacing-029.xht
@@ -2069,6 +2086,7 @@ css/css-backgrounds/box-shadow-outset-without-border-radius-001.html
 css/css-backgrounds/box-shadow-radius-000.html
 css/css-backgrounds/box-shadow-radius-002.html
 css/css-backgrounds/box-shadow-radius-generated.html
+css/css-backgrounds/box-shadow-svg-root-fixed-position.html
 css/css-backgrounds/box-shadow-table-row-display.html
 css/css-backgrounds/box-shadow/block-in-inline-fragmentation-001.html
 css/css-backgrounds/box-shadow/box-shadow-table-row-display.html
@@ -2220,6 +2238,8 @@ css/css-flexbox/flex-align-content-start.html
 css/css-flexbox/flex-aspect-ratio-content-box-padding-001.html
 css/css-flexbox/flex-aspect-ratio-cross-size-001.html
 css/css-flexbox/flex-aspect-ratio-cross-size-002.html
+css/css-flexbox/flex-aspect-ratio-img-column-018.html
+css/css-flexbox/flex-aspect-ratio-img-row-015.html
 css/css-flexbox/flex-aspect-ratio-intrinsic-padding-001.html
 css/css-flexbox/flex-base-size-ignores-max-width.html
 css/css-flexbox/flex-basis-011.html
@@ -2256,6 +2276,7 @@ css/css-flexbox/flex-minimum-width-flex-items-011.html
 css/css-flexbox/flex-minimum-width-flex-items-012.html
 css/css-flexbox/flex-order-wrap-reverse-baseline.html
 css/css-flexbox/flex-order.html
+css/css-flexbox/flex-svg-no-intrinsic-column-001.html
 css/css-flexbox/flex-vertical-align-effect.html
 css/css-flexbox/flexbox-align-items-center-nested-001.html
 css/css-flexbox/flexbox-align-self-baseline-horiz-002.xhtml
@@ -2274,6 +2295,7 @@ css/css-flexbox/flexbox-baseline-multi-line-horiz-004.html
 css/css-flexbox/flexbox-baseline-nested-001.html
 css/css-flexbox/flexbox-baseline-single-item-001a.html
 css/css-flexbox/flexbox-baseline-single-item-001b.html
+css/css-flexbox/flexbox-basic-iframe-horiz-001.xhtml
 css/css-flexbox/flexbox-basic-iframe-vert-001.xhtml
 css/css-flexbox/flexbox-basic-img-horiz-001.xhtml
 css/css-flexbox/flexbox-basic-textarea-horiz-001.xhtml
@@ -2700,6 +2722,7 @@ css/css-grid/grid-items/percentage-size-indefinite-replaced.html
 css/css-grid/grid-items/percentage-size-replaced-subitems-001.html
 css/css-grid/grid-items/percentage-size-subitems-002.html
 css/css-grid/grid-items/remove-svg-grid-item-001.html
+css/css-grid/grid-items/replaced-element-014.html
 css/css-grid/grid-items/replaced-element-015.html
 css/css-grid/grid-lanes/abspos/column-grid-lanes-intrinsic-sizing-oof.html
 css/css-grid/grid-lanes/abspos/column-grid-lanes-out-of-flow-001.html
@@ -2723,6 +2746,7 @@ css/css-grid/grid-lanes/animation/grid-template-rows-001.html
 css/css-grid/grid-lanes/column-empty-grid-lanes-container-001.html
 css/css-grid/grid-lanes/column-empty-grid-lanes-container-002.html
 css/css-grid/grid-lanes/column-empty-grid-lanes-container-content-editable-001.html
+css/css-grid/grid-lanes/grid-lanes-columns-item-containing-block-is-grid-content-width.html
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-011.html
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-012.html
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-015.html
@@ -4234,6 +4258,7 @@ css/filter-effects/filter-grayscale-003.html
 css/filter-effects/filter-hue_rotate-001-test.html
 css/filter-effects/filter-hue_rotate-002-test.html
 css/filter-effects/filter-in-3d-transformed-ancestor.html
+css/filter-effects/filter-invert-001-test.html
 css/filter-effects/filter-invert-002-test.html
 css/filter-effects/filter-outsets-clipped-by-document-edge.html
 css/filter-effects/filter-overflow-transformed-child-001.html
@@ -4368,6 +4393,7 @@ css/selectors/invalidation/negated-is-always-matches-negated-first-of-type-when-
 css/selectors/invalidation/negated-is-always-matches-negated-last-of-type-when-ancestor-changes.html
 css/selectors/invalidation/nth-child-of-attr-largedom.html
 css/selectors/invalidation/nth-child-of-pseudo-class.html
+css/selectors/invalidation/nth-last-child-of-pseudo-class.html
 css/selectors/invalidation/sheet-going-away-002.html
 css/selectors/is-default-ns-002.html
 css/selectors/is-default-ns-003.html
@@ -4399,6 +4425,7 @@ css/selectors/nth-last-child-specificity-3.html
 css/selectors/nth-last-child-specificity-4.html
 css/selectors/nth-of-selector-before.html
 css/selectors/selection-image-002.html
+css/selectors/selector-placeholder-shown-type-change-002.html
 css/selectors/selector-read-write-type-change-001.html
 css/selectors/selector-required-type-change-001.html
 css/selectors/selector-required.html
