@@ -14,13 +14,13 @@ namespace ManagedWebEngine.Script.IL.Tests;
 /// </summary>
 public sealed class CanvasBindingsTests
 {
-    private static string Run(string script, TestHost host)
+    private static string Run(string script, TestHost host, bool secure = false)
     {
         var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
         html.AppendChild(document.CreateElement("body"));
-        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document });
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document, SecureContext = secure });
         var result = realm.Evaluate(new ScriptSource(script, "canvas.js"));
         Assert.True(result.Error is null, result.Error?.Message);
         host.RunEventLoop(realm);
@@ -75,6 +75,24 @@ public sealed class CanvasBindingsTests
             "image 0,0,1,1", "put 1x1 at 2,3", "fill MoveTo,LineTo 255,0,0 translate 10", "save", "restore",
         ], surface.Calls);
         Assert.Contains("drawn canvas", host.Calls);
+    }
+
+    // drawImage takes a VideoFrame's pixels from the WebCodecs bindings (#1640), which are only in a secure context.
+    [Fact]
+    public void A_video_frame_is_drawn_and_a_closed_one_is_an_invalid_state()
+    {
+        var surface = new RecordingSurface();
+        var host = new TestHost { Canvas2D = surface };
+
+        Assert.Equal("InvalidStateError", Run("""
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.direction = 'ltr';
+            const frame = new VideoFrame(new Uint8Array([1, 2, 3, 255]), { format: 'RGBA', codedWidth: 1, codedHeight: 1, timestamp: 0 });
+            ctx.drawImage(frame, 0, 0);
+            frame.close();
+            try { ctx.drawImage(frame, 0, 0); } catch (e) { console.log(e.name); }
+            """, host, secure: true));
+        Assert.Equal(["draw image"], surface.Calls);
     }
 
     [Fact]

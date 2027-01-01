@@ -24,6 +24,12 @@ internal sealed class CanvasBindings
     // Image bitmaps (of img and canvas elements, ImageBitmap) behind opaque handle objects of the script.
     private readonly ConditionalWeakTable<JsObject, Bitmap> _bitmaps = new();
 
+    /// <summary>
+    /// The WebCodecs bindings' function that gives a VideoFrame's pixels: RGBA with width and height, null for a closed frame,
+    /// undefined for anything that is no VideoFrame. Set by <see cref="WebCodecsBindings"/>; undefined without it (as Jint's).
+    /// </summary>
+    public object VideoFrameRgba { get; set; } = Undefined.Value;
+
     public CanvasBindings(Realm realm)
     {
         _realm = realm;
@@ -110,8 +116,9 @@ internal sealed class CanvasBindings
         });
         Set(native, "bitmapOf", args =>
             Arg(args, 0) is HostObject { Target: Element element } && _host.GetCanvasImageSource(element) is { } bitmap ? Handle(bitmap) : null!);
-        // A VideoFrame's pixels come from the WebCodecs bindings (#1512), which Script.IL does not have yet: no value is a VideoFrame.
-        Set(native, "videoFrameRgba", _ => Undefined.Value);
+        // A VideoFrame's pixels come from the WebCodecs bindings (#1512, #1640), as in Jint: undefined for no VideoFrame.
+        Set(native, "videoFrameRgba", args =>
+            VideoFrameRgba is Undefined ? Undefined.Value : Operations.Call(VideoFrameRgba, Undefined.Value, [Arg(args, 0)], "videoFrameRgba"));
         Set(native, "bitmapFromData", args => Handle(CanvasOperations.FromImageData(Bytes(Arg(args, 0)), I(args, 1), I(args, 2))));
         Set(native, "bitmapSize", args =>
             Arg(args, 0) is JsObject handle && _bitmaps.TryGetValue(handle, out var bitmap)

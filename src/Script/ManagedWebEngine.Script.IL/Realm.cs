@@ -109,7 +109,7 @@ internal sealed partial class Realm : IScriptRealm
             if (options.Worker is null)
             {
                 // The 2D canvas (#1495): getContext('2d') and its interfaces on the canvas's shared JavaScript.
-                _ = new CanvasBindings(this);
+                var canvas = new CanvasBindings(this);
                 // WebGPU (#1495): navigator.gpu and getContext('webgpu'); its adapters and devices go with the realm.
                 _gpu = new GpuBindings(this);
                 // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context.
@@ -133,7 +133,7 @@ internal sealed partial class Realm : IScriptRealm
                 {
                     _ = new CredentialBindings(this);
                     _ = new ClipboardBindings(this);
-                    _ = new WebCodecsBindings(this, Bindings);
+                    _ = new WebCodecsBindings(this, Bindings, canvas);
                 }
                 // Web Audio (#1510, #1579): the JavaScript Jint runs, over the audio graphs the host keeps.
                 _ = new WebAudioBindings(this, Bindings, capture.StreamOf);

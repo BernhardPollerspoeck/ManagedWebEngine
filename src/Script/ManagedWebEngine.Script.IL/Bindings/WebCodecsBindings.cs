@@ -21,7 +21,7 @@ internal sealed class WebCodecsBindings
     private readonly DomBindings _dom;
     private readonly ConditionalWeakTable<JsObject, IScriptCodec> _codecs = new();
 
-    public WebCodecsBindings(Realm realm, DomBindings dom)
+    public WebCodecsBindings(Realm realm, DomBindings dom, CanvasBindings canvas)
     {
         _realm = realm;
         _dom = dom;
@@ -91,7 +91,8 @@ internal sealed class WebCodecsBindings
         });
         Set(native, "toRgba", args =>
             _realm.TypedArrayOver(ElementKind.Uint8Clamped, WebCodecsScript.ToRgba(Str(args, 0), Bytes(args, 1), Int(args, 2), Int(args, 3))));
-        realm.RunBindingScript(WebCodecsScript.Source, WebCodecsScript.SourceUrl, [native]);
+        // The install script returns the function drawImage asks for a VideoFrame's pixels (#1640, as in Jint).
+        canvas.VideoFrameRgba = realm.RunBindingScript(WebCodecsScript.Source, WebCodecsScript.SourceUrl, [native]);
     }
 
     private IScriptCodec Codec(object[] args) =>
