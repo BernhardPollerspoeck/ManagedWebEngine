@@ -89,7 +89,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     /// of the new or removed rules (id, class, tag) are marked dirty. Returns null when applied (<paramref name="rebuilt"/>
     /// is the new rule set, or null when <paramref name="rules"/> was extended), else the reason the tree is restyled whole.
     /// </summary>
-    private static string? ApplySheetChange(IReadOnlyList<StyleSheet> old, IReadOnlyList<StyleSheet> now, RuleSet rules,
+    // The elements marked dirty only because new or removed rules can match them (#1616), until they are restyled.
+    private readonly HashSet<Element> _ruleCandidates = [];
+
+    private string? ApplySheetChange(IReadOnlyList<StyleSheet> old, IReadOnlyList<StyleSheet> now, RuleSet rules,
         StyleEnvironment environment, Node tree, Dictionary<Element, Size> containerSizes, out RuleSet? rebuilt)
     {
         rebuilt = null;
@@ -232,13 +235,19 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // Marks the elements of the tree (the document's or a shadow tree's, not the shadow trees in it) that sit in a bucket of
     // the changed rules; a changed style restyles their descendants too.
-    private static void MarkCandidates(Node tree, RuleSet probe)
+    private void MarkCandidates(Node tree, RuleSet probe)
     {
         var node = tree.FirstChild;
         while (node is not null)
         {
             if (node is Element element && probe.InBuckets(element))
             {
+                if ((element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) == 0)
+                {
+                    // Dirty only for the new rules: its following siblings need no restyle for it, as after a DOM change.
+                    _ruleCandidates.Add(element);
+                }
+
                 element.MarkStyleDirty();
             }
 
@@ -528,6 +537,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
+        _ruleCandidates.Clear();
     }
 
     public IReadOnlyCollection<Element> GetQueryContainers(Document document)
@@ -877,7 +887,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             if (children.Current is Element element)
             {
-                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0 && !_ruleCandidates.Remove(element)
                     || (element.ChangedState & scope.SiblingStates) != ElementState.None;
                 var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, checkHas, scope, context);
                 siblingDirty |= dirty || hasChangedForSiblings;
