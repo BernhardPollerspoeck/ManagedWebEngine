@@ -4117,6 +4117,7 @@ css/css-values/viewport-units-scrollbars-scroll-vw-003.html
 css/cssom/HTMLLinkElement-disabled-alternate.html
 css/cssom/all-initial-csstext.html
 css/cssom/insertRule-from-script.html
+css/cssom/medialist-dynamic-001.html
 css/cssom/selectorText-modification-restyle-001.html
 css/cssom/stylesheet-replacedata-dynamic.html
 css/filter-effects/animation/css-backdrop-filters-animation-combined.html
