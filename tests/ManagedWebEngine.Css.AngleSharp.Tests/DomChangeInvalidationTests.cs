@@ -140,6 +140,42 @@ public sealed class DomChangeInvalidationTests
     }
 
     [Fact]
+    public void Inserting_right_to_left_text_deeper_in_dir_auto_restyles_the_other_children()
+    {
+        var page = new StyledDocument();
+        var box = page.Add("div", ("dir", "auto"));
+        var paragraph = page.Add(box, "p");
+        var span = page.Add(box, "span");
+        span.AppendChild(page.Document.CreateTextNode("x"));
+        const string Css = "span { color: rgb(255, 0, 0) } span:dir(rtl) { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(span).Color);
+
+        paragraph.AppendChild(page.Document.CreateTextNode("\u05E9\u05DC\u05D5\u05DD"));
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(span).Color);
+        AssertSameAsFull(page, engine, Css, "right-to-left text inserted deeper");
+    }
+
+    [Fact]
+    public void Checking_a_radio_without_a_form_restyles_its_group()
+    {
+        var page = new StyledDocument();
+        var first = page.Add(page.Add("div"), "input", ("type", "radio"), ("name", "g"));
+        var second = page.Add(page.Add("div"), "input", ("type", "radio"), ("name", "g"));
+        const string Css = "input { color: rgb(255, 0, 0) } input:indeterminate { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(second).Color);
+
+        first.SetAttribute("checked", "");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(second).Color);
+        AssertSameAsFull(page, engine, Css, "a radio without a form checked");
+    }
+
+    [Fact]
     public void Inserting_an_option_into_an_earlier_optgroup_restyles_the_option_checked_by_default()
     {
         var page = new StyledDocument();

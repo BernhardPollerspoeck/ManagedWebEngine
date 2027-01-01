@@ -132,8 +132,8 @@ internal sealed class RuleSet
         }
     }
 
-    // The tags of the compounds whose match depends on the element's children (:empty, :dir() with dir=auto, the validity of a
-    // form, a fieldset or a select, the first legend of a disabled fieldset); any tag for a compound without a type selector.
+    // The tags of the compounds whose match depends on the element's children (:empty, the validity of a form, a fieldset or a
+    // select, the first legend of a disabled fieldset); any tag for a compound without a type selector.
     private readonly HashSet<string> _childListTags = new(StringComparer.OrdinalIgnoreCase);
     private bool _childListAnyTag;
 
@@ -175,9 +175,15 @@ internal sealed class RuleSet
     /// <summary>
     /// Some selector has :checked, :default or :indeterminate, which the matcher derives from other elements of a select or a
     /// form: a child list change or an attribute change (other than class, id and style) anywhere in a select or a form
-    /// restyles it with its subtree.
+    /// restyles it with its subtree, an attribute change of a radio button the document's (a group without a form).
     /// </summary>
     public bool HasFormStructural { get; private set; }
+
+    /// <summary>
+    /// Some selector has :dir(): a child list change anywhere in an element with dir=auto (or a bdi without dir) restyles it
+    /// with its subtree, as its direction comes from the text of all its descendants.
+    /// </summary>
+    public bool HasDir { get; private set; }
 
     /// <summary>Some selector of the set has :host-context(): it looks at the ancestors of the shadow host.</summary>
     public bool HasHostContext { get; private set; }
@@ -601,9 +607,9 @@ internal sealed class RuleSet
                         HasFormStructural = true;
                         break;
                     // dir=auto looks at the text of the element and all its descendants, and its descendants without a dir
-                    // take its direction: whatever the compound's tag, a child list change restyles the parent's subtree.
+                    // take its direction (HasDir).
                     case PseudoClass.Dir:
-                        NoteChildList(null);
+                        HasDir = true;
                         break;
                     case PseudoClass.Valid or PseudoClass.Invalid or PseudoClass.UserValid or PseudoClass.UserInvalid:
                         if (TagOf(compound) is { } tag)

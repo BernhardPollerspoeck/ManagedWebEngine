@@ -677,7 +677,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // True if all children of the node are restyled with their subtrees (#1615): a child was inserted or removed and some
-    // selector is structural (:nth-*, :first/last/only-*, +, ~) for one of them; a child needs it (NeedsAllSiblings); or a
+    // selector is structural (:nth-*, :first/last/only-*, +, ~, :checked, :default, :indeterminate) for one of them; a child needs it (NeedsAllSiblings); or a
     // shadow host is among the children and the list or a child's class, id or attribute changed (the :host() rules of its
     // shadow tree can test its place among its siblings, which the rules of this tree do not see).
     private static bool ForcesChildren(Node parentNode, StyleScope scope, StyleContext context)
@@ -741,7 +741,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // Returns true if the following siblings must be restyled: a :has() result of the element changed that matters for them,
-    // a changed class, id or attribute is used left of a sibling combinator, or a child list change with :empty.
+    // a changed class, id or attribute is used left of a sibling combinator, or a child list change with a selector that
+    // depends on the element's children (:empty, the validity of a form, ...) and sibling combinators.
     private bool Update(Element element, ComputedStyle? parent, bool forced, bool checkHas, StyleScope scope, StyleContext context)
     {
         var flags = element.Flags;
@@ -749,17 +750,32 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var invalidation = (flags & NodeFlags.AttributeStyleDirty) != 0 ? scope.InvalidationFor(element, context) : Invalidation.None;
         if ((flags & NodeFlags.ChildListStyleDirty) != 0 && scope.DependsOnChildren(element))
         {
-            // :empty, :dir() or the validity of the element may have changed with its children: the element, its subtree and
-            // for sibling combinators its following siblings.
+            // :empty or the validity of the element may have changed with its children: the element, its subtree and for
+            // sibling combinators its following siblings.
             invalidation |= Invalidation.Self | Invalidation.Subtree | (scope.HasSiblingCombinators ? Invalidation.Siblings : Invalidation.None);
         }
 
         if (scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
             && element is { IsHtml: true, LocalName: "select" or "form" }
-            && HasFormChangeBelow(element))
+            && AnyChangeBelow(element, FormChanged))
         {
             // :checked, :default and :indeterminate look across the select's options and the form's controls and their
             // attributes (the first submit button, the first enabled option, the radio group).
+            invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        if (scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
+            && ReferenceEquals(element, element.NodeDocument.DocumentElement) && AnyChangeBelow(element, RadioChanged))
+        {
+            // A radio group without a form spans the document (:indeterminate).
+            invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        if (scope.HasDir && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty)) != 0 && IsDirAuto(element)
+            && AnyChangeBelow(element, ChildListChanged))
+        {
+            // dir=auto takes the direction from the text of all descendants, and the descendants without a dir take its
+            // direction (:dir()).
             invalidation |= Invalidation.Self | Invalidation.Subtree;
         }
 
@@ -810,37 +826,65 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return (has & HasPositions.Siblings) != 0 || (invalidation & Invalidation.Siblings) != 0;
     }
 
-    // True if a child was inserted into or removed from the node or a descendant, or an attribute other than class, id and
-    // style of one of them changed (type, disabled, selected, name, ...): along the ChildStyleDirty path only.
-    private static bool HasFormChangeBelow(Node node)
+    // True if the node or a descendant has the change: along the paths of the style flags only.
+    private static bool AnyChangeBelow(Node node, Func<Node, bool> changed)
     {
-        var flags = node.Flags;
-        if ((flags & NodeFlags.ChildListStyleDirty) != 0)
+        if (changed(node))
         {
             return true;
-        }
-
-        if ((flags & NodeFlags.AttributeStyleDirty) != 0 && node is Element { ChangedAttributes: { } names })
-        {
-            for (var i = 0; i < names.Count; i++)
-            {
-                if (names[i] is not ("class" or "id" or "style"))
-                {
-                    return true;
-                }
-            }
         }
 
         for (var child = node.FirstChild; child is not null; child = child.NextSibling)
         {
             if ((child.Flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
-                && HasFormChangeBelow(child))
+                && AnyChangeBelow(child, changed))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    // A child was inserted into or removed from the node.
+    private static bool ChildListChanged(Node node) => (node.Flags & NodeFlags.ChildListStyleDirty) != 0;
+
+    // A child list change, or an attribute other than class, id and style changed (type, disabled, selected, name, ...).
+    private static bool FormChanged(Node node) => ChildListChanged(node) || FormAttributeChanged(node);
+
+    // An attribute of a radio button changed (checked, name, type), or an input's type changed (to or from radio).
+    private static bool RadioChanged(Node node) =>
+        node is Element { IsHtml: true, LocalName: "input" } input && FormAttributeChanged(node)
+        && (string.Equals(input.GetAttribute("type"), "radio", StringComparison.OrdinalIgnoreCase) || input.ChangedAttributes!.Contains("type"));
+
+    private static bool FormAttributeChanged(Node node)
+    {
+        if ((node.Flags & NodeFlags.AttributeStyleDirty) == 0 || node is not Element { ChangedAttributes: { } names })
+        {
+            return false;
+        }
+
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (names[i] is not ("class" or "id" or "style"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // An element whose direction comes from its text (HTML dir=auto, or a bdi without dir), as SelectorMatcher.IsRtl reads it.
+    private static bool IsDirAuto(Element element)
+    {
+        if (!element.IsHtml)
+        {
+            return false;
+        }
+
+        var dir = element.GetAttribute("dir");
+        return dir is null ? element.LocalName == "bdi" : dir.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
     }
 
     // Matches the rule set's :has() compounds against the element and returns the positions of those whose result changed
@@ -1257,6 +1301,8 @@ internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot?
     public bool HasSiblingCombinators => Rules.HasSiblingCombinators || UserAgent?.HasSiblingCombinators == true;
 
     public bool HasFormStructural => Rules.HasFormStructural || UserAgent?.HasFormStructural == true;
+
+    public bool HasDir => Rules.HasDir || UserAgent?.HasDir == true;
 
     public bool DependsOnChildren(Element element) => Rules.DependsOnChildren(element) || UserAgent?.DependsOnChildren(element) == true;
 
