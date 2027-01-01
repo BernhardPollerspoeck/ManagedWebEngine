@@ -6,6 +6,9 @@ namespace ManagedWebEngine.Conformance.Wpt;
 /// Serves the vendored WPT folder over HTTP on a free loopback port, so root-relative URLs (/css/support/..., /fonts/...)
 /// resolve as on the WPT server. GET only, files only, with the content type of the WPT server for the extensions used,
 /// and the generated wrapper pages of the .any.js and .window.js tests (<c>name.any.html</c>, <c>name.window.html</c>).
+/// A folder may name the response of its files in a companion file (<see cref="HeadersFile"/>, #1603): the content type,
+/// other headers and the status code (<c>Status: 404</c>) per file name, for the Acid3 files that upstream serves with a type
+/// their name does not tell, or with a status other than 200; a file it does not name is served as before.
 /// </summary>
 internal sealed class StaticFileServer : IDisposable
 {
@@ -34,7 +37,37 @@ internal sealed class StaticFileServer : IDisposable
         _ = Task.Run(Loop);
     }
 
+    /// <summary>The companion file of a folder: one line per header, <c>&lt;file name&gt;TAB&lt;header&gt;: &lt;value&gt;</c>.</summary>
+    public const string HeadersFile = "server-headers.txt";
+
     public string BaseUrl { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The headers <paramref name="companion"/> (the text of a <see cref="HeadersFile"/>) names for the file
+    /// <paramref name="fileName"/>, in their order; empty lines and lines starting with <c>#</c> are no headers.
+    /// </summary>
+    internal static List<(string Name, string Value)> HeadersOf(string companion, string fileName)
+    {
+        var headers = new List<(string Name, string Value)>();
+        foreach (var line in companion.Split('\n'))
+        {
+            var trimmed = line.TrimEnd('\r');
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.Split('\t', 2) is not [var name, var header] || name != fileName)
+            {
+                continue;
+            }
+
+            var colon = header.IndexOf(':');
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            headers.Add((header[..colon].Trim(), header[(colon + 1)..].Trim()));
+        }
+
+        return headers;
+    }
 
     public void Dispose() => _listener.Close();
 
@@ -91,6 +124,26 @@ internal sealed class StaticFileServer : IDisposable
             {
                 var body = await File.ReadAllBytesAsync(path);
                 response.ContentType = ContentType(path);
+                var companion = Path.Combine(Path.GetDirectoryName(path)!, HeadersFile);
+                if (File.Exists(companion))
+                {
+                    foreach (var (name, value) in HeadersOf(await File.ReadAllTextAsync(companion), Path.GetFileName(path)))
+                    {
+                        if (name.Equals("Status", StringComparison.OrdinalIgnoreCase))
+                        {
+                            response.StatusCode = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+                        }
+                        else if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
+                        {
+                            response.ContentType = value;
+                        }
+                        else
+                        {
+                            response.Headers[name] = value;
+                        }
+                    }
+                }
+
                 response.ContentLength64 = body.Length;
                 await response.OutputStream.WriteAsync(body);
             }

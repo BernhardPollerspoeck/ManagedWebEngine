@@ -25,7 +25,7 @@
 #   WPT run and no Acid2 (#1433: numbers that never fail the run; the review package's full run takes Acid2, the WPT
 #   runs run nightly and with --wpt-all); build-wide files map to nothing.
 # Sets: scope_mode (full, ticket or narrow), scope_reason, changed_source, selected_tests (the test projects' .csproj
-# paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes
+# paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2 (the Acid1 and Acid2 steps together, #1602), run_render (0 or 1), wpt_prefixes
 # (the WPT directories the WPT runs take, e.g. css/css-masking/; empty with run_wpt=1 only after --wpt-all: every
 # reftest and the default testharness pages), render_features (empty: every feature folder) and build_headless (0 or 1:
 # whether the headless host is built and the WebGPU probe runs, at the end of this file), wpt_narrow_left_out (the WPT
