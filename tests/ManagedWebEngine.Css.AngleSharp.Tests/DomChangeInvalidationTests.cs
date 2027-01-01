@@ -52,21 +52,123 @@ public sealed class DomChangeInvalidationTests
         var page = Page(out var items, out var boxes);
         var engine = Styled(page, css);
 
-        // One change of the kind, styled, then a second one of the same element, so stale flags would show too.
         Change(page, items, boxes, change);
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
-        var incremental = Snapshot(page.Document);
+        AssertSameAsFull(page, engine, css, change);
 
-        var full = Styled(page, css);
-        Assert.True(full.RestyledElements > 0);
-        var expected = Snapshot(page.Document);
+        // A second round on the same engine: flags or recorded changes the first round left behind would show now.
+        items[1].SetAttribute("class", "a");
+        items[1].SetAttribute("data-x", "2");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        AssertSameAsFull(page, engine, css, change + " and a second change");
+    }
 
-        Assert.Equal(expected.Count, incremental.Count);
-        foreach (var (element, style) in expected)
+    [Fact]
+    public void An_attribute_no_rule_uses_restyles_only_the_element()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "p { color: rgb(255, 0, 0) } [data-x] + p { color: rgb(0, 128, 0) }");
+
+        items[2].SetAttribute("title", "x");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(1, engine.RestyledElements);
+
+        // Used left of a sibling combinator: the item and the following items with their spans.
+        items[2].SetAttribute("data-x", "1");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(7, engine.RestyledElements);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(items[3]).Color);
+    }
+
+    [Fact]
+    public void An_attribute_the_descendants_look_at_restyles_the_subtree()
+    {
+        var page = Page(out var items, out _);
+        var engine = Styled(page, "span:lang(de) { color: rgb(0, 128, 0) }");
+
+        items[2].SetAttribute("lang", "de");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of((Element)items[2].FirstChild!).Color);
+    }
+
+    [Fact]
+    public void Inserting_a_first_option_restyles_the_option_that_was_checked_by_default()
+    {
+        var page = new StyledDocument();
+        var select = page.Add("select");
+        page.Add(select, "option");
+        page.Add(select, "option");
+        const string Css = "option { color: rgb(255, 0, 0) } option:checked { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+
+        select.InsertBefore(page.Document.CreateElement("option"), select.FirstChild);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        AssertSameAsFull(page, engine, Css, "an option inserted");
+    }
+
+    [Fact]
+    public void Inserting_right_to_left_text_restyles_an_element_with_dir_auto()
+    {
+        var page = new StyledDocument();
+        var box = page.Add("div", ("dir", "auto"));
+        page.Add(box, "span");
+        const string Css = "div:dir(rtl) { color: rgb(0, 128, 0) } :dir(rtl) > span { font-size: 30px }";
+        var engine = Styled(page, Css);
+
+        box.InsertBefore(page.Document.CreateTextNode("\u05E9\u05DC\u05D5\u05DD"), box.FirstChild);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        AssertSameAsFull(page, engine, Css, "right-to-left text inserted");
+    }
+
+    [Fact]
+    public void Inserting_a_sibling_before_a_shadow_host_restyles_its_host_rules()
+    {
+        var page = new StyledDocument();
+        var list = page.Add("div");
+        var host = page.Add(list, "div");
+        var root = host.AttachShadow(ShadowRootMode.Open);
+        page.Add(root, "span");
+        var parser = new AngleSharpCssParser();
+        var engine = new AngleSharpStyleEngine(parser);
+        engine.SetStyleSheets(page.Document, []);
+        engine.SetShadowStyleSheets(root,
+            [parser.ParseStyleSheet(":host(:first-child) { color: rgb(0, 128, 0) } :host { color: rgb(255, 0, 0) }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(host).Color);
+
+        list.InsertBefore(page.Document.CreateElement("p"), host);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), StyledDocument.Of(host).Color);
+    }
+
+    [Fact]
+    public void A_class_on_a_slotted_element_restyles_its_slotted_siblings_for_nth_child_of()
+    {
+        var page = new StyledDocument();
+        var host = page.Add("div");
+        var items = new Element[4];
+        for (var i = 0; i < items.Length; i++)
         {
-            Assert.True(Equals(style, incremental[element]),
-                $"<{element.LocalName} class=\"{element.GetAttribute("class")}\" id=\"{element.Id}\"> differs after {change}");
+            items[i] = page.Add(host, "p");
         }
+
+        var root = host.AttachShadow(ShadowRootMode.Open);
+        page.Add(root, "slot");
+        const string Css = "p { color: rgb(255, 0, 0) } p:nth-child(odd of .a) { color: rgb(0, 128, 0) }";
+        var engine = Styled(page, Css);
+
+        items[0].SetAttribute("class", "a");
+        items[2].SetAttribute("class", "a");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        items[0].SetAttribute("class", "");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(items[2]).Color);
+        AssertSameAsFull(page, engine, Css, "a slotted class removed");
     }
 
     [Fact]
@@ -310,6 +412,22 @@ public sealed class DomChangeInvalidationTests
             case "class-on-span":
                 ((Element)items[4].FirstChild!).SetAttribute("class", "a");
                 break;
+        }
+    }
+
+    // The styles of the incremental update against a full recomputation by a new engine (which leaves its styles in place).
+    private static void AssertSameAsFull(StyledDocument page, AngleSharpStyleEngine engine, string css, string change)
+    {
+        var incremental = Snapshot(page.Document);
+        var full = Styled(page, css);
+        Assert.True(full.RestyledElements > 0 && full != engine);
+        var expected = Snapshot(page.Document);
+
+        Assert.Equal(expected.Count, incremental.Count);
+        foreach (var (element, style) in expected)
+        {
+            Assert.True(Equals(style, incremental[element]),
+                $"<{element.LocalName} class=\"{element.GetAttribute("class")}\" id=\"{element.Id}\"> differs after {change}");
         }
     }
 

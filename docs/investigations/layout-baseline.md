@@ -232,8 +232,9 @@ after on the ticket branch. The counts do not depend on the machine.
   weight; the inserted item is styled alone, a removal restyles nothing: the page has no structural rule (`:nth-*`,
   `:first/last/only-*`, `+`, `~`) that could match a list item (the user-agent sheet's `summary:first-of-type` counts only
   where a summary is among the children), no `:empty` and no `:has()`.
-- Still coarse: an attribute other than class, id and style restyles the element with its subtree (presentational hints,
-  `:lang()`, `:dir()` and `:disabled` look at ancestors), its siblings only as the sets ask; in a document with shadow trees
-  a class, id or attribute change restyles the element's subtree (`:host()`, `:host-context()`, `::slotted()`); sheet
-  changes restyle everything (their own ticket).
+- Still coarse: an attribute no selector uses still restyles its element (presentational hints, `attr()`), and `lang`, `dir`,
+  `disabled`, `contenteditable`, `inert`, a table's `border` and `cellpadding` and the body's link colours restyle its
+  subtree; a shadow host, a slotted element, the siblings of a shadow host and, where a shadow tree's rules use
+  `:host-context()`, every changed element restyle their subtree; sheet changes restyle everything (their own ticket).
+  Details in `docs/architecture/contracts.md` 9.151.
 - The benchmark times were not measured again for this ticket.

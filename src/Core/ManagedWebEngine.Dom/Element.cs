@@ -313,23 +313,30 @@ public class Element : Node
     /// The class names that were added or removed since the style engine last looked (#1615; a name added and removed again
     /// stays in); null for none. Set with <see cref="NodeFlags.AttributeStyleDirty"/>.
     /// </summary>
-    public List<string>? ChangedClasses { get; private set; }
+    public IReadOnlyList<string>? ChangedClasses => _changedClasses;
 
     /// <summary>The old and the new id since the style engine last looked (#1615); null for none.</summary>
-    public List<string>? ChangedIds { get; private set; }
+    public IReadOnlyList<string>? ChangedIds => _changedIds;
 
-    /// <summary>The local names of the other attributes (style included) that changed since the style engine last looked (#1615); null for none.</summary>
-    public List<string>? ChangedAttributes { get; private set; }
+    /// <summary>
+    /// The local names of the attributes whose value changed since the style engine last looked (#1615), class and id
+    /// included (attribute selectors see their whole value); null for none.
+    /// </summary>
+    public IReadOnlyList<string>? ChangedAttributes => _changedAttributes;
+
+    private List<string>? _changedClasses;
+    private List<string>? _changedIds;
+    private List<string>? _changedAttributes;
 
     /// <summary>Called by the style engine after it handled the class, id and attribute changes.</summary>
     public void ClearChangedAttributes()
     {
-        ChangedClasses = null;
-        ChangedIds = null;
-        ChangedAttributes = null;
+        _changedClasses = null;
+        _changedIds = null;
+        _changedAttributes = null;
     }
 
-    private int ChangeCount => (ChangedClasses?.Count ?? 0) + (ChangedIds?.Count ?? 0) + (ChangedAttributes?.Count ?? 0);
+    private int ChangeCount => (_changedClasses?.Count ?? 0) + (_changedIds?.Count ?? 0) + (_changedAttributes?.Count ?? 0);
 
     // The classes in one of the lists but not in the other.
     private void RecordChangedClasses(ClassList old, ClassList current)
@@ -338,7 +345,7 @@ public class Element : Node
         {
             if (!current.Contains(old[i]))
             {
-                Record(ChangedClasses ??= [], old[i]);
+                Record(_changedClasses ??= [], old[i]);
             }
         }
 
@@ -346,7 +353,7 @@ public class Element : Node
         {
             if (!old.Contains(current[i]))
             {
-                Record(ChangedClasses ??= [], current[i]);
+                Record(_changedClasses ??= [], current[i]);
             }
         }
     }
@@ -355,11 +362,11 @@ public class Element : Node
     {
         if (id is not null)
         {
-            Record(ChangedIds ??= [], id);
+            Record(_changedIds ??= [], id);
         }
     }
 
-    private void RecordChangedAttribute(string name) => Record(ChangedAttributes ??= [], name);
+    private void RecordChangedAttribute(string name) => Record(_changedAttributes ??= [], name);
 
     private static void Record(List<string> list, string name)
     {
