@@ -49,7 +49,6 @@ css/CSS2/backgrounds/background-image-applies-to-014.xht
 css/CSS2/backgrounds/background-image-applies-to-015.xht
 css/CSS2/backgrounds/background-reset-001.xht
 css/CSS2/backgrounds/background-root-020.xht
-css/CSS2/backgrounds/background-root-103.xht
 css/CSS2/borders/border-001.xht
 css/CSS2/borders/border-bottom-001.xht
 css/CSS2/borders/border-bottom-006.xht
