@@ -16,6 +16,9 @@ public interface IStyleEngine
     /// Replaces the page's style sheets that apply to the document: user, then author sheets in document order (with the
     /// fetched targets of @import before the sheet that imports them). The style engine brings and applies its own
     /// user-agent style sheet first (#1125, design 9.3); a sheet passed with origin UserAgent still cascades as UA.
+    /// An engine may compare the sheets with those of the last call by reference (#1616): pass an unchanged sheet, and the
+    /// unchanged rules of a changed one, as the same instances, so it restyles only what the changed rules can match; new
+    /// instances of the same content restyle the whole document.
     /// </summary>
     void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
 
@@ -35,7 +38,9 @@ public interface IStyleEngine
     /// Sets the author style sheets of a shadow tree (CSS Scoping 3): its <c>&lt;style&gt;</c> and
     /// <c>&lt;link rel=stylesheet&gt;</c> sheets in tree order, then its adopted sheets. They style the shadow tree, its host
     /// (<c>:host</c>) and the elements slotted into its slots (<c>::slotted()</c>); the document's sheets do not reach into it.
-    /// Marks the host's subtree dirty. No default implementation: an engine without it would leave every shadow tree unstyled.
+    /// Marks dirty what the changed sheets restyle: the host's subtree, or (#1616) only the elements the new or removed rules
+    /// can match; the sheets are compared with the last call's by reference as in <see cref="SetStyleSheets"/>. No default
+    /// implementation: an engine without it would leave every shadow tree unstyled.
     /// </summary>
     void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets);
 

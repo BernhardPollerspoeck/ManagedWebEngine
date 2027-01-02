@@ -176,6 +176,11 @@ internal sealed partial class BrowsingContext : IDisposable
         }
     }
 
+    // The parsed sheet of each style element in a shadow tree with the text it was parsed from (#1616).
+    private readonly ConditionalWeakTable<Element, ShadowElementSheet> _shadowElementSheets = [];
+
+    private sealed record ShadowElementSheet(string Text, StyleSheet Sheet);
+
     private void CollectShadowSheets(Document document, ShadowRoot root, Node parent, List<StyleSheet> sheets)
     {
         var baseUrl = BaseUrl ?? document.Url;
@@ -192,17 +197,20 @@ internal sealed partial class BrowsingContext : IDisposable
                 var text = element.TextContent ?? string.Empty;
                 // Refused by the CSP: neither its text nor a CSSOM change of it applies.
                 var refused = Refused(CspOf(document).CheckInline(CspInline.Style, text, element.Nonce), document);
+                // Parsed once per text (#1616): an unchanged style element hands the style engine the same sheet again.
+                var parsed = _shadowElementSheets.TryGetValue(element, out var entry) && entry.Text == text ? entry.Sheet : null;
                 if (!refused && element.CssSheet is { Version: > 0 } cssom && cssom.SourceText == text)
                 {
                     // Changed through CSSOM (#1452): its rules' text, without the imports of the original text.
                     if (!cssom.Disabled)
                     {
-                        sheets.Add(CssomSheet(cssom, baseUrl, document.Mode));
+                        sheets.Add(CssomSheet(cssom, baseUrl, document.Mode, parsed));
                     }
                 }
                 else if (!refused)
                 {
-                    var sheet = ParseSheet(text, baseUrl, document.Mode);
+                    var sheet = parsed ?? ParseSheet(text, baseUrl, document.Mode);
+                    _shadowElementSheets.AddOrUpdate(element, new ShadowElementSheet(text, sheet));
                     if (sheet.Rules.OfType<ImportRule>().Any())
                     {
                         // A style element with @import: its imported sheets load first (once per document, base URL and text).
@@ -2967,15 +2975,17 @@ internal sealed partial class BrowsingContext : IDisposable
     private sealed record ElementSheets(string? Key, List<StyleSheet> Sheets);
 
     /// <summary>
-    /// The sheets of the document tree in tree order (#1452): each style element's (parsed again when its text changed, a
-    /// script-inserted one on first sight) and each style sheet link's once loaded; a sheet changed through CSSOM in place of
-    /// the element's own sheet (its imports stay), a disabled sheet left out.
+    /// The sheets of the document tree in tree order (#1452; #1616: from the style and link elements the document keeps):
+    /// each style element's (parsed again when its text changed, a script-inserted one on first sight) and each style sheet
+    /// link's once loaded; a sheet changed through CSSOM in place of the element's own sheet (its imports stay), a disabled
+    /// sheet left out.
     /// </summary>
     private List<StyleSheet> CollectDocumentSheets(Document document)
     {
         var baseUrl = BaseUrl ?? document.Url;
         var sheets = new List<StyleSheet>();
-        foreach (var element in Elements(document))
+        // The document keeps its style and link elements as they are inserted and removed (#1616): no walk over the document.
+        foreach (var element in document.StyleSheetElements())
         {
             List<StyleSheet> own;
             var cssom = element.CssSheet is { Version: > 0 } changed ? changed : null;
@@ -3020,7 +3030,8 @@ internal sealed partial class BrowsingContext : IDisposable
                 if (!cssom.Disabled)
                 {
                     sheets.AddRange(own.Take(own.Count - 1));
-                    sheets.Add(CssomSheet(cssom, cssom.BaseHref is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode));
+                    sheets.Add(CssomSheet(cssom, cssom.BaseHref is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode,
+                        own[^1]));
                 }
             }
             else
@@ -3082,6 +3093,23 @@ internal sealed partial class BrowsingContext : IDisposable
             return;
         }
 
+        // The same sheet under the same media stays the same instance (#1616): the style engine compares the sheets by
+        // reference, and a new wrapper would restyle the whole document.
+        var cached = 0;
+        for (var i = start; i < sheets.Count; i++)
+        {
+            if (_mediaSheets.TryGetValue(sheets[i], out var wrapped) && wrapped.Media == media && wrapped.Mode == mode)
+            {
+                sheets[i] = wrapped.Sheet;
+                cached++;
+            }
+        }
+
+        if (cached == sheets.Count - start)
+        {
+            return;
+        }
+
         // A media query list that does not parse matches nothing (Media Queries 4, §3.2: not all).
         if ((ParseSheet("@media " + media + " {}", sheets[start].BaseUrl, mode).Rules is [MediaRule { Media: var parsed }]
                 ? parsed
@@ -3093,24 +3121,146 @@ internal sealed partial class BrowsingContext : IDisposable
 
         for (var i = start; i < sheets.Count; i++)
         {
-            sheets[i] = sheets[i] with { Rules = [new MediaRule(queries, sheets[i].Rules)] };
+            if (_mediaSheets.TryGetValue(sheets[i], out var wrapped) && wrapped.Sheet == sheets[i])
+            {
+                // Already the wrapper of the cache (found above).
+                continue;
+            }
+
+            var sheet = sheets[i] with { Rules = [new MediaRule(queries, sheets[i].Rules)] };
+            _mediaSheets.AddOrUpdate(sheets[i], new MediaSheet(media, mode, sheet));
+            _mediaSheets.AddOrUpdate(sheet, new MediaSheet(media, mode, sheet));
+            sheets[i] = sheet;
         }
     }
 
-    /// <summary>The parsed sheet of a CSSOM sheet's rules, cached on it per version.</summary>
-    private StyleSheet CssomSheet(CssStyleSheet cssom, Url baseUrl, DocumentMode mode)
+    // The sheets of style and link elements with a media attribute wrapped in its media rule (ApplyMedia), by the sheet they
+    // wrap and, for themselves, by the wrapper (#1616).
+    private readonly ConditionalWeakTable<StyleSheet, MediaSheet> _mediaSheets = [];
+
+    private sealed record MediaSheet(string Media, DocumentMode Mode, StyleSheet Sheet);
+
+    /// <summary>
+    /// The parsed sheet of a CSSOM sheet's rules, cached on it per version. One rule inserted or deleted since the cached
+    /// version (insertRule, deleteRule) keeps the other parsed rules as they are (#1616), so the style engine sees the one
+    /// rule that changed and restyles only the elements it can match. <paramref name="initial"/> is the element's own parsed
+    /// sheet (from its text): the first change is compared with it and the sheet's rules before any change.
+    /// </summary>
+    private StyleSheet CssomSheet(CssStyleSheet cssom, Url baseUrl, DocumentMode mode, StyleSheet? initial = null)
     {
-        if (cssom.EngineData is not (int version, StyleSheet parsed) || version != cssom.Version)
+        if (cssom.EngineData is CssomParse cached && cached.Version == cssom.Version)
         {
-            // A constructed sheet's media (its options' or MediaList's) applies as a media rule around its rules.
-            var text = cssom.IsConstructed && cssom.ConstructedMedia.Trim() is { Length: > 0 } media
-                ? "@media " + media + " {\n" + cssom.Text + "\n}"
-                : cssom.Text;
-            parsed = ParseSheet(text, baseUrl, mode);
-            cssom.EngineData = (cssom.Version, parsed);
+            return cached.Sheet;
+        }
+
+        if (cssom.EngineData is null && initial is not null && !cssom.IsConstructed)
+        {
+            cssom.EngineData = new CssomParse(0, initial, OneToOne(cssom.InitialRules, initial.Rules) ? [.. cssom.InitialRules] : null);
+        }
+
+        var models = cssom.Rules.ToArray();
+        // A constructed sheet's media (its options' or MediaList's) applies as a media rule around its rules.
+        var media = cssom.IsConstructed ? cssom.ConstructedMedia.Trim() : string.Empty;
+        // Only one change since the cached parse: a rule's declarations changed in place as well would be missed otherwise.
+        var parsed = cssom.EngineData is CssomParse previous && previous.Version == cssom.Version - 1 && media.Length == 0
+            && previous.Sheet.BaseUrl.Equals(baseUrl)
+            ? OneRuleChanged(previous, models, baseUrl, mode)
+            : null;
+        if (parsed is null)
+        {
+            parsed = ParseSheet(media.Length > 0 ? "@media " + media + " {\n" + cssom.Text + "\n}" : cssom.Text, baseUrl, mode);
+            cssom.EngineData = new CssomParse(cssom.Version, parsed, media.Length == 0 && OneToOne(models, parsed.Rules) ? models : null);
+        }
+        else
+        {
+            cssom.EngineData = new CssomParse(cssom.Version, parsed, models);
         }
 
         return parsed;
+    }
+
+    // A CSSOM sheet's parsed sheet of one version, with the rules it was parsed from where each of them is the parsed rule at
+    // its index (OneToOne), else null: then the next change parses the whole sheet again.
+    private sealed record CssomParse(int Version, StyleSheet Sheet, CssRuleModel[]? Models);
+
+    // True if each CSSOM rule is the parsed rule at its index (#1616). The CSSOM keeps rules the style engine's parser drops
+    // (unknown at-rules, selectors it cannot map) and the parser flattens nested style rules into several, so equal counts
+    // alone do not make the indexes match.
+    private static bool OneToOne(IReadOnlyList<CssRuleModel> models, IReadOnlyList<CssRule> rules)
+    {
+        if (models.Count != rules.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < models.Count; i++)
+        {
+            if (!SameRule(models[i], rules[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string WithoutWhitespace(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
+
+    // The same kind of rule; a style rule with the same selector (whitespace aside) and no nested rules.
+    private static bool SameRule(CssRuleModel model, CssRule rule) => (model.Kind, rule) switch
+    {
+        (CssRuleKind.Style, StyleRule style) => !model.Body.Contains('{') && WithoutWhitespace(model.Prelude) == WithoutWhitespace(style.SelectorText),
+        (CssRuleKind.Import, ImportRule) or (CssRuleKind.Media, MediaRule) or (CssRuleKind.FontFace, FontFaceRule)
+            or (CssRuleKind.Page, PageRule) or (CssRuleKind.Keyframes, KeyframesRule) or (CssRuleKind.Supports, SupportsRule)
+            or (CssRuleKind.LayerBlock, LayerBlockRule) or (CssRuleKind.LayerStatement, LayerStatementRule)
+            or (CssRuleKind.Container, ContainerRule) => true,
+        _ => false,
+    };
+
+    // The parsed sheet after one rule was inserted into or deleted from the rules of the previous parse: the other parsed
+    // rules kept, the inserted one parsed alone. Null if more changed, the previous parse has no rules to match (not one to
+    // one), or the inserted rule does not parse into exactly one rule of its kind.
+    private StyleSheet? OneRuleChanged(CssomParse previous, CssRuleModel[] models, Url baseUrl, DocumentMode mode)
+    {
+        var rules = previous.Sheet.Rules;
+        if (previous.Models is not { } before || Math.Abs(models.Length - before.Length) != 1)
+        {
+            return null;
+        }
+
+        var longer = models.Length > before.Length ? models : before;
+        var shorter = models.Length > before.Length ? before : models;
+        var index = 0;
+        while (index < shorter.Length && shorter[index] == longer[index])
+        {
+            index++;
+        }
+
+        for (var i = index; i < shorter.Length; i++)
+        {
+            if (shorter[i] != longer[i + 1])
+            {
+                return null;
+            }
+        }
+
+        var result = rules.ToList();
+        if (longer == before)
+        {
+            result.RemoveAt(index);
+        }
+        else
+        {
+            var inserted = ParseSheet(models[index].CssText, baseUrl, mode);
+            if (inserted.Rules.Count != 1 || !SameRule(models[index], inserted.Rules[0]))
+            {
+                return null;
+            }
+
+            result.Insert(index, inserted.Rules[0]);
+        }
+
+        return previous.Sheet with { Rules = result };
     }
 
     /// <summary>

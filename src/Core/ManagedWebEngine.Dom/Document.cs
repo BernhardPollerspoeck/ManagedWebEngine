@@ -534,11 +534,29 @@ public sealed class Document : Node
         }
     }
 
+    private readonly HashSet<Element> _styleSheetElements = [];
+
+    /// <summary>
+    /// The HTML style and link elements of the document tree (not of shadow trees) in tree order (#1616): kept as they are
+    /// inserted and removed, so the document's sheets are collected without walking the document.
+    /// </summary>
+    public List<Element> StyleSheetElements()
+    {
+        var elements = _styleSheetElements.ToList();
+        elements.Sort(Range.CompareTreeOrder);
+        return elements;
+    }
+
     internal void RegisterIds(Node root)
     {
         if (root is Element element && element.Id is { } id)
         {
             AddId(id, element);
+        }
+
+        if (root is Element { IsStyleSheetElement: true } sheetElement)
+        {
+            _styleSheetElements.Add(sheetElement);
         }
 
         for (var child = root.FirstChild; child is not null; child = child.NextSibling)
@@ -552,6 +570,11 @@ public sealed class Document : Node
         if (root is Element element && element.Id is { } id)
         {
             RemoveId(id, element);
+        }
+
+        if (root is Element { IsStyleSheetElement: true } sheetElement)
+        {
+            _styleSheetElements.Remove(sheetElement);
         }
 
         for (var child = root.FirstChild; child is not null; child = child.NextSibling)

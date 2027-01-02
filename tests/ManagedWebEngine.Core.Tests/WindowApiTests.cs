@@ -377,6 +377,124 @@ public sealed class WindowApiTests
         Assert.Contains("domain throws test SecurityError", console);
     }
 
+    // Twenty divs of class f: a page large enough that a full restyle shows in the restyle counts of the sheet tests (#1616).
+    private static readonly string Fillers = string.Concat(Enumerable.Repeat("<div class=\"f\">f</div>", 20));
+
+    [Fact]
+    public async Task A_style_element_a_script_inserts_into_the_head_restyles_only_the_elements_its_rules_can_match()
+    {
+        // #1616: the inserted element marks only its siblings and its parent, not the body after the head; its sheet is
+        // appended at the end of the order, so the style engine restyles only the elements in the buckets of its rules. The
+        // sheet of the style element with a media attribute stays the same wrapped sheet, so it is no change.
+        await using var session = await Session.OpenAsync($$"""
+            <style>div { color: rgb(255, 0, 0) }</style>
+            <style media="screen">p { margin: 0 }</style>
+            <div class="x">x</div>{{Fillers}}<p id="t">t</p>
+            <script>
+              window.colors = () => ['.x', '.f', '#t'].map(q => getComputedStyle(document.querySelector(q)).color).join(' ');
+            </script>
+            """);
+
+        var head = await session.StyleStepAsync("head", """
+            const added = document.createElement('style');
+            added.textContent = '.x { color: rgb(0, 128, 0) } #t { color: rgb(0, 0, 255) }';
+            document.head.appendChild(added)
+            """);
+        Assert.Null(head.Reason);
+        Assert.InRange(head.Restyled, 1, 8);
+        Assert.Contains("head rgb(0, 128, 0) rgb(255, 0, 0) rgb(0, 0, 255)", session.Console());
+    }
+
+    [Fact]
+    public async Task Cssom_insert_and_delete_rule_restyle_only_the_elements_the_rule_can_match()
+    {
+        // #1616: insertRule and deleteRule hand the style engine the one rule that changed (the other parsed rules stay the
+        // same objects), so it restyles only the elements in the rule's bucket; the styles are those a full recomputation
+        // gives. Two changes between two style updates parse the sheet again and restyle the whole document.
+        await using var session = await Session.OpenAsync($$"""
+            <style id="s">div { color: rgb(255, 0, 0) }</style>
+            <div class="x"><span id="xs">x</span></div>{{Fillers}}<p id="t">t</p><div id="host"></div>
+            <script>
+              window.s = document.getElementById('s').sheet;
+              const root = document.getElementById('host').attachShadow({ mode: 'open' });
+              // A style element in the shadow tree too: parsed once, it stays the same sheet for the style engine.
+              root.innerHTML = '<style>b { font-weight: bold }</style><b>1</b><b>2</b><b>3</b><b>4</b><em id="e">e</em>';
+              window.c = new CSSStyleSheet();
+              c.replaceSync('b { color: rgb(255, 0, 0) }');
+              root.adoptedStyleSheets = [c];
+              window.colors = () => [document.querySelector('.x'), document.getElementById('xs'), document.getElementById('t'),
+                document.querySelector('.f'), root.getElementById('e')]
+                .map(e => getComputedStyle(e).color).join(' ');
+            </script>
+            """);
+        // insertRule at the end of the element's sheet, its first CSSOM change: like an appended sheet.
+        var appended = await session.StyleStepAsync("end", "s.insertRule('.x { color: rgb(0, 128, 0) }', 1)");
+        Assert.Null(appended.Reason);
+        Assert.InRange(appended.Restyled, 1, 4);
+
+        // insertRule in the middle: the rule set is built again, only the p is restyled.
+        var middle = await session.StyleStepAsync("middle", "s.insertRule('#t { color: rgb(0, 0, 255) }', 0)");
+        Assert.Null(middle.Reason);
+        Assert.InRange(middle.Restyled, 1, 4);
+
+        // deleteRule of the .x rule (now the third).
+        var deleted = await session.StyleStepAsync("delete", "s.deleteRule(2)");
+        Assert.Null(deleted.Reason);
+        Assert.InRange(deleted.Restyled, 1, 4);
+
+        // insertRule into a constructed sheet a shadow root adopts.
+        var shadow = await session.StyleStepAsync("shadow", "c.insertRule('em { color: rgb(0, 128, 0) }', 1)");
+        Assert.Null(shadow.Reason);
+        Assert.InRange(shadow.Restyled, 1, 4);
+
+        // Two changes before the next style update: the sheet is parsed again as a whole.
+        var twice = await session.StyleStepAsync("twice", "s.insertRule('.f { color: rgb(0, 0, 255) }', 2); s.cssRules[0].style.color = 'rgb(1, 2, 3)'");
+        Assert.NotNull(twice.Reason);
+        Assert.True(twice.Restyled >= 20, $"restyled {twice.Restyled}");
+
+        var console = session.Console();
+        Assert.Contains("end rgb(0, 128, 0) rgb(0, 128, 0) rgb(0, 0, 0) rgb(255, 0, 0) rgb(255, 0, 0)", console);
+        Assert.Contains("middle rgb(0, 128, 0) rgb(0, 128, 0) rgb(0, 0, 255) rgb(255, 0, 0) rgb(255, 0, 0)", console);
+        Assert.Contains("delete rgb(255, 0, 0) rgb(255, 0, 0) rgb(0, 0, 255) rgb(255, 0, 0) rgb(255, 0, 0)", console);
+        Assert.Contains("shadow rgb(255, 0, 0) rgb(255, 0, 0) rgb(0, 0, 255) rgb(255, 0, 0) rgb(0, 128, 0)", console);
+        Assert.Contains("twice rgb(255, 0, 0) rgb(255, 0, 0) rgb(1, 2, 3) rgb(0, 0, 255) rgb(0, 128, 0)", console);
+    }
+
+    [Fact]
+    public async Task Cssom_rules_the_engine_drops_or_flattens_parse_the_sheet_again()
+    {
+        // #1616: the CSSOM keeps an @property rule the style engine's parser drops, and the parser flattens a nested rule
+        // into two; the indexes of the CSSOM rules then do not match the parsed rules, so deleteRule and insertRule parse the
+        // whole sheet again instead of removing or inserting the wrong parsed rule. A linked sheet's insertRule is taken
+        // alone; disabling it restyles the whole document.
+        await using var session = await Session.OpenAsync($$"""
+            <style id="s">@property --x { syntax: '*'; inherits: false; } .a { color: rgb(255, 0, 0); & .b { color: rgb(0, 0, 255) } }</style>
+            <link rel="stylesheet" href="/same.css">
+            <div class="a"><span class="b">b</span></div><div class="c">c</div>{{Fillers}}<p id="linked">l</p>
+            <script>
+              window.s = document.getElementById('s').sheet;
+              window.linked = document.querySelector('link').sheet;
+              window.colors = () => ['.a', '.b', '.c', '#linked'].map(q => getComputedStyle(document.querySelector(q)).color).join(' ');
+            </script>
+            """);
+        var dropped = await session.StyleStepAsync("dropped", "s.deleteRule(0)");
+        Assert.NotNull(dropped.Reason);
+        var nested = await session.StyleStepAsync("nested", "s.insertRule('.c { color: rgb(0, 128, 0) }', 1)");
+        Assert.NotNull(nested.Reason);
+        var linked = await session.StyleStepAsync("linked", "linked.insertRule('.c { color: rgb(0, 0, 255) }', linked.cssRules.length)");
+        Assert.Null(linked.Reason);
+        Assert.InRange(linked.Restyled, 1, 4);
+        var disabled = await session.StyleStepAsync("disabled", "linked.disabled = true");
+        Assert.Equal("a sheet was removed or disabled", disabled.Reason);
+        Assert.True(disabled.Restyled >= 20, $"restyled {disabled.Restyled}");
+
+        var console = session.Console();
+        Assert.Contains("dropped rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 0, 0) rgb(1, 2, 3)", console);
+        Assert.Contains("nested rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 128, 0) rgb(1, 2, 3)", console);
+        Assert.Contains("linked rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 0, 255) rgb(1, 2, 3)", console);
+        Assert.Contains("disabled rgb(255, 0, 0) rgb(0, 0, 255) rgb(0, 128, 0) rgb(0, 0, 0)", console);
+    }
+
     [Fact]
     public async Task Cssom_rule_classes_shadow_sheets_and_a_changed_style_text()
     {
@@ -1309,15 +1427,36 @@ public sealed class WindowApiTests
         /// <summary>The URLs the page requested, in order.</summary>
         public ConcurrentQueue<string> Requests { get; }
 
+        /// <summary>The style engine of the first browsing context (the page's), once the page opened.</summary>
+        public AngleSharpStyleEngine? StyleEngine { get; private set; }
+
+        /// <summary>
+        /// Runs <paramref name="script"/>, then logs <paramref name="name"/> with the page's <c>colors()</c> and renders a frame;
+        /// returns how many elements the page's style engine restyled meanwhile and its last reason for a full restyle (#1616).
+        /// </summary>
+        public async Task<(long Restyled, string? Reason)> StyleStepAsync(string name, string script)
+        {
+            var before = StyleEngine!.TotalRestyledElements;
+            await SendAsync(new EvaluateScript(Page, 1, script + "; console.log('" + name + "', colors())", false, false, null));
+            await FramePixelsAsync();
+            return (StyleEngine.TotalRestyledElements - before, StyleEngine.LastFullRestyleReason);
+        }
+
         public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null, string engine = "jint")
         {
+            AngleSharpStyleEngine? first = null;
             var http = new OnePage("<!DOCTYPE html>" + html);
             var services = Fakes.Services() with
             {
                 Http = http,
                 Html = new AngleSharpHtmlParser(),
                 CssParser = new AngleSharpCssParser(),
-                StyleEngine = parser => new AngleSharpStyleEngine(parser),
+                StyleEngine = parser =>
+                {
+                    var styles = new AngleSharpStyleEngine(parser);
+                    Interlocked.CompareExchange(ref first, styles, null);
+                    return styles;
+                },
                 Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
                 Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
                 LineBreaker = new UnicodeLineBreaker(),
@@ -1339,6 +1478,7 @@ public sealed class WindowApiTests
             }
 
             await session.FramePixelsAsync();
+            session.StyleEngine = Volatile.Read(ref first);
             return session;
         }
 

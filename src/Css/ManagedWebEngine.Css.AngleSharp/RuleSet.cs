@@ -37,18 +37,33 @@ internal sealed class RuleSet
 
     private readonly StyleEnvironment _environment;
 
+    // The order the next rule gets and the unlayered layer: rules appended later (#1616) continue both.
+    private int _order;
+    private readonly CascadeLayer _unlayered = new();
+
     public RuleSet(IReadOnlyList<StyleSheet> sheets, StyleEnvironment environment)
     {
         _environment = environment;
-        var order = 0;
-        var unlayered = new CascadeLayer();
         foreach (var sheet in sheets)
         {
-            Add(new RuleSource(sheet, null), sheet.Rules, sheet.Origin, environment, unlayered, ref order);
+            Add(new RuleSource(sheet, null), sheet.Rules, sheet.Origin, environment, _unlayered, ref _order);
         }
 
         var rank = 0;
-        unlayered.AssignRanks(ref rank);
+        _unlayered.AssignRanks(ref rank);
+    }
+
+    /// <summary>
+    /// Adds rules of <paramref name="sheet"/> after all rules of the set (#1616): a sheet appended at the end of the order, or
+    /// rules appended to the last sheet. The rules must declare no layer (the layers' ranks stay as they are); they cascade
+    /// in the unlayered layer, after every rule already in the set.
+    /// </summary>
+    public void Append(StyleSheet sheet, IReadOnlyList<CssRule> rules)
+    {
+        Add(new RuleSource(sheet, null), rules, sheet.Origin, _environment, _unlayered, ref _order);
+        // The quirks buckets are built from the buckets on first use: built again with the new rules.
+        _byIdQuirks = null;
+        _byClassQuirks = null;
     }
 
     /// <summary>Some rule sits in a @container rule (#1242): a container's new size restyles its subtree.</summary>
@@ -258,6 +273,38 @@ internal sealed class RuleSet
 
     /// <summary>Some :has() argument looks at following siblings: a change re-checks the siblings of the changed element too.</summary>
     public bool HasLooksAtSiblings { get; private set; }
+
+    /// <summary>
+    /// True if <paramref name="element"/> sits in a bucket of this set's rules (#1616): its id, one of its classes or its tag
+    /// is the key of some rule, or the set has a universal rule. Only such an element can match a rule of the set.
+    /// </summary>
+    public bool InBuckets(Element element)
+    {
+        if (_universal.Count > 0)
+        {
+            return true;
+        }
+
+        var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
+        if (element.Id is { } id && LookupId(id, quirks) is { Count: > 0 })
+        {
+            return true;
+        }
+
+        var classes = element.ClassList;
+        for (var i = 0; i < classes.Count; i++)
+        {
+            if (LookupClass(classes[i], quirks) is { Count: > 0 })
+            {
+                return true;
+            }
+        }
+
+        return _byTag.ContainsKey(element.LocalName);
+    }
+
+    /// <summary>True if some rule of the set has a universal rightmost compound (no id, class or tag to bucket it by).</summary>
+    public bool HasUniversalRules => _universal.Count > 0;
 
     /// <summary>True if some rule of the set is for a shadow host (:host), slotted elements (::slotted()) or parts (::part()).</summary>
     public bool HasShadowRules => _hostRules.Count > 0 || _slottedRules.Count > 0 || _partRules.Count > 0;

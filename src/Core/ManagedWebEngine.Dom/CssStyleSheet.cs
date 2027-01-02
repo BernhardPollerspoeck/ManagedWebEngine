@@ -34,7 +34,15 @@ public sealed class CssStyleSheet
         BaseHref = baseHref ?? href;
         OriginClean = originClean;
         _rules.AddRange(CssRuleModel.ParseList(text, this, null, allowImports: true));
+        InitialRules = [.. _rules];
     }
+
+    /// <summary>
+    /// The rules of an element's sheet as parsed from its text, before any CSSOM change (#1616): Core matches them with the
+    /// element's own parsed sheet, so the first insertRule or deleteRule keeps the other parsed rules. Empty for a
+    /// constructed sheet.
+    /// </summary>
+    public IReadOnlyList<CssRuleModel> InitialRules { get; } = [];
 
     /// <summary>The style or link element of the sheet; null for a constructed sheet.</summary>
     public Element? OwnerNode { get; }

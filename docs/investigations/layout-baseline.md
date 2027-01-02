@@ -537,6 +537,39 @@ fragment built straight into a `DocumentFragment` that replaces the div's childr
 is a small share, so the allocations hardly change. The times of this run (12.95 ms with a spread of ±43 ms, and 5.58 ms
 with ±25 ms) came on a busy host and cannot be compared with the 6.0 and 2.5 ms of #1613; rerun them on a quiet machine.
 
+## After incremental style sheets (#1616)
+
+A sheet appended at the end of the order, or one rule inserted or deleted through CSSOM, no longer drops the rule set and
+restyles the whole document: the rule set is extended (or built again for a rule inside the order) and only the elements in
+the buckets of the new or removed rules (id, class, tag) are restyled. A sheet inserted in the middle, removed or disabled,
+`@import`, `@layer`, `@keyframes`, universal, `:has()` and shadow-crossing rules still restyle the whole tree
+(`@font-face` and `@page` do not: the cascade never reads them); the style engine keeps the reason
+(`LastFullRestyleReason`, for tests; the real-sites summary has no column for it yet). The document keeps its style and
+link elements as they are inserted and removed, so collecting its sheets no longer walks the document.
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia and heise> <folder> --layout-metrics`,
+main (09ea03281) then the branch at 44141ed43 (a style or link element a script inserts no longer marks its parent's whole
+subtree: only its siblings and the parent alone), one run each, back to back on the same 2 cores with nothing else running:
+
+| Site | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| wikipedia | 5 → 5 | 10539 → 8328 | 4 → 4 | 5171 → 5392 | 4 → 4 | 23282 → 20287 | 16609 → 13981 |
+| heise | 8 → 13 | 8408 → 7255 | 6 → 11 | 2691 → 3949 | 5 → 10 | 13919 → 14280 | 8515 → 8421 |
+
+Wikipedia's style time drops by about a fifth and its longest style and layout task from 16.6 to 14.0 s; the number of
+recalculations stays. heise recalculates more often in the same settle time, each one cheaper (style time 8.4 → 7.3 s in
+13 instead of 8). One run each, so the figures move by some 10 % from run to run (the runs of earlier states
+gave 8215 → 7798 and 9509 → 8865 style ms for wikipedia). The long recalculations that remain come from DOM changes (the
+ticket for exact invalidation on DOM changes), from sheets that arrive before others (linked sheets and their @import
+targets load in any order, which restyles the whole document), or from the first styling of the page. Which of these it
+is needs the reason in the measurement.
+
+Correctness at 44141ed43: the WPT reftests with `--gate` 0 regressions (two pages whose render process ended in the full
+run passed three times with `--only`; `css/filter-effects/filter-effect-remove-unattached.html`, which an earlier run
+listed, fails alone on main 09ea03281 as well and passed in this run), the reference pages 115 of 115 unchanged (without
+`animations/` and `print/`; the two `webgpu/` pages differ only because the container has no GPU adapter), `css/cssom/`
+and `css/cssom-view/` 0 regressions, Acid2 passed.
+
 ## Measure again
 
 ```

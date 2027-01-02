@@ -165,13 +165,20 @@ public abstract partial class Node : EventTarget
         MarkAncestorsChildStyleDirty();
     }
 
+    /// <summary>Sets RuleStyleDirty on this node and ChildStyleDirty on its ancestors (the style engine, after a sheet change).</summary>
+    public void MarkRuleStyleDirty()
+    {
+        _flags |= NodeFlags.RuleStyleDirty;
+        MarkAncestorsChildStyleDirty();
+    }
+
     /// <summary>
-    /// Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty, StateStyleDirty, AttributeStyleDirty and ChildListStyleDirty;
-    /// called by the style engine after recomputing.
+    /// Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty, StateStyleDirty, AttributeStyleDirty, ChildListStyleDirty and
+    /// RuleStyleDirty; called by the style engine after recomputing.
     /// </summary>
     public void ClearStyleFlags() =>
         _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty
-            | NodeFlags.AttributeStyleDirty | NodeFlags.ChildListStyleDirty);
+            | NodeFlags.AttributeStyleDirty | NodeFlags.ChildListStyleDirty | NodeFlags.RuleStyleDirty);
 
     /// <summary>
     /// The layout's data of this node (#1478): the boxes it generated in the last layout, which the next layout keeps while the
@@ -727,7 +734,7 @@ public abstract partial class Node : EventTarget
 
     private static bool ContainsStyleSheetElement(Node node)
     {
-        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
+        if (node is Element { IsStyleSheetElement: true })
         {
             return true;
         }
@@ -843,6 +850,7 @@ public abstract partial class Node : EventTarget
 
         // Only the inserted node is restyled, with its subtree; the style engine adds this node and its other children where
         // structural selectors, :empty or :has() need them (#1615). An inserted root element or body is a full recalculation.
+        // A style or link element changes no other element: the style engine marks what its sheet's rules can match (#1616).
         MarkChildListStyleDirty();
         if (node is Element)
         {

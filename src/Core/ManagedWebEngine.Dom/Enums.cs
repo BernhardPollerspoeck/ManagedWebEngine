@@ -82,6 +82,13 @@ public enum NodeFlags : ushort
     /// that depend on its children (:empty, the validity of a form, :checked of a select's options, :dir() under dir=auto, ...).
     /// </summary>
     ChildListStyleDirty = 1 << 8,
+
+    /// <summary>
+    /// The rules that can match this element changed (a style sheet appended or one rule inserted or deleted, #1616): its
+    /// style is recomputed (its subtree too, if the style changed), but unlike <see cref="StyleDirty"/> its following
+    /// siblings are not, as the element itself did not change.
+    /// </summary>
+    RuleStyleDirty = 1 << 9,
 }
 
 /// <summary>The dynamic state of an element that the dynamic pseudo-classes match (:hover, :active, :focus, ...); set by Core from input.</summary>
