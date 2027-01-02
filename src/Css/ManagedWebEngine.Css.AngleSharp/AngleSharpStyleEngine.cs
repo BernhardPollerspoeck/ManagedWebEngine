@@ -343,6 +343,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             ContainerSizes = state.ContainerSizes,
             QueryContainers = state.QueryContainers,
+            UsesHostContext = state.UsesHostContext,
         };
         if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
         {
@@ -352,7 +353,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
-        LastUpdate = new StyleUpdateStats(RestyledElements, causes);
+        LastUpdate = new StyleUpdateStats(RestyledElements, causes | context.FullStyleCauses);
     }
 
     public IReadOnlyCollection<Element> GetQueryContainers(Document document)
@@ -415,6 +416,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             state.Rules = new RuleSet(state.Sheets ?? [], environment) { ContainerSizes = document.ContainerSizes };
             state.Environment = environment;
+            document.UsesHostContext |= state.Rules.HasHostContext;
         }
 
         return new StyleScope(state.Rules, document.UserAgentRules, root, outer);
@@ -437,8 +439,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         if (state.Rules is null || state.Environment != environment)
         {
-            state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = _documents.GetOrCreateValue(root.NodeDocument).ContainerSizes };
+            var document = _documents.GetOrCreateValue(root.NodeDocument);
+            state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = document.ContainerSizes };
             state.Environment = environment;
+            document.UsesHostContext |= state.Rules.HasHostContext;
         }
 
         return state.Rules.HasShadowRules ? state.Rules : null;
@@ -657,7 +661,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             // they are cleared here, or the next change inside the shadow tree would stop at it.
             var shadowScope = ShadowScope(shadowRoot, scope, context.Environment);
             UpdateChildList(shadowRoot.ChildNodes.GetEnumerator(), parentStyle,
-                forced || (shadowRoot.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0,
+                forced || (shadowRoot.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+                    || ForcesChildren(shadowRoot, shadowScope, context),
                 shadowScope.Rules.HasLooksAtSiblings && (shadowRoot.Flags & NodeFlags.ChildStyleDirty) != 0, shadowScope, context);
             shadowRoot.ClearStyleFlags();
             var siblingDirty = false;
@@ -665,7 +670,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             {
                 if (child is Element { AssignedSlot: null } unslotted)
                 {
-                    var dirty = (unslotted.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                    var dirty = scope.HasSiblingCombinators && (unslotted.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
                     var hasChangedForSiblings = Update(unslotted, parentStyle, forced || siblingDirty, scope.Rules.HasLooksAtSiblings, scope, context);
                     siblingDirty |= dirty || hasChangedForSiblings;
                 }
@@ -677,11 +682,23 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         if (parentNode is SlotElement { AssignedNodes.Count: > 0 } slot && scope.Outer is { } outer)
         {
             var siblingDirty = false;
+            if (outer.HasStructuralRules)
+            {
+                foreach (var node in slot.AssignedNodes)
+                {
+                    if (node is Element assigned && NeedsAllSiblings(assigned, outer, context))
+                    {
+                        forced = true;
+                        break;
+                    }
+                }
+            }
+
             foreach (var node in slot.AssignedNodes)
             {
                 if (node is Element element)
                 {
-                    var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                    var dirty = outer.HasSiblingCombinators && (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
                     var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, outer.Rules.HasLooksAtSiblings, outer, context);
                     siblingDirty |= dirty || hasChangedForSiblings;
                 }
@@ -690,8 +707,67 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return;
         }
 
-        UpdateChildList(parentNode.ChildNodes.GetEnumerator(), parentStyle, forced,
+        var forceChildren = !forced && ForcesChildren(parentNode, scope, context);
+        if (forceChildren && IsPageRoot(parentNode))
+        {
+            // All children of the document, its root element or the body: the whole page (#1613).
+            context.FullStyleCauses |= (parentNode.Flags & NodeFlags.ChildListStyleDirty) != 0 ? FullStyleCause.Insertion : FullStyleCause.Attribute;
+        }
+
+        UpdateChildList(parentNode.ChildNodes.GetEnumerator(), parentStyle, forced || forceChildren,
             scope.Rules.HasLooksAtSiblings && (parentNode.Flags & NodeFlags.ChildStyleDirty) != 0, scope, context);
+    }
+
+    // The document, its root element or the body: their subtree is the whole page (as Node.MarkSubtreeStyleDirty notes it).
+    private static bool IsPageRoot(Node node) =>
+        node is Document || node.ParentNode is Document || (node is Element { IsHtml: true, LocalName: "body" } && node.ParentNode?.ParentNode is Document);
+
+    // True if all children of the node are restyled with their subtrees (#1615): a child was inserted or removed and some
+    // selector is structural (:nth-*, :first/last/only-*, +, ~, :checked, :default, :indeterminate, the validity
+    // pseudo-classes) for one of them; a child needs it (NeedsAllSiblings); or a shadow host is among the children and the
+    // list or a child's class, id or attribute changed (the :host() rules of its shadow tree can test its place among its
+    // siblings, which the rules of this tree do not see).
+    private static bool ForcesChildren(Node parentNode, StyleScope scope, StyleContext context)
+    {
+        var flags = parentNode.Flags;
+        var childList = (flags & NodeFlags.ChildListStyleDirty) != 0;
+        if (childList && scope.IsStructuralFor(parentNode))
+        {
+            return true;
+        }
+
+        if ((flags & NodeFlags.ChildStyleDirty) == 0 || !(scope.HasStructuralRules || parentNode.NodeDocument.HasShadowRoots))
+        {
+            return false;
+        }
+
+        var host = false;
+        var changed = childList;
+        for (var child = parentNode.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                if (NeedsAllSiblings(element, scope, context))
+                {
+                    return true;
+                }
+
+                host |= element.ShadowRoot is not null;
+                changed |= (element.Flags & NodeFlags.AttributeStyleDirty) != 0;
+            }
+        }
+
+        return host && changed;
+    }
+
+    // True if the element's change restyles all its siblings: a class, id or attribute used in the argument of
+    // :nth-child(An+B of S), which counts the siblings in both directions, or with such a selector a restyle for another reason
+    // (its custom element state, a state change).
+    private static bool NeedsAllSiblings(Element element, StyleScope scope, StyleContext context)
+    {
+        var flags = element.Flags;
+        return (scope.HasNthOf && (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty)) != 0)
+            || ((flags & NodeFlags.AttributeStyleDirty) != 0 && (scope.InvalidationFor(element, context) & Invalidation.AllSiblings) != 0);
     }
 
     private void UpdateChildList(ChildNodeEnumerator children, ComputedStyle? parentStyle, bool forced, bool checkHas, StyleScope scope,
@@ -702,7 +778,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             if (children.Current is Element element)
             {
-                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+                // A restyled element restyles its following siblings only for sibling combinators (#1615).
+                var dirty = (scope.HasSiblingCombinators && (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
                     || (element.ChangedState & scope.SiblingStates) != ElementState.None;
                 var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, checkHas, scope, context);
                 siblingDirty |= dirty || hasChangedForSiblings;
@@ -710,11 +787,50 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         }
     }
 
-    // Returns true if a :has() result of the element changed that matters for its following siblings.
+    // Returns true if the following siblings must be restyled: a :has() result of the element changed that matters for them,
+    // a changed class, id or attribute is used left of a sibling combinator, or a child list change with a selector that
+    // depends on the element's children (:empty, the validity of a form, ...) and sibling combinators.
     private bool Update(Element element, ComputedStyle? parent, bool forced, bool checkHas, StyleScope scope, StyleContext context)
     {
         var flags = element.Flags;
         var changedState = element.ChangedState;
+        var invalidation = (flags & NodeFlags.AttributeStyleDirty) != 0 ? scope.InvalidationFor(element, context) : Invalidation.None;
+        var attributeSubtree = (invalidation & Invalidation.Subtree) != 0;
+        if ((flags & NodeFlags.ChildListStyleDirty) != 0 && scope.DependsOnChildren(element))
+        {
+            // :empty or the validity of the element may have changed with its children: the element, its subtree and for
+            // sibling combinators its following siblings.
+            invalidation |= Invalidation.Self | Invalidation.Subtree | (scope.HasSiblingCombinators ? Invalidation.Siblings : Invalidation.None);
+        }
+
+        var formChange = scope.HasFormStructural && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.AttributeStyleDirty)) != 0;
+        if (formChange && element is { IsHtml: true, LocalName: "select" or "form" } && AnyChangeBelow(element, FormChanged))
+        {
+            // :checked, :default, :indeterminate and the validity pseudo-classes look across the select's options and the
+            // form's controls and their attributes (the first submit button, the first enabled option, the radio group).
+            invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        if (formChange && ReferenceEquals(element, element.NodeDocument.DocumentElement) && AnyChangeBelow(element, RadioChanged))
+        {
+            // A radio group without a form spans the document (:indeterminate, the validity of a required radio button).
+            invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        if (scope.HasDir && (flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty)) != 0 && IsDirAuto(element)
+            && AnyChangeBelow(element, ChildListChanged))
+        {
+            // dir=auto takes the direction from the text of all descendants, and the descendants without a dir take its
+            // direction (:dir()).
+            invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        if (!forced && (invalidation & Invalidation.Subtree) != 0 && IsPageRoot(element))
+        {
+            // The root element's or the body's subtree is the whole page (#1613).
+            context.FullStyleCauses |= attributeSubtree ? FullStyleCause.Attribute : FullStyleCause.Insertion;
+        }
+
         var old = ElementStyle.Of(element);
         var has = scope.Rules.HasCompounds.Count > 0
             && (forced || checkHas || old is null || (flags & (NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
@@ -722,9 +838,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             : HasPositions.None;
         var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
             || (changedState & scope.AncestorStates) != ElementState.None
-            || (changedState != ElementState.None && element.ShadowRoot is not null) || (has & HasPositions.Subtree) != 0;
+            || (changedState != ElementState.None && element.ShadowRoot is not null) || (has & HasPositions.Subtree) != 0
+            || (invalidation & Invalidation.Subtree) != 0;
         var changed = false;
-        if (subtree || old is null || (changedState & scope.SubjectStates) != ElementState.None || (has & HasPositions.Subject) != 0)
+        if (subtree || old is null || (changedState & scope.SubjectStates) != ElementState.None || (has & HasPositions.Subject) != 0
+            || (invalidation & Invalidation.Self) != 0)
         {
             RestyledElements++;
             var style = Compute(element, parent, scope, context);
@@ -756,7 +874,69 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         element.ClearStyleFlags();
         element.ClearChangedState();
-        return (has & HasPositions.Siblings) != 0;
+        element.ClearChangedAttributes();
+        return (has & HasPositions.Siblings) != 0 || (invalidation & Invalidation.Siblings) != 0;
+    }
+
+    // True if the node or a descendant has the change: along the paths of the style flags only.
+    private static bool AnyChangeBelow(Node node, Func<Node, bool> changed)
+    {
+        if (changed(node))
+        {
+            return true;
+        }
+
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if ((child.Flags & (NodeFlags.ChildStyleDirty | NodeFlags.ChildListStyleDirty | NodeFlags.AttributeStyleDirty)) != 0
+                && AnyChangeBelow(child, changed))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A child was inserted into or removed from the node.
+    private static bool ChildListChanged(Node node) => (node.Flags & NodeFlags.ChildListStyleDirty) != 0;
+
+    // A child list change, or an attribute other than class, id and style changed (type, disabled, selected, name, ...).
+    private static bool FormChanged(Node node) => ChildListChanged(node) || FormAttributeChanged(node);
+
+    // An attribute of a radio button changed (checked, name, type), or an input's type changed (to or from radio).
+    private static bool RadioChanged(Node node) =>
+        node is Element { IsHtml: true, LocalName: "input" } input && FormAttributeChanged(node)
+        && (string.Equals(input.GetAttribute("type"), "radio", StringComparison.OrdinalIgnoreCase) || input.ChangedAttributes!.Contains("type"));
+
+    private static bool FormAttributeChanged(Node node)
+    {
+        if ((node.Flags & NodeFlags.AttributeStyleDirty) == 0 || node is not Element { ChangedAttributes: { } names })
+        {
+            return false;
+        }
+
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (names[i] is not ("class" or "id" or "style"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // An element whose direction comes from its text (HTML dir=auto, or a bdi without dir), as SelectorMatcher.IsRtl reads it.
+    private static bool IsDirAuto(Element element)
+    {
+        if (!element.IsHtml)
+        {
+            return false;
+        }
+
+        var dir = element.GetAttribute("dir");
+        return dir is null ? element.LocalName == "bdi" : dir.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
     }
 
     // Matches the rule set's :has() compounds against the element and returns the positions of those whose result changed
@@ -1097,6 +1277,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         public Dictionary<Element, Size> ContainerSizes { get; set; } = [];
 
         public bool UsesContainerUnits { get; set; }
+
+        /// <summary>The rules of one of the document's shadow trees use :host-context() (#1615).</summary>
+        public bool UsesHostContext { get; set; }
     }
 }
 
@@ -1142,6 +1325,12 @@ internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
 
     /// <summary>Set when a container query unit was resolved, so a container's new size restyles its subtree.</summary>
     public bool UsesContainerUnits { get; set; }
+
+    /// <summary>The rules of one of the document's shadow trees use :host-context() (#1615): a change restyles the subtree.</summary>
+    public bool UsesHostContext { get; init; }
+
+    /// <summary>The causes of a full style recalculation the traversal found itself (#1613, #1615): the whole page restyled for a change.</summary>
+    public FullStyleCause FullStyleCauses { get; set; }
 }
 
 /// <summary>
@@ -1158,6 +1347,34 @@ internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot?
     public ElementState AncestorStates => Rules.AncestorStates | (UserAgent?.AncestorStates ?? ElementState.None);
 
     public ElementState SiblingStates => Rules.SiblingStates | (UserAgent?.SiblingStates ?? ElementState.None);
+
+    public bool HasStructuralRules => Rules.HasStructuralRules || UserAgent?.HasStructuralRules == true;
+
+    public bool IsStructuralFor(Node parent) => Rules.IsStructuralFor(parent) || UserAgent?.IsStructuralFor(parent) == true;
+
+    public bool HasSiblingCombinators => Rules.HasSiblingCombinators || UserAgent?.HasSiblingCombinators == true;
+
+    public bool HasFormStructural => Rules.HasFormStructural || UserAgent?.HasFormStructural == true;
+
+    public bool HasDir => Rules.HasDir || UserAgent?.HasDir == true;
+
+    public bool DependsOnChildren(Element element) => Rules.DependsOnChildren(element) || UserAgent?.DependsOnChildren(element) == true;
+
+    public bool HasNthOf => Rules.HasNthOf || UserAgent?.HasNthOf == true;
+
+    // What the element's recorded class, id and attribute changes restyle (#1615). A shadow host (:host(), ::part() of its
+    // tree), a slotted element (::slotted()) and, where a shadow tree's rules use :host-context() (it looks at the host's
+    // ancestors), every element restyle their subtree, as the rules of the other trees are not in this scope.
+    public Invalidation InvalidationFor(Element element, StyleContext context)
+    {
+        var result = Rules.InvalidationFor(element) | (UserAgent?.InvalidationFor(element) ?? Invalidation.None);
+        if (element.ShadowRoot is not null || element.AssignedSlot is not null || context.UsesHostContext)
+        {
+            result |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        return result;
+    }
 }
 
 /// <summary>The style sheets of one shadow root and their rules for the last environment.</summary>

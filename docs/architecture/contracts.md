@@ -268,6 +268,8 @@ public enum NodeFlags : ushort
     StateStyleDirty = 1 << 4,   // an ElementState flag changed; the style engine decides what to recompute
     SelfLayoutDirty = 1 << 5,   // this node's boxes are built again (#1478)
     ChildLayoutDirty = 1 << 6,  // some flat-tree descendant has SelfLayoutDirty
+    AttributeStyleDirty = 1 << 7, // a class, the id or another attribute changed (Element.ChangedClasses/Ids/Attributes); the style engine decides (#1615)
+    ChildListStyleDirty = 1 << 8, // a child was inserted or removed; the style engine decides what else to restyle (#1615)
 }
 
 public abstract partial class Node
@@ -279,9 +281,17 @@ public abstract partial class Node
     public void ClearLayoutFlags();          // called by the layout when it built the node's boxes
     public object? LayoutData { get; set; } // the boxes the node generated in the last layout (only the layout uses it)
 }
+
+public partial class Element
+{
+    public IReadOnlyList<string>? ChangedClasses { get; }     // classes added or removed since the style engine looked (#1615)
+    public IReadOnlyList<string>? ChangedIds { get; }         // the old and the new id
+    public IReadOnlyList<string>? ChangedAttributes { get; }  // local names of the attributes whose value changed, class and id included
+    public void ClearChangedAttributes();                     // called by the style engine after it handled them
+}
 ```
 
-   Rules the DOM applies: inserting or removing a child marks the parent `SubtreeStyleDirty` (conservative: covers `:empty`, `:first-child`, sibling combinators); changing `id`, `class` or `style` marks the element `SubtreeStyleDirty`; changing any other attribute marks it `StyleDirty`; changing text data marks the text node `SelfLayoutDirty`. Every mutation marks its node `SelfLayoutDirty` (the parent for an insertion or removal, and the inserted node), which marks the document `LayoutDirty`; a new computed style marks its element (#1478, 9.134). These rules are deliberately coarse in M1; finer invalidation (selector-based invalidation sets) is a later refinement of the style engine, not of the DOM contract.
+   Rules the DOM applies (since #1615, 9.154): inserting a child marks the inserted element `SubtreeStyleDirty` and the parent `ChildListStyleDirty` and `ChildStyleDirty`, removing one marks the parent so (under a shadow host the host is marked `SubtreeStyleDirty`, as its children are assigned to slots again); changing an attribute records the changed classes, ids or attribute name on the element and marks it `AttributeStyleDirty` (`open` of a details element and `exportparts` still mark `SubtreeStyleDirty`; more than 32 recorded changes fall back to `SubtreeStyleDirty` on the element and its parent); changing text data marks the text node `SelfLayoutDirty`. Every mutation marks its node `SelfLayoutDirty` (the parent for an insertion or removal, and the inserted node), which marks the document `LayoutDirty`; a new computed style marks its element (#1478, 9.134). The style engine decides from the rules' invalidation sets what these flags restyle (9.154).
 
 2. **One mutation listener per document**, for Core (to schedule a rendering update) and later for `MutationObserver`, the inspector and the accessibility tree:
 
@@ -4481,3 +4491,14 @@ era, the legacy constructor, the day periods of en and de, "Sa.", the ranges of 
 different, day ranges with and without a weekday, different months; en-GB's four-digit short year) and
 `DateTimeFormatNamesTheLocalUtcZone` (a local zone Etc/UTC, its own TimeZoneInfo object, is named "UTC"). The legacy
 constructor of NumberFormat and DateTimeFormat is one pair of helpers (`ChainIntl`, `UnwrapIntl` in `IntlBuiltins.cs`).
+
+### 9.154 Fine style invalidation for DOM changes (#1615)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| 2.6 `NodeFlags` | inserting or removing a child marked the parent `SubtreeStyleDirty`; `id`, `class` and `style` marked the element `SubtreeStyleDirty`, other attributes `StyleDirty` | new `AttributeStyleDirty` (1 << 7) and `ChildListStyleDirty` (1 << 8), cleared by `ClearStyleFlags`; an insertion marks the inserted element `SubtreeStyleDirty` and the parent `ChildListStyleDirty`, a removal the parent; an attribute change marks `AttributeStyleDirty` | the DOM does not know the selectors, so it records what changed, as for the states (9.12); `body.appendChild(x)` styles `x`, not the page |
+| 2.6 `Element` | — | `ChangedClasses` (added or removed classes), `ChangedIds` (old and new id), `ChangedAttributes` (every changed attribute's local name, class and id included), `ClearChangedAttributes()`; read-only lists, null for none | the style engine's input for the invalidation sets |
+| 2.6 `StyleDirty`, `SubtreeStyleDirty` | a restyled element restyled its following siblings | unchanged meaning for their other callers; the following siblings come along only for sibling combinators (`+`, `~`) | the rule sets know whether any selector looks at preceding siblings |
+| 4.3.2 style engine (`RuleSet`, `AngleSharpStyleEngine`) | — | per class, id and attribute name the positions where selectors use it: subject (the element), left of a child or descendant combinator (its subtree), left of a sibling combinator (its following siblings), in the argument of `:nth-child(An+B of S)` (all children of the parent); structural selectors (`:nth-*`, `:first/last/only-*`, the compound right of `+`/`~`, `:checked`, `:default`, `:indeterminate`) by the tag of their compound; selectors that depend on the element's children (`:empty`, the validity of form, fieldset and select, the value of a textarea for `:placeholder-shown` and validity, `:disabled` under a fieldset's legend) by tag; with `:dir()` a child list change anywhere in an element with `dir=auto` (or a `bdi` without `dir`) restyles it with its subtree (its direction comes from the text of all descendants); with `:checked`, `:default`, `:indeterminate` or a validity pseudo-class (radio groups) a child list change or an attribute change (other than class, id and style) anywhere in a select or a form restyles it with its subtree, an attribute change of a radio button the document's (a radio group without a form); `:has()` stays with its own check | a class no selector uses restyles nothing, one used only in a subject restyles the element (inherited values go on to the children when its style changes) |
+| 9.152 `FullStyleCause` (#1613) | an insertion under the document, its root or the body noted `Insertion`, a class, id or style of the root or the body `Attribute` | the DOM notes `Insertion` only where an inserted element is the root or the body (or under a shadow host that is one), `Attribute` for `open`, `exportparts` and the fallback of more than 32 changes; the style engine notes `Insertion` or `Attribute` itself where it restyles all children or the subtree of the document, the root or the body (`StyleContext.FullStyleCauses`) | a full recalculation is counted only where one happens |
+| 4.3.2 | — | known limits: any attribute other than class and id restyles the element (presentational hints, `attr()`); `lang`, `dir`, `disabled`, `contenteditable`, `inert`, a table's `border` and `cellpadding` and the body's link colours restyle its subtree; a shadow host, a slotted element, the children of a parent with a shadow host among them (after a child list or attribute change) and, where a shadow tree's rules use `:host-context()`, every changed element restyle conservatively; sheet changes restyle everything (own ticket) | the rules of the other trees are not in the element's scope |

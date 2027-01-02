@@ -465,3 +465,32 @@ dotnet run --project tests/ManagedWebEngine.Benchmarks -c Release -- --style-gc-
 
 Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`
 under "Style and layout" and in `results.json` (`evidence.layout` of every engine result); the benchmarks in `summary.md`.
+
+## After the fine style invalidation (#1615)
+
+The style engine's count of restyled elements (`AngleSharpStyleEngine.RestyledElements`) per change on the page of
+`DomChangeBenchmarks` (a form, 2000 list items with a bold word each, 200 paragraphs with two inline elements each),
+measured with `DomChangeInvalidationTests.The_dom_change_benchmark_restyles_the_changed_item_only`
+(`tests/ManagedWebEngine.Css.AngleSharp.Tests`), which builds the same page and sheet; before on `main` at `09ea03281`,
+after on the ticket branch. The counts do not depend on the machine.
+
+| Change | Restyled before | Restyled after |
+|---|---:|---:|
+| ClassToggle (`active` on) | 2000 | 2 |
+| ClassToggle (`active` off) | 2000 | 2 |
+| ListInsert (the item inserted) | 4602 | 1 |
+| ListInsert (the item removed) | 4601 | 0 |
+
+- Before, a class switch restyled the item with its subtree and every following item with its subtree (the sibling
+  rule), about 1000 items and their bold words; an insert or a removal restyled the list with all its items and the 200
+  paragraphs after it.
+- After, the class switch restyles the item (`.active` is a subject) and its bold word, which inherits the new colour and
+  weight; the inserted item is styled alone, a removal restyles nothing: the page has no structural rule (`:nth-*`,
+  `:first/last/only-*`, `+`, `~`) that could match a list item (the user-agent sheet's `summary:first-of-type` counts only
+  where a summary is among the children), no `:empty` and no `:has()`.
+- Still coarse: an attribute no selector uses still restyles its element (presentational hints, `attr()`), and `lang`, `dir`,
+  `disabled`, `contenteditable`, `inert`, a table's `border` and `cellpadding` and the body's link colours restyle its
+  subtree; a shadow host, a slotted element, the siblings of a shadow host and, where a shadow tree's rules use
+  `:host-context()`, every changed element restyle their subtree; sheet changes restyle everything (their own ticket).
+  Details in `docs/architecture/contracts.md` 9.154.
+- The benchmark times were not measured again for this ticket.
