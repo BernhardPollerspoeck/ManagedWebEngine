@@ -291,6 +291,14 @@ public sealed class MessageSerializabilityTests
             RestyledElements = 12_000,
             FullStyleRecalcs = 3,
             FullStyleRecalcReasons = StyleRecalcReasons.Insertion | StyleRecalcReasons.StyleSheets,
+            ParseMs = 3.5f,
+            PaintMs = 4,
+            RasterMs = 5.25f,
+            BoxTreeMs = 6,
+            TextMs = 7.75f,
+            ImageDecodeMs = 8,
+            WaitMs = 9.5f,
+            OtherMs = 10,
         };
         var answer = new PerformanceMetricsReported(new PageId(3), 4, new PerformanceCounters(1234, 60, 12, 61, 7.25f, 60, 9.5f, 11, 13.75f, 250.5f, 300),
             new FramePhaseTimings(0.5f, 1.25f, 2, 3.5f), [task], new PageContentCounts(2, 150, 7, 1, 3, 120_000, 1, null),
@@ -309,6 +317,9 @@ public sealed class MessageSerializabilityTests
         Assert.NotEqual(answer, answer with { RestyledElements = 1 });
         Assert.NotEqual(answer, answer with { FullStyleRecalcs = [new(StyleRecalcReasons.Initial, 1)] });
         Assert.NotEqual(task, task with { StyleMs = 1 });
+        // The rest's split (#1648) travels too.
+        Assert.Equal((3.5f, 4f, 5.25f, 6f, 7.75f, 8f, 9.5f, 10f), (back.LongTasks[0].ParseMs, back.LongTasks[0].PaintMs, back.LongTasks[0].RasterMs,
+            back.LongTasks[0].BoxTreeMs, back.LongTasks[0].TextMs, back.LongTasks[0].ImageDecodeMs, back.LongTasks[0].WaitMs, back.LongTasks[0].OtherMs));
     }
 
     [Fact]
