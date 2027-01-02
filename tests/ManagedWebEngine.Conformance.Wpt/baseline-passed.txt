@@ -1909,6 +1909,7 @@ css/css-backgrounds/background-image-gradient-interpolation-repaint.html
 css/css-backgrounds/background-image-large-with-auto.html
 css/css-backgrounds/background-image-no-repeat-does-not-wrap.html
 css/css-backgrounds/background-image-none-gradient-repaint.html
+css/css-backgrounds/background-image-shared-stylesheet.html
 css/css-backgrounds/background-image-table-cells-straddling-no-repeat.html
 css/css-backgrounds/background-image-table-cells-zoomed.html
 css/css-backgrounds/background-image-with-border-radius-fidelity.html
@@ -2153,6 +2154,7 @@ css/css-conditional/container-queries/multicol-inside-container.html
 css/css-conditional/container-queries/no-layout-containment-baseline.html
 css/css-conditional/container-queries/pseudo-elements-002.html
 css/css-conditional/container-queries/query-style-color.html
+css/css-conditional/container-queries/resize-while-content-visibility-hidden.html
 css/css-conditional/container-queries/size-container-with-quotes.html
 css/css-conditional/container-queries/svg-foreignobject-no-size-container.html
 css/css-conditional/container-queries/svg-g-no-size-container.html
@@ -4479,6 +4481,8 @@ css/selectors/invalidation/any-link-attribute-removal.html
 css/selectors/invalidation/class-id-attr.html
 css/selectors/invalidation/negated-is-always-matches-negated-first-of-type-when-ancestor-changes.html
 css/selectors/invalidation/negated-is-always-matches-negated-last-of-type-when-ancestor-changes.html
+css/selectors/invalidation/negated-is-never-matches-negated-first-of-type-when-ancestor-changes.html
+css/selectors/invalidation/negated-is-never-matches-negated-last-of-type-when-ancestor-changes.html
 css/selectors/invalidation/negated-nth-child-when-ancestor-changes.html
 css/selectors/invalidation/negated-nth-last-child-when-ancestor-changes.html
 css/selectors/invalidation/nth-child-containing-ancestor.html
@@ -4500,7 +4504,17 @@ css/selectors/invalidation/nth-child-when-ancestor-changes.html
 css/selectors/invalidation/nth-child-when-sibling-changes.html
 css/selectors/invalidation/nth-last-child-containing-ancestor.html
 css/selectors/invalidation/nth-last-child-in-shadow-root.html
+css/selectors/invalidation/nth-last-child-of-attr.html
+css/selectors/invalidation/nth-last-child-of-class-prefix.html
+css/selectors/invalidation/nth-last-child-of-class.html
+css/selectors/invalidation/nth-last-child-of-id-prefix.html
+css/selectors/invalidation/nth-last-child-of-ids.html
+css/selectors/invalidation/nth-last-child-of-in-ancestor.html
+css/selectors/invalidation/nth-last-child-of-in-is.html
+css/selectors/invalidation/nth-last-child-of-in-shadow-root.html
+css/selectors/invalidation/nth-last-child-of-is.html
 css/selectors/invalidation/nth-last-child-of-pseudo-class.html
+css/selectors/invalidation/nth-last-child-of-sibling.html
 css/selectors/invalidation/nth-last-child-when-ancestor-changes.html
 css/selectors/invalidation/nth-last-child-when-sibling-changes.html
 css/selectors/invalidation/part-pseudo.html
@@ -4574,6 +4588,7 @@ css/selectors/sharing-in-svg-use.html
 css/selectors/text-emphasis-visited-inheritance.html
 css/selectors/text-fill-color-visited-inheritance.html
 css/selectors/text-stroke-color-visited-inheritance.html
+css/selectors/user-invalid-form-submission-invalidation.html
 css/selectors/visited-in-visited-compound.html
 css/selectors/visited-inheritance.html
 css/selectors/visited-nested.html
