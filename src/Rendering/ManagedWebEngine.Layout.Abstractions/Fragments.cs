@@ -144,6 +144,15 @@ public sealed class LineFragment : Fragment
 
     /// <summary>True if the line ends with a forced break (&lt;br&gt; or a preserved line feed), false for a soft wrap.</summary>
     public bool EndsWithForcedBreak { get; init; }
+
+    /// <summary>
+    /// The whole line before text-overflow: ellipsis cut it (#1607), null for a line that was not cut: its extent counts in
+    /// the scrollable overflow, and the paint phase cuts it again at the end of its scrolled container's visible part.
+    /// </summary>
+    public LineFragment? Unellipsized { get; init; }
+
+    /// <summary>The "…" of a line cut by text-overflow: ellipsis, as text fragments from x 0 of the line.</summary>
+    public IReadOnlyList<TextFragment>? Ellipsis { get; init; }
 }
 
 public sealed class TextFragment : Fragment

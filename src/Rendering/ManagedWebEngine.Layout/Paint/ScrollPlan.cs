@@ -41,6 +41,19 @@ internal sealed class ScrollPlan
 
     public void Unsupported() => Supported = false;
 
+    // The scroll containers with a line cut by text-overflow: ellipsis (#1607): the cut follows their scroll position.
+    private readonly HashSet<Node> _ellipsisContainers = [];
+
+    /// <summary>Notes that <paramref name="container"/> has a line cut by text-overflow: ellipsis.</summary>
+    public void Ellipsis(Node container) => _ellipsisContainers.Add(container);
+
+    /// <summary>
+    /// True when one of the containers with a cut line is scrolled sideways in <paramref name="offsets"/>: its line is cut at
+    /// the end of its visible part, which no shift expresses, so that frame is painted without scroll layers.
+    /// </summary>
+    public bool ScrollsAnEllipsis(IReadOnlyDictionary<Node, Point>? offsets) =>
+        offsets is not null && _ellipsisContainers.Any(node => offsets.TryGetValue(node, out var offset) && offset.X != 0);
+
     /// <summary>The shift of the scroll container <paramref name="box"/>'s content.</summary>
     public int Container(BoxFragment box)
     {

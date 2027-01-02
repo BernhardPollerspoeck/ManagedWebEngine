@@ -553,7 +553,8 @@ internal static class StackingContexts
         {
             var node = children[i] switch
             {
-                LineFragment line => HitChildren(line.Children, null, Add(origin, line.Offset), point, offsets),
+                // A line cut by text-overflow: ellipsis is hit over its whole text, as it shows when scrolled or focused (#1607).
+                LineFragment line => HitChildren((line.Unellipsized ?? line).Children, null, Add(origin, line.Offset), point, offsets),
                 // Positioned boxes and stacking contexts are hit through the layers of their stacking context.
                 BoxFragment box when Classify(box, parent) is StackingKind.StackingContext or StackingKind.Positioned => null,
                 BoxFragment box => HitBox(box, Add(origin, box.Offset), point, offsets),

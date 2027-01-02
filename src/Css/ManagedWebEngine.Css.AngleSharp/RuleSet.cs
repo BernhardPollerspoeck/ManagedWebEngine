@@ -140,7 +140,7 @@ internal sealed class RuleSet
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(_byId, id, quirks, element, result, scopeHost);
+            AddMatches(LookupId(id, quirks), element, result, this, scopeHost);
         }
 
         var classes = element.ClassList;
@@ -149,7 +149,7 @@ internal sealed class RuleSet
             // Every rule sits in one bucket: only a class the element names twice would find its rules twice.
             if (!NamedBefore(classes, i, quirks))
             {
-                AddMatches(_byClass, classes[i], quirks, element, result, scopeHost);
+                AddMatches(LookupClass(classes[i], quirks), element, result, this, scopeHost);
             }
         }
 
@@ -171,22 +171,34 @@ internal sealed class RuleSet
         return false;
     }
 
-    // Quirks mode matches ids and classes case-insensitively (Selectors 4, 6.6 and 6.7), so the lookup must too.
-    private void AddMatches(Dictionary<string, List<MatchedRule>> map, string key, bool quirks, Element element, List<MatchedRule> result, Element? scopeHost)
-    {
-        if (!quirks)
-        {
-            AddMatches(map.GetValueOrDefault(key), element, result, this, scopeHost);
-            return;
-        }
+    // Quirks mode matches ids and classes case-insensitively (Selectors 4, 6.6 and 6.7), so the lookup must too: through
+    // buckets by the key in any case, built once per rule set on the first lookup in a quirks document (#1617).
+    private Dictionary<string, List<MatchedRule>>? _byIdQuirks;
+    private Dictionary<string, List<MatchedRule>>? _byClassQuirks;
 
-        foreach (var (name, rules) in map)
+    private List<MatchedRule>? LookupId(string id, bool quirks) =>
+        quirks ? (_byIdQuirks ??= CaseInsensitive(_byId)).GetValueOrDefault(id) : _byId.GetValueOrDefault(id);
+
+    private List<MatchedRule>? LookupClass(string name, bool quirks) =>
+        quirks ? (_byClassQuirks ??= CaseInsensitive(_byClass)).GetValueOrDefault(name) : _byClass.GetValueOrDefault(name);
+
+    // The buckets merged by the key in any case, in the order of the case-sensitive buckets.
+    private static Dictionary<string, List<MatchedRule>> CaseInsensitive(Dictionary<string, List<MatchedRule>> map)
+    {
+        var result = new Dictionary<string, List<MatchedRule>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, rules) in map)
         {
-            if (string.Equals(name, key, StringComparison.OrdinalIgnoreCase))
+            if (result.TryGetValue(key, out var merged))
             {
-                AddMatches(rules, element, result, this, scopeHost);
+                merged.AddRange(rules);
+            }
+            else
+            {
+                result[key] = [.. rules];
             }
         }
+
+        return result;
     }
 
     private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost)

@@ -254,8 +254,46 @@ internal sealed partial class DomBindings
         });
         Accessor(_prototypes["Document"], "styleSheets", t => StyleSheets(ThisWrapper(t), This<Document>(t)));
         Accessor(_prototypes["ShadowRoot"], "styleSheets", t => StyleSheets(ThisWrapper(t), This<ShadowRoot>(t)));
+        AdoptedStyleSheets("Document", t => This<Document>(t));
+        AdoptedStyleSheets("ShadowRoot", t => This<ShadowRoot>(t));
         Accessor(_prototypes["Document"], "domain", t => This<Document>(t).Origin is { IsOpaque: false } origin ? origin.Host : string.Empty,
             (t, value) => Host.SetDocumentDomain(This<Document>(t), TypeConverter.ToString(value)));
+    }
+
+    // Parsed once per process: every realm with a document evaluates the same script (#1606).
+    private static readonly Prepared<Acornima.Ast.Script> AdoptedStyleSheetsPrepared =
+        Engine.PrepareScript(AdoptedStyleSheetsScript.Source, AdoptedStyleSheetsScript.SourceUrl);
+
+    /// <summary>Makes adoptedStyleSheets an observable array (#1606), over the accessors; once the realm's globals are set up.</summary>
+    internal void MakeAdoptedStyleSheetsObservable() => Engine.Call(Engine.Evaluate(AdoptedStyleSheetsPrepared));
+
+    // adoptedStyleSheets of Document and ShadowRoot: a new array of the sheets, and the setter that checks and sets them;
+    // AdoptedStyleSheetsScript makes them an observable array (#1606).
+    private void AdoptedStyleSheets(string interfaceName, Func<JsValue, Node> root)
+    {
+        Accessor(_prototypes[interfaceName], "adoptedStyleSheets", t =>
+            Engine.Intrinsics.Array.ConstructFast(CssomRules.AdoptedSheets(root(t)).Select(sheet => WrapSheet(sheet)).ToArray()),
+            (t, value) =>
+            {
+                var target = root(t);
+                if (value is not ObjectInstance list)
+                {
+                    throw TypeError($"Failed to set the 'adoptedStyleSheets' property on '{interfaceName}': The provided value cannot be converted to a sequence.");
+                }
+
+                var sheets = new List<CssStyleSheet>();
+                var length = (int)TypeConverter.ToLength(list.Get("length"));
+                for (var i = 0; i < length; i++)
+                {
+                    sheets.Add(list.Get(i) is StyleSheetWrapper wrapper && wrapper.Bindings == this
+                        ? wrapper.Sheet.IsConstructed
+                            ? wrapper.Sheet
+                            : throw DomError("NotAllowedError", $"Failed to set the 'adoptedStyleSheets' property on '{interfaceName}': Can't adopt non-constructed stylesheets.")
+                        : throw TypeError($"Failed to set the 'adoptedStyleSheets' property on '{interfaceName}': Failed to convert value to 'CSSStyleSheet'."));
+                }
+
+                CssomRules.SetAdoptedSheets(target, sheets);
+            });
     }
 
     private JsValue StyleSheets(NodeWrapper wrapper, Node root) =>

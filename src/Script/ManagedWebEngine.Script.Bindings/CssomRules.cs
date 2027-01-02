@@ -68,6 +68,23 @@ public static class CssomRules
         }
     }
 
+    /// <summary>The adopted sheets of a document or shadow root (CSSOM <c>adoptedStyleSheets</c>).</summary>
+    public static IReadOnlyList<CssStyleSheet> AdoptedSheets(Node root) =>
+        root is Document document ? document.AdoptedStyleSheets : ((ShadowRoot)root).AdoptedStyleSheets;
+
+    /// <summary>Sets the adopted sheets of a document or shadow root.</summary>
+    public static void SetAdoptedSheets(Node root, IReadOnlyList<CssStyleSheet> sheets)
+    {
+        if (root is Document document)
+        {
+            document.AdoptedStyleSheets = sheets;
+        }
+        else
+        {
+            ((ShadowRoot)root).AdoptedStyleSheets = sheets;
+        }
+    }
+
     /// <summary>The sheet of a link element while it is connected.</summary>
     public static CssStyleSheet? LinkSheet(Element link) => link.IsConnected ? link.CssSheet : null;
 

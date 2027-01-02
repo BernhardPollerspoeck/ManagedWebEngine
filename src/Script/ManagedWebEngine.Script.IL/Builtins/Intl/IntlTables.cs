@@ -4,7 +4,8 @@ namespace ManagedWebEngine.Script.IL;
 
 /// <summary>
 /// The own tables of what .NET globalization does not expose: the CLDR plural rules of the common languages, the relative
-/// time and list patterns of en, de and ja (other languages fall back to en), likely subtags and script names.
+/// time and list patterns of en, de and ja (other languages fall back to en), likely subtags and script names, and the date
+/// format data of en and de that .NET lacks (day periods, interval formats, #1605).
 /// </summary>
 internal static class IntlTables
 {
@@ -243,6 +244,46 @@ internal static class IntlTables
 
         return max;
     }
+
+    // ----- Date format data of en and de that .NET does not have (CLDR gregorian calendar, #1605) -----
+
+    /// <summary>
+    /// The flexible day period (CLDR dayPeriods, format context) of en and de at an hour, as ICU formats it (no midnight; noon
+    /// only at 12:00 sharp); null for other languages, which show .NET's AM/PM.
+    /// </summary>
+    public static string? DayPeriod(string language, string style, int hour, bool sharp) => language switch
+    {
+        "en" when hour == 12 && sharp => style == "narrow" ? "n" : "noon",
+        "en" => hour switch { >= 6 and < 12 => "in the morning", >= 12 and < 18 => "in the afternoon", >= 18 and < 21 => "in the evening", _ => "at night" },
+        "de" => hour switch
+        {
+            >= 5 and < 10 => "morgens",
+            >= 10 and < 12 => style == "long" ? "vormittags" : "vorm.",
+            12 => "mittags",
+            >= 13 and < 18 => style == "long" ? "nachmittags" : "nachm.",
+            >= 18 => "abends",
+            _ => "nachts",
+        },
+        _ => null,
+    };
+
+    /// <summary>The abbreviated weekday of CLDR's format context where .NET's differs: German's ends with a full stop ("Sa.").</summary>
+    public static string AbbreviatedWeekday(string language, string name) => language == "de" && !name.EndsWith('.') ? name + "." : name;
+
+    /// <summary>
+    /// Whether a date range of the language shows the fields both ends share once (CLDR intervalFormats of en and de:
+    /// "Jan 3 – 5, 2019"); other languages repeat the whole format.
+    /// </summary>
+    public static bool SharesRangeFields(string language) => language is "en" or "de";
+
+    /// <summary>
+    /// The dash between the ends of a date range: de writes it without spaces where only the day (without a weekday) or the
+    /// time differs ("3.–5. März", "03:00–03:30"), every other range and language with spaces.
+    /// </summary>
+    public static string RangeSeparator(string language, bool compact) => language == "de" && compact ? "–" : " – ";
+
+    /// <summary>What stays with a numeric day on both ends of a range: de's full stop ("3.–5."); null for other languages.</summary>
+    public static string? DaySuffix(string language) => language == "de" ? "." : null;
 
     // ----- Regional preferences of Intl Locale Info (a small part of CLDR's supplemental data, #1588) -----
 

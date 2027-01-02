@@ -92,6 +92,13 @@ public sealed class PaintPhase : IPaintPhase
             return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
         }
 
+        if (plan.ScrollsAnEllipsis(scrollOffsets))
+        {
+            // A cut line's container is scrolled sideways (#1607): this frame is painted without scroll layers, the next
+            // with them again once it is back at 0.
+            return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
+        }
+
         return plan.Apply(list, new Point(viewportCssPx.X, viewportCssPx.Y), scrollOffsets);
     }
 
@@ -160,7 +167,8 @@ public sealed class PaintPhase : IPaintPhase
     public DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets)
     {
         ArgumentNullException.ThrowIfNull(previous);
-        return ScrollPlan.Of(previous)?.Apply(previous, scroll, scrollOffsets);
+        // A scrolled container with a line cut by text-overflow: ellipsis needs a new paint (#1607): null, as without a plan.
+        return ScrollPlan.Of(previous) is { } plan && !plan.ScrollsAnEllipsis(scrollOffsets) ? plan.Apply(previous, scroll, scrollOffsets) : null;
     }
 
     public DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
@@ -181,16 +189,33 @@ public sealed class PaintPhase : IPaintPhase
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
             scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null, plan) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
+        var rootElement = root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document });
         // The canvas background (CSS Backgrounds 3, §2.11.2; #1332): the root element's background colour covers the whole
         // canvas, so the viewport too where the document is shorter than it; the root element's box does not paint it again.
-        if (backgrounds && root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document })
-                is { Style.BackgroundColor.A: > 0 } rootElement)
+        if (backgrounds && rootElement is { Style.BackgroundColor.A: > 0 })
         {
             builder.CanvasColorOwner = rootElement;
             builder.Items.Add(new FillRect(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), rootElement.Style.BackgroundColor));
         }
 
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
+
+        // The canvas's image layers (#1606): the root element's, or the body's when the root element has no background
+        // (HTML), painted under everything as the colour is, positioned in the root element's box and untouched by the
+        // transforms and clips of the root and the body (as Chrome); their own boxes do not paint them again.
+        if (backgrounds && rootElement is not null && CanvasImageOwner(rootElement) is { } canvasOwner)
+        {
+            // The body's whole background goes to the canvas: its colour too, under its image layers.
+            if (canvasOwner != rootElement && canvasOwner.Style.BackgroundColor.A > 0)
+            {
+                builder.CanvasColorOwner = canvasOwner;
+                builder.Items.Add(new FillRect(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), canvasOwner.Style.BackgroundColor));
+            }
+
+            builder.CanvasImageOwner = canvasOwner;
+            builder.PaintCanvasImages(canvasOwner, rootElement,
+                new Point(origin.X + rootElement.Offset.X, origin.Y + rootElement.Offset.Y));
+        }
         if (plan is not null)
         {
             builder.EnterShift(ScrollPlan.Page);
@@ -216,6 +241,23 @@ public sealed class PaintPhase : IPaintPhase
         {
             Layers = [.. builder.Layers.Where(layer => !inline.ContainsKey(layer.Id)).Select(layer => layer with { Items = Inline(layer.Items, inline) })],
         };
+    }
+
+    // The box whose background image layers are the canvas's: the root element's, else the body's if the root element has
+    // no background at all; null without image layers, and for a root element with a filter, which filters the canvas too:
+    // its box paints them then, inside the filter.
+    private static BoxFragment? CanvasImageOwner(BoxFragment rootElement)
+    {
+        var style = rootElement.Style;
+        if (style.Filter.Count > 0)
+        {
+            return null;
+        }
+
+        var owner = style.BackgroundColor.A == 0 && style.BackgroundLayers.All(layer => layer.Image is null)
+            ? rootElement.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { IsHtml: true, LocalName: HtmlNames.Body })
+            : rootElement;
+        return owner is not null && owner.Style.BackgroundLayers.Any(layer => layer.Image is not null) ? owner : null;
     }
 
     // The items with the DrawLayer of each of the given layers replaced by its items around its transform and opacity, the
@@ -385,8 +427,22 @@ public sealed class PaintPhase : IPaintPhase
         /// <summary>False for a printed page without background graphics (#1301): no background colours and images.</summary>
         public bool PaintBackgrounds { get; init; } = true;
 
-        /// <summary>The root element's box whose background colour the canvas painted already (#1332); null if none.</summary>
+        /// <summary>The box whose background colour the canvas painted already (#1332): the root element's, or the body's with its image layers (#1606); null if none.</summary>
         public BoxFragment? CanvasColorOwner { get; set; }
+
+        /// <summary>The box whose background image layers the canvas painted already (#1606): the root element's or the body's.</summary>
+        public BoxFragment? CanvasImageOwner { get; set; }
+
+        /// <summary>
+        /// The canvas's image layers (#1606): <paramref name="owner"/>'s layers over the whole viewport, positioned in the root
+        /// element's box at <paramref name="position"/>. Scroll layers cannot hold them: they move with the page.
+        /// </summary>
+        public void PaintCanvasImages(BoxFragment owner, BoxFragment rootElement, Point position)
+        {
+            plan?.Unsupported();
+            PaintBackground(owner.Style, owner.Background, new Rect(position.X, position.Y, rootElement.Size.Width, rootElement.Size.Height),
+                rootElement.Border, rootElement.Padding, default, null, position, canvas: true);
+        }
 
         private List<PushClip> _clips = [];
 
@@ -840,7 +896,7 @@ public sealed class PaintPhase : IPaintPhase
                         break;
                     case LineFragment line:
                         var linePosition = Add(parentPosition, line.Offset);
-                        foreach (var item in line.Children)
+                        foreach (var item in VisibleChildren(parent, line))
                         {
                             PaintInline(item, linePosition, decorations);
                         }
@@ -851,6 +907,28 @@ public sealed class PaintPhase : IPaintPhase
                         break;
                 }
             }
+        }
+
+        // A line cut by text-overflow: ellipsis in a scrolled container is cut again at the end of its visible part (CSS
+        // Overflow 4, 4.1; #1607): scrolled to its end, the line shows its whole text. A focused text control shows its whole
+        // line, as in Chrome, so its caret and selection can reach every character. With scroll layers the container is at 0
+        // here; the plan notes it, so a sideways scroll paints again (ScrollPlan.ScrollsAnEllipsis).
+        private IReadOnlyList<Fragment> VisibleChildren(BoxFragment parent, LineFragment line)
+        {
+            if (line is not { Unellipsized: { } full, Ellipsis: { } ellipsis } || !parent.IsScrollContainer || parent.Node is not { } node)
+            {
+                return line.Children;
+            }
+
+            if (node is Element { State: var state } && state.HasFlag(ElementState.Focus)
+                && FormControls.KindOf((Element)node) is FormControlKind.TextField or FormControlKind.TextArea)
+            {
+                return full.Children;
+            }
+
+            plan?.Ellipsis(node);
+            var scrollX = offsets is not null && offsets.TryGetValue(node, out var offset) ? offset.X : 0;
+            return scrollX == 0 ? line.Children : InlineFormattingContext.EllipsizeAt(full, ellipsis, scrollX + line.Size.Width).Children;
         }
 
         private void PaintInline(Fragment fragment, Point parentPosition, Decoration[] decorations)
@@ -1035,7 +1113,7 @@ public sealed class PaintPhase : IPaintPhase
         /// background-clip: text.
         /// </summary>
         private void PaintBackground(ComputedStyle style, IReadOnlyList<BackgroundImage?> images, Rect borderBox, Edges border, Edges padding,
-            CornerRadii radii, BoxFragment? textBox, Point position)
+            CornerRadii radii, BoxFragment? textBox, Point position, bool canvas = false)
         {
             if (!PaintBackgrounds)
             {
@@ -1044,7 +1122,7 @@ public sealed class PaintPhase : IPaintPhase
 
             var layers = style.BackgroundLayers;
             List<DrawGlyphs>? glyphs = null;
-            if (style.BackgroundColor.A > 0 && (textBox is null || textBox != CanvasColorOwner))
+            if (!canvas && style.BackgroundColor.A > 0 && (textBox is null || textBox != CanvasColorOwner))
             {
                 var clip = layers[^1].Clip;
                 if (PushLayerClip(clip, borderBox, border, padding, textBox, position, ref glyphs) is { } area)
@@ -1058,6 +1136,12 @@ public sealed class PaintPhase : IPaintPhase
                         Items.Add(new PopClip());
                     }
                 }
+            }
+
+            // The canvas painted this box's image layers already.
+            if (!canvas && textBox is not null && textBox == CanvasImageOwner)
+            {
+                return;
             }
 
             for (var i = layers.Count - 1; i >= 0; i--)
@@ -1102,6 +1186,12 @@ public sealed class PaintPhase : IPaintPhase
                 if (PushLayerClip(layer.Clip, borderBox, border, padding, textBox, position, ref glyphs) is not { } paintArea)
                 {
                     continue;
+                }
+
+                // A canvas layer paints the whole viewport.
+                if (canvas)
+                {
+                    paintArea = viewport;
                 }
 
                 if (rounded)

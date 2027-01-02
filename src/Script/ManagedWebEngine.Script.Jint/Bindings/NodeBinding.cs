@@ -120,6 +120,11 @@ internal sealed partial class DomBindings
             parent.InsertBefore(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)), parent.FirstChild);
             return JsValue.Undefined;
         });
+        Method(prototype, "replaceChildren", 0, (t, args) =>
+        {
+            NodeOperations.ReplaceChildren(This<Node>(t), NodesOrStrings(args));
+            return JsValue.Undefined;
+        });
         Method(prototype, "querySelector", 1, (t, args) =>
             Wrap(Host.QuerySelector(This<Node>(t), Text(args, 0, "querySelector"))));
         Method(prototype, "querySelectorAll", 1, (t, args) =>

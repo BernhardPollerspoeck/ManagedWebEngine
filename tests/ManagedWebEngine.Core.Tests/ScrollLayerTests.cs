@@ -149,6 +149,40 @@ public sealed class ScrollLayerTests
         Assert.Equal(Thumb, Pixel(pixels, x, bottom));
     }
 
+    [Fact]
+    public void A_page_with_a_cut_line_scrolls_composited_until_its_container_is_scrolled_sideways()
+    {
+        // #1607: a line cut by text-overflow: ellipsis in overflow: hidden keeps the page's scroll layers; only a sideways
+        // scroll of its container paints again, because the cut follows the scroll position.
+        const string html = """
+            <!DOCTYPE html>
+            <style>
+              body { margin: 0 }
+              #cut { width: 200px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 16px sans-serif }
+              .rest { height: 900px; background: linear-gradient(rgb(255, 255, 255), rgb(100, 100, 100)) }
+            </style>
+            <div id="cut">A long line that the ellipsis cuts at the end of the box until it is scrolled sideways</div>
+            <div class="rest"></div>
+            """;
+        var (document, pipeline, fragments, containers) = LayOut(html, new Layout.Paint.PaintPhase());
+        var (_, reference, _, _) = LayOut(html, new NoScrollLayersPaintPhase(new Layout.Paint.PaintPhase()));
+        using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(Width, Height));
+        using var referenceSurface = new SkiaPaintBackend().CreateSurface(new PixelSize(Width, Height));
+        var pixels = new byte[Width * 4 * Height];
+        var referencePixels = new byte[Width * 4 * Height];
+        var cut = Assert.Single(containers);
+
+        pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, default, null, new Dictionary<Node, Point>(), null);
+        Assert.True(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 100), null, new Dictionary<Node, Point>(), null).Composited);
+
+        var sideways = new Dictionary<Node, Point> { [cut.Element] = new Point(cut.Fragment.MaxScrollOffset.X, 0) };
+        Assert.True(cut.Fragment.MaxScrollOffset.X > 0);
+        Assert.False(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 100), null, sideways, null).Composited);
+        reference.PaintFrame(fragments, referenceSurface, 1, referencePixels, Width * 4, new Point(0, 100), null, sideways, null);
+        Assert.True(referencePixels.AsSpan().SequenceEqual(pixels), "the sideways scrolled frame differs from a fresh paint");
+        GC.KeepAlive(document);
+    }
+
     // Pages whose paint no scroll layer expresses: each with a box (#box) whose height a DOM change sets.
     public static TheoryData<string> PagesWithoutScrollLayers =>
     [
