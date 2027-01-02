@@ -70,10 +70,12 @@ internal sealed class NetworkBindings
             realm.Host.RevokeObjectUrl(Str(args, 0));
             return Undefined.Value;
         });
-        // setFormValue(internals, value, state) of ElementInternals (#1572). The files of a file input and a form's entries
-        // work on form controls, which the own engine does not bind yet, so no value reaches them.
+        // setFormValue(internals, value, state) of ElementInternals (#1572). The files of a file input work on form controls,
+        // which the own engine does not bind yet, so no value reaches them.
         Set(native, "setFormValue", 3, SetFormValue);
-        foreach (var name in (string[])["inputFiles", "formEntries", "setInputFiles", "formAssociatedEntries"])
+        // formEntries(form, submitter): the engine's entry list of the form (new FormData(form)), as Jint's (#1315).
+        Set(native, "formEntries", 2, FormEntries);
+        foreach (var name in (string[])["inputFiles", "setInputFiles", "formAssociatedEntries"])
         {
             Set(native, name, 2, _ => throw Operations.TypeError("Illegal invocation"));
         }
@@ -400,6 +402,24 @@ internal sealed class NetworkBindings
 
         bindings.SetFormValue(args[0], ToFormValue(args[1]), ToFormValue(args[2]));
         return Undefined.Value;
+    }
+
+    /// <summary>
+    /// formEntries(form, submitter): the form's entry list as [[name, value], ...], a file entry as [name, value, [name, type,
+    /// lastModified, bytes, relativePath]].
+    /// </summary>
+    private object FormEntries(object[] args)
+    {
+        if (WebIdl.Arg(args, 0) is not HostObject { Target: Element form })
+        {
+            return Runtime.CreateArray([]);
+        }
+
+        var submitter = WebIdl.Arg(args, 1) is HostObject { Target: Element element } ? element : null;
+        return Runtime.CreateArray([.. _realm.Host.FormEntryList(form, submitter).Select(entry => entry.File is { } file
+            ? Runtime.CreateArray([entry.Name, entry.Value,
+                Runtime.CreateArray([file.Name, file.Type, (double)file.LastModified, Binary(file.Bytes), file.RelativePath])])
+            : Runtime.CreateArray([entry.Name, entry.Value]))]);
     }
 
     private static FormValue? ToFormValue(object value)

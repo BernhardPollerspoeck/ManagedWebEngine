@@ -142,4 +142,189 @@ public sealed class AngleSharpHtmlParserTests
     {
         Assert.Equal(expected, AngleSharpHtmlParser.ErrorCode(code));
     }
+
+    // The tree as text: names, attributes, text, shadow roots and template content, for comparing two parses (#1621).
+    private static string Dump(Node node)
+    {
+        var builder = new StringBuilder();
+        Dump(node, builder);
+        return builder.ToString();
+    }
+
+    private static void Dump(Node node, StringBuilder builder)
+    {
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            switch (child)
+            {
+                case Element element:
+                    builder.Append('<').Append(element.NamespaceUri).Append(' ').Append(element.LocalName);
+                    foreach (var attribute in element.Attributes)
+                    {
+                        builder.Append(' ').Append(attribute.NamespaceUri).Append(attribute.Prefix).Append(attribute.LocalName).Append("=\"").Append(attribute.Value).Append('"');
+                    }
+
+                    builder.Append('>');
+                    if (element.ShadowRoot is { } shadow)
+                    {
+                        builder.Append("#shadow(");
+                        Dump(shadow, builder);
+                        builder.Append(')');
+                    }
+
+                    if (element is TemplateElement template)
+                    {
+                        builder.Append("#content(");
+                        Dump(template.Content, builder);
+                        builder.Append(')');
+                    }
+
+                    Dump(element, builder);
+                    builder.Append("</>");
+                    break;
+                default:
+                    builder.Append('[').Append(child.NodeName).Append(':').Append(child.TextContent).Append(']');
+                    break;
+            }
+        }
+    }
+
+    [Fact]
+    public void A_string_parses_to_the_same_tree_as_its_utf8_bytes()
+    {
+        Url.TryParse("about:blank", null, out var blank);
+        var markup = "\uFEFF<!DOCTYPE html><title>Ä €</title><div id=a class=\"x y\"><template shadowrootmode=open shadowrootclonable><b>s</b></template>"
+            + "<p>one<i>two</i></p><!-- c --><svg><circle r=1 xlink:href=\"#z\"/></svg><table><td>cell</table><noscript><b>n</b></noscript></div>";
+        var parser = new AngleSharpHtmlParser();
+
+        var fromString = parser.ParseDocument(markup, new HtmlParseOptions(blank!));
+        var fromBytes = parser.ParseDocument(Encoding.UTF8.GetBytes(markup), new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" });
+
+        Assert.Equal(Dump(fromBytes.Document), Dump(fromString.Document));
+        Assert.Equal("UTF-8", fromString.Document.CharacterSet);
+        Assert.Equal(fromBytes.Document.Mode, fromString.Document.Mode);
+        Assert.Equal("a", fromString.Document.GetElementById("a")?.Id);
+        Assert.NotNull(First(fromString.Document.Body!, "div").ShadowRoot);
+    }
+
+    [Fact]
+    public void A_string_keeps_a_lone_surrogate_as_innerHTML_does()
+    {
+        // The string is parsed as it is (#1621): a lone surrogate stays in the text, as in browsers and as innerHTML's
+        // fragment parse always kept it; the UTF-8 round trip before made it U+FFFD.
+        Url.TryParse("about:blank", null, out var blank);
+        var parser = new AngleSharpHtmlParser();
+
+        var document = parser.ParseDocument("<p>a\uD800b</p>", new HtmlParseOptions(blank!)).Document;
+        var fragment = document.CreateDocumentFragment();
+        parser.ParseFragment("<p>a\uD800b</p>", document.Body!, fragment, new HtmlParseOptions(blank!));
+
+        Assert.Equal("a\uD800b", First(document.Body!, "p").TextContent);
+        Assert.Equal("a\uD800b", fragment.TextContent);
+    }
+
+    [Fact]
+    public void Scripts_already_started_marks_html_and_svg_scripts_as_they_are_created()
+    {
+        Url.TryParse("about:blank", null, out var blank);
+        var parser = new AngleSharpHtmlParser();
+        const string markup = "<script>a()</script><div><svg><script>b()</script></svg><template><script>c()</script></template></div>";
+        // Only the light tree's scripts, as the walk over the children before #1621: not those in template content.
+
+        var started = parser.ParseDocument(markup, new HtmlParseOptions(blank!) { ScriptsAlreadyStarted = true }).Document;
+        var plain = parser.ParseDocument(markup, new HtmlParseOptions(blank!)).Document;
+
+        Assert.Equal([true, true, false], Scripts(started).Select(script => script.ScriptStarted));
+        Assert.All(Scripts(plain), script => Assert.False(script.ScriptStarted));
+    }
+
+    [Fact]
+    public void A_fragment_is_built_straight_into_the_target_after_its_children()
+    {
+        Url.TryParse("about:blank", null, out var blank);
+        var parser = new AngleSharpHtmlParser();
+        var document = Parse("<body><table></table>");
+        var table = First(document.Body!, "table");
+        var target = document.CreateDocumentFragment();
+        target.AppendChild(document.CreateComment("before"));
+
+        parser.ParseFragment("<tr><td id=c>a<script>x()</script></td></tr>", table, target, new HtmlParseOptions(blank!) { ScriptsAlreadyStarted = true });
+
+        Assert.Equal("#comment,tbody", Names(target));
+        Assert.True(Scripts(target).Single().ScriptStarted);
+        Assert.Equal(Dump(target).Replace("[#comment:before]", ""), string.Concat(parser.ParseFragment("<tr><td id=c>a<script>x()</script></td></tr>", table, new HtmlParseOptions(blank!)).Select(node =>
+        {
+            var holder = document.CreateDocumentFragment();
+            holder.AppendChild(node);
+            return Dump(holder);
+        })));
+    }
+
+    [Fact]
+    public void Parses_on_several_threads_at_once_give_the_same_trees()
+    {
+        // The parsers are reused per thread (#1621): parses on other threads do not disturb each other.
+        Url.TryParse("about:blank", null, out var blank);
+        var parser = new AngleSharpHtmlParser();
+        var markups = Enumerable.Range(0, 8).Select(i => $"<ul>{string.Concat(Enumerable.Repeat($"<li id=i{i}><b>{i}</b><template shadowrootmode=open>{i}</template></li>", 50))}</ul>").ToArray();
+        var expected = markups.Select(m => Dump(parser.ParseDocument(m, new HtmlParseOptions(blank!)).Document)).ToArray();
+
+        var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        var threads = markups.Select((markup, i) => new Thread(() =>
+        {
+            try
+            {
+                for (var round = 0; round < 20; round++)
+                {
+                    Assert.Equal(expected[i], Dump(parser.ParseDocument(markup, new HtmlParseOptions(blank!)).Document));
+                }
+            }
+            catch (Exception e)
+            {
+                failures.Enqueue(e);
+            }
+        })).ToArray();
+        foreach (var thread in threads)
+        {
+            thread.Start();
+        }
+
+        foreach (var thread in threads)
+        {
+            thread.Join();
+        }
+
+        Assert.Empty(failures);
+    }
+
+    private static Element First(Node parent, string name) =>
+        Children(parent).OfType<Element>().First(e => e.LocalName == name);
+
+    private static List<Element> Scripts(Node root)
+    {
+        var scripts = new List<Element>();
+        Collect(root);
+        return scripts;
+
+        void Collect(Node node)
+        {
+            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element element)
+                {
+                    if (element.LocalName == "script")
+                    {
+                        scripts.Add(element);
+                    }
+
+                    if (element is TemplateElement template)
+                    {
+                        Collect(template.Content);
+                    }
+                }
+
+                Collect(child);
+            }
+        }
+    }
 }

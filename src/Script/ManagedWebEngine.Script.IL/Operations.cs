@@ -315,7 +315,7 @@ internal static class Operations
 
             if (o.OrdinaryGetOwnKey(key) is { } slot)
             {
-                return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value : slot.Value;
+                return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.CallGetter(receiver) : Undefined.Value : slot.Value;
             }
         }
 
@@ -492,7 +492,7 @@ internal static class Operations
             {
                 if (slot.Setter is JsFunction setter)
                 {
-                    setter.Call(o, [value]);
+                    setter.CallSetter(o, value);
                     return true;
                 }
 
@@ -524,7 +524,7 @@ internal static class Operations
                 return false;
             }
 
-            setter.Call(receiver, [value]);
+            setter.CallSetter(receiver, value);
             return true;
         }
 

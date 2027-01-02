@@ -144,6 +144,12 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
         return 0;
     }
 
+    /// <summary>
+    /// Whether a console error says the engine stopped a script at its time limit: Jint says "... than the time limit ...",
+    /// the own engine "... than 5 s ..." (#1636).
+    /// </summary>
+    internal static bool IsScriptTimeLimitStop(string text) => text.StartsWith("The script ran longer than ", StringComparison.Ordinal);
+
     internal static async Task<string> RunPageAsync(string url, int width, int height)
     {
         // getUserMedia's pages (#1506) on the test camera and microphone, as Chrome runs WPT with its fake devices.
@@ -179,8 +185,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
                 // A script the engine stopped at its time limit (a harness that runs every case in one script, as the
                 // editing/run pages do): the harness cannot finish either, so it is a harness error with the subtests that
                 // finished before it.
-                case ConsoleMessage { Level: ConsoleLevel.Error } console
-                    when console.Text.StartsWith("The script ran longer than the time limit", StringComparison.Ordinal):
+                case ConsoleMessage { Level: ConsoleLevel.Error } console when IsScriptTimeLimitStop(console.Text):
                     harnessCrash ??= "The page's script ran into the engine's script time limit and was stopped.";
                     if (complete)
                     {

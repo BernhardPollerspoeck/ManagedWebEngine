@@ -11,14 +11,14 @@ namespace ManagedWebEngine.Benchmarks;
 /// The HTML parse behind DOMParser and innerHTML (#1613), as the engine's script host does it (<c>ScriptRunner</c>): a generated
 /// markup of 100 cards with style attributes, parsed as a whole document (DOMParser's parseFromString, ParseHtmlUnsafe) and as a
 /// fragment in the context of a div whose children it replaces (innerHTML). Without a script engine: both engines call the
-/// same host.
+/// same host. Since #1621 the host parses the string as it is and builds the fragment straight into the one it returns.
 /// </summary>
 [MemoryDiagnoser]
 public class HtmlFragmentBenchmarks
 {
     private readonly AngleSharpHtmlParser _html = new();
     private string _markup = "";
-    private byte[] _document = [];
+    private string _document = "";
     private HtmlParseOptions _options;
     private Element _host = null!;
 
@@ -36,9 +36,9 @@ public class HtmlFragmentBenchmarks
         }
 
         _markup = markup.ToString();
-        _document = Encoding.UTF8.GetBytes("<!DOCTYPE html><body>" + _markup);
+        _document = "<!DOCTYPE html><body>" + _markup;
         var url = Url.TryParse("https://bench.test/", null, out var parsed) ? parsed! : throw new InvalidOperationException();
-        _options = new HtmlParseOptions(url);
+        _options = new HtmlParseOptions(url) { ScriptsAlreadyStarted = true };
         var document = _html.ParseDocument("<!DOCTYPE html><body><div></div>"u8, _options).Document;
         _host = (Element)document.Body!.FirstChild!;
     }
@@ -51,17 +51,10 @@ public class HtmlFragmentBenchmarks
             return _html.ParseDocument(_document, _options).Document.Body!.ChildNodes.Count;
         }
 
-        while (_host.FirstChild is { } child)
-        {
-            _host.RemoveChild(child);
-        }
-
-        var nodes = _html.ParseFragment(_markup, _host, _options);
-        foreach (var node in nodes)
-        {
-            _host.AppendChild(node);
-        }
-
-        return nodes.Count;
+        var fragment = _host.NodeDocument.CreateDocumentFragment();
+        _html.ParseFragment(_markup, _host, fragment, _options);
+        var count = fragment.ChildNodes.Count;
+        _host.ReplaceAll(fragment);
+        return count;
     }
 }

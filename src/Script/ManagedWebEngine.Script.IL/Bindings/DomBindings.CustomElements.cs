@@ -270,7 +270,9 @@ internal sealed partial class DomBindings : ICustomElementReactions
             throw Operations.TypeError("Illegal constructor");
         }
 
-        if (definition.IsAutonomous ? localNames is not null : localNames is null || !localNames.Contains(definition.LocalName))
+        // A customized built-in element whose local name has no own interface (article, section, ...) is an HTMLElement's.
+        if (definition.IsAutonomous ? localNames is not null
+            : localNames is null ? _htmlInterfaceByLocalName.ContainsKey(definition.LocalName) : !localNames.Contains(definition.LocalName))
         {
             throw Operations.TypeError("Illegal constructor");
         }
@@ -473,19 +475,28 @@ internal sealed partial class DomBindings : ICustomElementReactions
     /// <summary>Runs <paramref name="body"/> as a [CEReactions] member: the reactions it enqueues run when it returns.</summary>
     private object WithReactions(Func<object> body)
     {
-        _reactionStack.Add(null);
+        EnterReactions();
         try
         {
             return body();
         }
         finally
         {
-            var queue = _reactionStack[^1];
-            _reactionStack.RemoveAt(_reactionStack.Count - 1);
-            if (queue is not null)
-            {
-                InvokeReactions(queue);
-            }
+            LeaveReactions();
+        }
+    }
+
+    /// <summary>Enters a [CEReactions] member: a new element queue on the reaction stack.</summary>
+    private void EnterReactions() => _reactionStack.Add(null);
+
+    /// <summary>Leaves a [CEReactions] member: its element queue comes off the stack and its reactions run.</summary>
+    private void LeaveReactions()
+    {
+        var queue = _reactionStack[^1];
+        _reactionStack.RemoveAt(_reactionStack.Count - 1);
+        if (queue is not null)
+        {
+            InvokeReactions(queue);
         }
     }
 

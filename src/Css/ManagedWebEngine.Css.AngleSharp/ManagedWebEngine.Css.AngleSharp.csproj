@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Css.AngleSharp.Tests" />
+    <!-- The restyle figures of the CSSOM tests through the whole engine (#1616). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />

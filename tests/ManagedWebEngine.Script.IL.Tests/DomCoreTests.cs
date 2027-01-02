@@ -46,6 +46,38 @@ public sealed class DomCoreTests
     }
 
     [Fact]
+    public void A_node_keeps_one_wrapper_in_its_slot_or_beside_a_slot_another_engine_holds()
+    {
+        object foreign = new();
+        Document? tree = null;
+        Assert.Equal("true|7|true|true|true|true", Run("""
+            const div = document.createElement('div');
+            div.mark = 7;
+            document.body.append(div);
+            console.log(document.body.firstChild === div);
+            console.log(document.body.firstChild.mark);
+            document.head.mark = 'head';
+            console.log(document.head === document.documentElement.firstChild && document.head.mark === 'head');
+            const event = new Event('x');
+            let seen = null;
+            document.body.addEventListener('x', e => { seen = e; });
+            document.body.dispatchEvent(event);
+            console.log(seen === event);
+            const target = new EventTarget();
+            target.addEventListener('y', function () { console.log(this === target); });
+            target.dispatchEvent(new Event('y'));
+            console.log(document.createElement('p') !== document.createElement('p'));
+            """, document =>
+        {
+            tree = document;
+            // The head's slot is held by another engine's wrapper (Jint's bindings keep theirs there too).
+            document.DocumentElement!.FirstChild!.ScriptWrapper = foreign;
+        }));
+        Assert.Same(foreign, tree!.DocumentElement!.FirstChild!.ScriptWrapper);
+        Assert.NotNull(tree.Body!.FirstChild!.ScriptWrapper);
+    }
+
+    [Fact]
     public void CreateEvent_makes_an_uninitialized_event_of_the_legacy_interface_name_that_initEvent_initializes() =>
         // As Jint's (DOM standard 4.5, #1582): the name is ASCII case-insensitive, an unknown one throws NotSupportedError.
         Assert.Equal("Event||false|InvalidStateError|true|true|true|1|true|false|CustomEvent|MouseEvent|true|KeyboardEvent|NotSupportedError", Run("""
@@ -214,6 +246,42 @@ public sealed class DomCoreTests
             document.body.appendChild(child);
             child.dispatchEvent(new Event('click', { bubbles: true }));
             try { child.classList.add(''); } catch (e) { console.log(e.name); }
+            """));
+    }
+
+    [Fact]
+    public void Members_answer_the_same_through_the_accessor_and_through_their_function_with_the_same_errors()
+    {
+        // #1622: a getter and a setter of the bindings answer a property access directly, without an argument array; the
+        // accessor's function called with call(), and its errors, are the same as before.
+        Assert.Equal(
+            "DIV|DIV|function get nodeName() { [native code] }|0|a|b|TypeError:Illegal invocation|TypeError:Illegal invocation"
+            + "|NoModificationAllowedError:true|NoModificationAllowedError:true|HierarchyRequestError:true|connected:x-e|after|P|DIV", Run("""
+            const div = document.createElement('div');
+            const nodeName = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get;
+            const id = Object.getOwnPropertyDescriptor(Element.prototype, 'id');
+            const outerText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'outerText');
+            console.log(div.nodeName);
+            console.log(nodeName.call(div, 'ignored'));
+            console.log(nodeName.toString());
+            console.log(nodeName.length);
+            div.id = 'a';
+            console.log(div.id);
+            id.set.call(div, 'b', 'ignored');
+            console.log(id.get.call(div));
+            try { nodeName.call({}); } catch (e) { console.log(e.name + ':' + e.message); }
+            try { Reflect.get(Node.prototype, 'nodeName', {}); } catch (e) { console.log(e.name + ':' + e.message); }
+            try { div.outerText = 'x'; } catch (e) { console.log(e.name + ':' + (e instanceof DOMException)); }
+            try { outerText.set.call(div, 'x'); } catch (e) { console.log(e.name + ':' + (e instanceof DOMException)); }
+            try { document.body.appendChild(document.documentElement); } catch (e) { console.log(e.name + ':' + (e instanceof DOMException)); }
+            customElements.define('x-e', class extends HTMLElement { connectedCallback() { console.log('connected:' + this.localName); } });
+            document.body.append(document.createElement('x-e'));
+            console.log('after');
+            // An operation as an accessor's setter gets the value as its argument, an attribute's getter as its getter answers.
+            Object.defineProperty(div, 'kid', { set: Node.prototype.appendChild, get: nodeName, configurable: true });
+            div.kid = document.createElement('p');
+            console.log(div.lastChild.nodeName);
+            console.log(div.kid);
             """));
     }
 }

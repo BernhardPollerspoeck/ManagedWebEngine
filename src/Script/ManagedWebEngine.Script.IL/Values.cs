@@ -538,12 +538,17 @@ internal class JsObject
     public virtual IEnumerable<string> OwnKeys()
     {
         var keys = StoredKeys.ToList();
+        if (!keys.Exists(IsIndex))
+        {
+            return keys;
+        }
+
         var indices = keys.Where(IsIndex).OrderBy(k => uint.Parse(k, System.Globalization.CultureInfo.InvariantCulture)).ToList();
         return indices.Concat(keys.Where(k => !IsIndex(k)));
     }
 
     public static bool IsIndex(string key) =>
-        key.Length > 0 && key.Length <= 10 && (key == "0" || key[0] != '0') && key.All(char.IsAsciiDigit)
+        key.Length > 0 && key.Length <= 10 && char.IsAsciiDigit(key[0]) && (key == "0" || key[0] != '0') && key.All(char.IsAsciiDigit)
         && uint.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var index) && index != uint.MaxValue;
 
     /// <summary>[[DefineOwnProperty]] of an ordinary object, without the validation (callers check).</summary>
@@ -929,6 +934,12 @@ internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
     /// <summary>[[Call]].</summary>
     public abstract object Call(object thisValue, object[] arguments);
 
+    /// <summary>[[Call]] of an accessor's getter: no arguments. A binding's getter answers directly (#1622).</summary>
+    public virtual object CallGetter(object thisValue) => Call(thisValue, []);
+
+    /// <summary>[[Call]] of an accessor's setter with the value; a binding's setter takes it without an argument array (#1622).</summary>
+    public virtual void CallSetter(object thisValue, object value) => Call(thisValue, [value]);
+
     /// <summary>[[Construct]]: <paramref name="newTarget"/> gives the prototype of the new object.</summary>
     public virtual object Construct(object[] arguments, JsFunction newTarget)
     {
@@ -939,7 +950,7 @@ internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
     }
 }
 
-internal sealed class NativeFunction : JsFunction
+internal class NativeFunction : JsFunction
 {
     private readonly Func<object, object[], object> _code;
     private readonly Func<object[], JsFunction, object>? _construct;
@@ -949,9 +960,28 @@ internal sealed class NativeFunction : JsFunction
     {
         _code = code;
         _construct = construct;
-        DefineOwn("length", new PropertySlot((double)length, PropertyFlags.Configurable));
-        DefineOwn("name", new PropertySlot(name, PropertyFlags.Configurable));
+        DefineOwn("length", (uint)length < (uint)LengthSlots.Length ? LengthSlots[length] : new PropertySlot((double)length, PropertyFlags.Configurable));
+        DefineOwn("name", NameSlot(name));
     }
+
+    /// <summary>A native function that is no constructor and overrides <see cref="Call"/> itself (the DOM bindings' members, #1622).</summary>
+    protected NativeFunction(Realm realm, string name, int length)
+        : this(realm, name, length, static (_, _) => throw new InvalidOperationException("The subclass calls."))
+    {
+    }
+
+    // The length and name of the native functions (#1623): not writable, so no code changes their slots in place (a redefinition
+    // puts a new slot, PropertyDescriptor.ValidateAndApply), and every native function shares them instead of making its own two.
+    private static readonly PropertySlot[] LengthSlots = [.. Enumerable.Range(0, 8).Select(l => new PropertySlot((double)l, PropertyFlags.Configurable))];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PropertySlot> NameSlots = new(StringComparer.Ordinal);
+
+    // The names of the bindings and built-ins are a fixed set; past the bound (names made at run time), a slot of its own.
+    private const int NameSlotLimit = 16384;
+
+    private static PropertySlot NameSlot(string name) =>
+        NameSlots.TryGetValue(name, out var slot) ? slot
+        : NameSlots.Count < NameSlotLimit ? NameSlots.GetOrAdd(name, static n => new PropertySlot(n, PropertyFlags.Configurable))
+        : new PropertySlot(name, PropertyFlags.Configurable);
 
     public override bool IsConstructor => _construct is not null;
 

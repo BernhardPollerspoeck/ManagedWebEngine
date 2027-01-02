@@ -57,6 +57,12 @@ public abstract partial class Node : EventTarget
 
     public bool HasChildNodes => _firstChild is not null;
 
+    /// <summary>
+    /// The style engine's cache of the element children's positions (for :nth-child and its kin, #1619): written only by
+    /// the style engine, dropped on every insertion and removal of a child.
+    /// </summary>
+    public object? ChildIndexCache { get; set; }
+
     /// <summary>The children, as a struct enumerable without allocation.</summary>
     public ChildNodeEnumerable ChildNodes => new(this);
 
@@ -165,9 +171,20 @@ public abstract partial class Node : EventTarget
         MarkAncestorsChildStyleDirty();
     }
 
-    /// <summary>Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty and StateStyleDirty; called by the style engine after recomputing.</summary>
+    /// <summary>Sets RuleStyleDirty on this node and ChildStyleDirty on its ancestors (the style engine, after a sheet change).</summary>
+    public void MarkRuleStyleDirty()
+    {
+        _flags |= NodeFlags.RuleStyleDirty;
+        MarkAncestorsChildStyleDirty();
+    }
+
+    /// <summary>
+    /// Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty, StateStyleDirty, AttributeStyleDirty, ChildListStyleDirty and
+    /// RuleStyleDirty; called by the style engine after recomputing.
+    /// </summary>
     public void ClearStyleFlags() =>
-        _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty);
+        _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty
+            | NodeFlags.AttributeStyleDirty | NodeFlags.ChildListStyleDirty | NodeFlags.RuleStyleDirty);
 
     /// <summary>
     /// The layout's data of this node (#1478): the boxes it generated in the last layout, which the next layout keeps while the
@@ -207,6 +224,28 @@ public abstract partial class Node : EventTarget
     internal void MarkStateStyleDirty()
     {
         _flags |= NodeFlags.StateStyleDirty;
+        MarkAncestorsChildStyleDirty();
+    }
+
+    /// <summary>Sets AttributeStyleDirty on this node and ChildStyleDirty on its ancestors.</summary>
+    internal void MarkAttributeStyleDirty()
+    {
+        _flags |= NodeFlags.AttributeStyleDirty;
+        MarkAncestorsChildStyleDirty();
+    }
+
+    // A child was inserted or removed (#1615): ChildListStyleDirty and ChildStyleDirty on this node (its :has() results are
+    // checked again), ChildStyleDirty on its ancestors. A shadow host's children are assigned to slots again, which can move
+    // them anywhere in its shadow tree: the host keeps restyling its subtree.
+    private void MarkChildListStyleDirty()
+    {
+        if (this is Element { ShadowRoot: not null })
+        {
+            MarkSubtreeStyleDirty(FullStyleCause.Insertion);
+            return;
+        }
+
+        _flags |= NodeFlags.ChildListStyleDirty | NodeFlags.ChildStyleDirty;
         MarkAncestorsChildStyleDirty();
     }
 
@@ -529,6 +568,11 @@ public abstract partial class Node : EventTarget
             document.TemplateContentsOwner.AdoptTemplateContent(template.Content);
         }
 
+        if (this is Element { IsHtml: true } withForm && withForm.HasAttribute("form"))
+        {
+            document.HasFormAttributes = true;
+        }
+
         if (this is Element { ShadowRoot: { } shadow })
         {
             document.HasShadowRoots = true;
@@ -701,7 +745,7 @@ public abstract partial class Node : EventTarget
 
     private static bool ContainsStyleSheetElement(Node node)
     {
-        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
+        if (node is Element { IsStyleSheetElement: true })
         {
             return true;
         }
@@ -788,6 +832,7 @@ public abstract partial class Node : EventTarget
         }
 
         _childCount++;
+        ChildIndexCache = null;
         if (_document.HasLiveRanges)
         {
             // The live range steps of "insert" (DOM standard): offsets after the new child's index move up by one.
@@ -815,7 +860,15 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        MarkSubtreeStyleDirty(FullStyleCause.Insertion);
+        // Only the inserted node is restyled, with its subtree; the style engine adds this node and its other children where
+        // structural selectors, :empty or :has() need them (#1615). An inserted root element or body is a full recalculation.
+        // A style or link element changes no other element: the style engine marks what its sheet's rules can match (#1616).
+        MarkChildListStyleDirty();
+        if (node is Element)
+        {
+            node.MarkSubtreeStyleDirty(FullStyleCause.Insertion);
+        }
+
         // The parent's boxes are built again; the inserted node's too, as its place, inherited style and counters are new.
         node.MarkSelfLayoutDirty();
         MarkSelfLayoutDirty();
@@ -886,6 +939,7 @@ public abstract partial class Node : EventTarget
         var oldShadowRoot = _document.HasShadowRoots ? GetRoot() as ShadowRoot : null;
         var previous = child._previousSibling;
         var next = child._nextSibling;
+        ChildIndexCache = null;
         if (previous is null)
         {
             _firstChild = next;
@@ -931,7 +985,7 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        MarkSubtreeStyleDirty(FullStyleCause.Insertion);
+        MarkChildListStyleDirty();
         MarkSelfLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
         if (child is Element { IsHtml: true, LocalName: "link" } removedLink)

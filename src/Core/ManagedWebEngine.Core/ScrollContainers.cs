@@ -38,13 +38,18 @@ internal static class ScrollContainers
         return found;
     }
 
-    /// <summary>Drops the offsets of elements without a scroll container and clamps the others to their scroll range.</summary>
-    public static void Clamp(Dictionary<Node, Point> offsets, IReadOnlyList<ScrollContainer> containers)
+    /// <summary>
+    /// Drops the offsets of elements without a scroll container and clamps the others to their scroll range. Returns true if
+    /// an offset changed.
+    /// </summary>
+    public static bool Clamp(Dictionary<Node, Point> offsets, IReadOnlyList<ScrollContainer> containers)
     {
         if (offsets.Count == 0)
         {
-            return;
+            return false;
         }
+
+        var changed = false;
 
         var byElement = new Dictionary<Node, ScrollContainer>();
         foreach (var container in containers)
@@ -56,7 +61,9 @@ internal static class ScrollContainers
         {
             if (byElement.TryGetValue(node, out var container))
             {
-                var clamped = container.Clamp(offsets[node]);
+                var offset = offsets[node];
+                var clamped = container.Clamp(offset);
+                changed |= clamped != offset;
                 if (clamped == default)
                 {
                     offsets.Remove(node);
@@ -69,8 +76,11 @@ internal static class ScrollContainers
             else
             {
                 offsets.Remove(node);
+                changed = true;
             }
         }
+
+        return changed;
     }
 
     private static void Walk(Fragment fragment, Point origin, bool inFixed, IReadOnlyDictionary<Node, Point> offsets,
@@ -102,6 +112,12 @@ internal static class ScrollContainers
 
         foreach (var child in children)
         {
+            if (!child.ContainsScrollContainer)
+            {
+                // No scroll container below (#1620).
+                continue;
+            }
+
             Walk(child, new Point(childOrigin.X + child.Offset.X, childOrigin.Y + child.Offset.Y), inFixed, offsets, found);
         }
     }

@@ -322,7 +322,7 @@ public sealed class LayoutDispatcher : ILayoutContext
     // object. While a vertical writing mode lays its subtree out in swapped, flow-relative styles nothing is cached or reused.
     // Pages lay out with their own IPageFontSystem, whose generation changes with their web fonts. A plain IFontSystem (tests,
     // the benchmarks) has no web fonts: its faces do not change, so its results stay valid (generation 0).
-    private int FontGeneration => (Fonts as IPageFontSystem)?.Generation ?? 0;
+    internal int FontGeneration => (Fonts as IPageFontSystem)?.Generation ?? 0;
 
     private LayoutCache? CacheOf(Box box)
     {

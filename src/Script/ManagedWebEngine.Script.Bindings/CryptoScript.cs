@@ -155,26 +155,31 @@ public static class CryptoScript
               if (value === undefined) throw new TypeError('The algorithm ' + name + ' needs ' + member + '.');
               return value;
             };
-            const number = (member, optional) => {
+            // A WebIDL [EnforceRange] integer member (octet, unsigned short or unsigned long, up to max): a value out of its
+            // range is a TypeError (#1639), not a key of 2^32 + 128 bits that would take the page's time and memory.
+            const octet = 0xff, unsignedShort = 0xffff, unsignedLong = 0xffffffff;
+            const number = (member, optional, max) => {
               const value = optional ? algorithm[member] : need(member);
               if (value === undefined) return undefined;
               const n = Number(value);
               if (!Number.isFinite(n)) throw new TypeError(member + ' is not a number.');
-              return Math.trunc(n);
+              const integer = Math.trunc(n);
+              if (integer < 0 || integer > max) throw new TypeError(member + ' is out of range (0 to ' + max + ').');
+              return integer;
             };
             const hash = () => normalize('digest', need('hash'));
             switch (op + ':' + name) {
               case 'encrypt:AES-GCM': case 'decrypt:AES-GCM': case 'wrapKey:AES-GCM': case 'unwrapKey:AES-GCM':
                 result.iv = source(need('iv'), 'iv');
                 result.additionalData = algorithm.additionalData === undefined ? '' : source(algorithm.additionalData, 'additionalData');
-                result.tagLength = algorithm.tagLength === undefined ? 128 : number('tagLength');
+                result.tagLength = algorithm.tagLength === undefined ? 128 : number('tagLength', false, octet);
                 break;
               case 'encrypt:AES-CBC': case 'decrypt:AES-CBC': case 'wrapKey:AES-CBC': case 'unwrapKey:AES-CBC':
                 result.iv = source(need('iv'), 'iv');
                 break;
               case 'encrypt:AES-CTR': case 'decrypt:AES-CTR': case 'wrapKey:AES-CTR': case 'unwrapKey:AES-CTR':
                 result.counter = source(need('counter'), 'counter');
-                result.length = number('length');
+                result.length = number('length', false, octet);
                 break;
               case 'encrypt:RSA-OAEP': case 'decrypt:RSA-OAEP': case 'wrapKey:RSA-OAEP': case 'unwrapKey:RSA-OAEP':
                 result.label = algorithm.label === undefined ? '' : source(algorithm.label, 'label');
@@ -183,21 +188,21 @@ public static class CryptoScript
                 result.hash = hash();
                 break;
               case 'sign:RSA-PSS': case 'verify:RSA-PSS':
-                result.saltLength = number('saltLength');
+                result.saltLength = number('saltLength', false, unsignedLong);
                 break;
               case 'generateKey:AES-GCM': case 'generateKey:AES-CBC': case 'generateKey:AES-CTR': case 'generateKey:AES-KW':
               case 'getKeyLength:AES-GCM': case 'getKeyLength:AES-CBC': case 'getKeyLength:AES-CTR': case 'getKeyLength:AES-KW':
-                result.length = number('length');
+                result.length = number('length', false, unsignedShort);
                 break;
               case 'generateKey:HMAC': case 'importKey:HMAC': case 'getKeyLength:HMAC':
                 result.hash = hash();
-                result.length = number('length', true);
+                result.length = number('length', true, unsignedLong);
                 break;
               case 'generateKey:ECDSA': case 'generateKey:ECDH': case 'importKey:ECDSA': case 'importKey:ECDH':
                 result.namedCurve = String(need('namedCurve'));
                 break;
               case 'generateKey:RSASSA-PKCS1-v1_5': case 'generateKey:RSA-PSS': case 'generateKey:RSA-OAEP':
-                result.modulusLength = number('modulusLength');
+                result.modulusLength = number('modulusLength', false, unsignedLong);
                 if (!(algorithm.publicExponent instanceof Uint8Array)) throw new TypeError('publicExponent is not a Uint8Array.');
                 result.publicExponent = new Uint8Array(algorithm.publicExponent);
                 result.hash = hash();
@@ -207,7 +212,7 @@ public static class CryptoScript
                 break;
               case 'deriveBits:PBKDF2':
                 result.salt = source(need('salt'), 'salt');
-                result.iterations = number('iterations');
+                result.iterations = number('iterations', false, unsignedLong);
                 result.hash = hash();
                 break;
               case 'deriveBits:HKDF':

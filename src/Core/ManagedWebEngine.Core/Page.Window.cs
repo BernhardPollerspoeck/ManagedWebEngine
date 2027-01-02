@@ -29,7 +29,39 @@ internal sealed partial class Page
         }
 
         LayOut(_top, Viewport);
+        LayoutsForScripts++;
         _needsFrame = true;
+    }
+
+    /// <summary>How many layouts scripts asked for between frames so far (<see cref="UpdateLayoutNow"/>), for the tests.</summary>
+    internal int LayoutsForScripts { get; private set; }
+
+    /// <summary>
+    /// Styles the document of <paramref name="context"/> now if it is dirty (getComputedStyle, #1620), without a layout; the
+    /// next rendering update lays it out. Also a document that is only layout-dirty is styled: a changed style sheet (CSSOM,
+    /// a loaded link) marks it so, and the style phase takes the new sheets. A nested document that has no viewport yet is laid out with the page.
+    /// </summary>
+    internal void UpdateStyleNow(BrowsingContext context)
+    {
+        if (context.Document is not { } document || Width <= 0 || Height <= 0 || !RenderingPipeline.NeedsUpdate(document))
+        {
+            return;
+        }
+
+        var viewport = context.IsTop ? Viewport : context.Viewport;
+        if (viewport.Width <= 0 || viewport.Height <= 0)
+        {
+            UpdateLayoutNow();
+            return;
+        }
+
+        _styleTime += context.Pipeline.UpdateStyle(document, viewport, DeviceScale, context.Animations);
+        _needsFrame = true;
+        if (context.Pipeline.HasQueryContainers(document))
+        {
+            // The styles in a query container depend on its size: the layout styles them with it (as Chrome does).
+            UpdateLayoutNow();
+        }
     }
 
     /// <summary>The host's history now has <paramref name="length"/> entries.</summary>

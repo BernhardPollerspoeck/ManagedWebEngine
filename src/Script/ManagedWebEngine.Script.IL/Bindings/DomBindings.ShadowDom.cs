@@ -26,6 +26,19 @@ internal sealed partial class DomBindings
             new AttributeMember("mode", self => This<ShadowRoot>(self).Mode == ShadowRootMode.Open ? "open" : "closed"),
             new AttributeMember("host", self => Wrap(This<ShadowRoot>(self).Host)),
             new AttributeMember("delegatesFocus", self => This<ShadowRoot>(self).DelegatesFocus),
+            // DocumentOrShadowRoot's activeElement (HTML 6.6.5): the focused element retargeted against the shadow root, null
+            // when that is not in it (#1638).
+            new AttributeMember("activeElement", self =>
+            {
+                var root = This<ShadowRoot>(self);
+                Node? node = root.NodeDocument.FocusedElement?.Invoke();
+                while (node?.GetRootNode() is ShadowRoot shadow && shadow != root)
+                {
+                    node = shadow.Host;
+                }
+
+                return Wrap(node is not null && node.GetRootNode() == root ? node : null);
+            }),
             new AttributeMember("slotAssignment", self => This<ShadowRoot>(self).SlotAssignment == SlotAssignmentMode.Named ? "named" : "manual"),
             new AttributeMember("clonable", self => This<ShadowRoot>(self).Clonable),
             new AttributeMember("serializable", self => This<ShadowRoot>(self).Serializable),

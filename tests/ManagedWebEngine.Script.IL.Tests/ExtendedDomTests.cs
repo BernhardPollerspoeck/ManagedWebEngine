@@ -65,6 +65,34 @@ public sealed class ExtendedDomTests
     }
 
     [Fact]
+    public void The_template_element_reflects_its_declarative_shadow_root_attributes()
+    {
+        Assert.Equal("true|open|closed|open||closed|false|true||null|true", Run("""
+            const t = document.createElement('template');
+            console.log(HTMLTemplateElement.prototype.hasOwnProperty('shadowRootMode'));
+            t.setAttribute('shadowrootmode', 'open');
+            console.log(t.shadowRootMode);
+            t.setAttribute('shadowrootmode', 'closed');
+            console.log(t.shadowRootMode);
+            t.setAttribute('shadowrootmode', 'OpEn');
+            console.log(t.shadowRootMode);
+            t.setAttribute('shadowrootmode', 'INVALID');
+            console.log(t.shadowRootMode);
+            t.shadowRootMode = 'CLOSED';
+            console.log(t.shadowRootMode);
+            console.log(t.shadowRootDelegatesFocus);
+            t.setAttribute('shadowrootdelegatesfocus', 'foobar');
+            console.log(t.shadowRootDelegatesFocus);
+            t.shadowRootSerializable = true;
+            console.log(t.getAttribute('shadowrootserializable'));
+            t.shadowRootSerializable = false;
+            console.log(t.getAttribute('shadowrootserializable'));
+            t.shadowRootClonable = true;
+            console.log(t.hasAttribute('shadowrootclonable'));
+            """));
+    }
+
+    [Fact]
     public void Tree_walkers_and_node_iterators_follow_the_filter()
     {
         Assert.Equal("A,B,C|C,B|1|A,C|true|TypeError", Run("""

@@ -115,6 +115,42 @@ public sealed class LayoutReuseTests
         Assert.Equal(laidOut, reused);
     }
 
+    [Fact]
+    public async Task Get_computed_style_lays_out_only_for_values_that_depend_on_layout()
+    {
+        // #1620: getComputedStyle styles the page; only a resolved value that is the used value (width and height other than
+        // a length, a percentage inset of a positioned box) lays it out, as in Chrome.
+        await using var session = await OpenIdleAsync(Html, scripts: true);
+        var layouts = session.Engine.LayoutsForScripts(Id);
+
+        var color = await EvaluateAsync(session, 1,
+            "const box = document.getElementById('box'); box.style.color = 'rgb(1, 2, 3)'; box.style.height = '50px'; getComputedStyle(box).color");
+        var height = await EvaluateAsync(session, 2, "getComputedStyle(box).height");
+        Assert.Equal("\"rgb(1, 2, 3)\"", color);
+        Assert.Equal("\"50px\"", height);
+        Assert.Equal(layouts, session.Engine.LayoutsForScripts(Id));
+
+        var width = await EvaluateAsync(session, 3, "box.style.width = '50%'; getComputedStyle(box).width");
+        Assert.Equal($"\"{Width / 2}px\"", width);
+        Assert.Equal(layouts + 1, session.Engine.LayoutsForScripts(Id));
+
+        var left = await EvaluateAsync(session, 4, "box.style.position = 'relative'; box.style.left = '25%'; getComputedStyle(box).left");
+        Assert.Equal($"\"{Width / 4}px\"", left);
+        Assert.Equal(layouts + 2, session.Engine.LayoutsForScripts(Id));
+
+        var fixedWidth = await EvaluateAsync(session, 5, "box.style.width = '30px'; getComputedStyle(box).width + ' ' + getComputedStyle(box).position");
+        Assert.Equal("\"30px relative\"", fixedWidth);
+        Assert.Equal(layouts + 2, session.Engine.LayoutsForScripts(Id));
+    }
+
+    private static async Task<string> EvaluateAsync(Session session, long request, string expression)
+    {
+        await session.SendAsync(new EvaluateScript(Id, request, expression, true, false, null));
+        var answer = await session.ReadUntilAsync<ScriptEvaluated>(m => m.RequestId == request);
+        Assert.Null(answer.Exception);
+        return answer.Result!.Value.Json!;
+    }
+
     // The page loaded and its frame after load state Complete received: from here on the page is idle.
     internal static async Task<Session> OpenIdleAsync(string html, bool scripts)
     {

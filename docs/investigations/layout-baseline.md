@@ -198,6 +198,93 @@ four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and cs
 higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
 reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
+## Style through a builder, cascade without sorting (#1618)
+
+Measured on 2027-01-01 in the agent container (8 logical cores): `main` at `09ea03281` against the ticket branch of #1618 at
+`9bedce442`, one run each of `tests/run-benchmarks.sh <folder> --filter '*PipelineBenchmarks.Style*' '*DomChangeBenchmarks*'`
+(the short job), nothing else running. One run each: read the times as a direction; the allocations hardly vary between runs.
+Both sides are without the parse caches of #1617 (the section below), which landed on `main` after this measurement.
+
+What changed: `StyleComputer` collects an element's values in a mutable `StyleBuilder` (one property per init property of
+`ComputedStyle`) and builds one record at the end, instead of a copy of the whole record per declared property and several
+more at the end of `Compute`; the custom properties go in before that one record is built. The cascade finds the winner
+per property in one pass, by the highest cascade key (origin and importance, context, style attribute, layer, specificity,
+order, place in the block), instead of a sorted list of tuples per element and again per pseudo-element; the cascaded values,
+their keys, the flow-relative mapping, the matched rules and the text of the presentational hints sit in buffers reused per
+thread. `RuleSet.Match` fills that list without LINQ (a rule sits in one bucket; only a class named twice is looked up once).
+`Equals` of two `ComputedStyle` records stops at the first different property (the compiler's record equality); it had
+allocated 336 bytes per comparison because `GridTrackList.Equals` compared the two `auto` track lists item by item with
+LINQ even when they were the same object, and now returns at once for the same object.
+
+`PipelineBenchmarks.Style`, the full cascade of a page:
+
+| Page | main: mean | main: allocated | #1618: mean | #1618: allocated | Allocated, #1618 / main |
+|---|---:|---:|---:|---:|---:|
+| generated/table-2000-rows | 167.8 ms | 319.0 MB | 65.5 ms | 17.9 MB | 0.06 |
+| generated/paragraphs-10000 | 170.6 ms | 283.5 MB | 123.3 ms | 51.5 MB | 0.18 |
+| generated/deep-nesting-200 | 2.4 ms | 2.9 MB | 1.1 ms | 0.48 MB | 0.16 |
+| scroll/fixed-height-table | 7.2 ms | 5.1 MB | 1.3 ms | 0.55 MB | 0.11 |
+| generated/rules-5000 | 11.4 ms | 10.0 MB | 9.2 ms | 3.6 MB | 0.36 |
+| basics/article | 0.61 ms | 0.44 MB | 0.23 ms | 0.16 MB | 0.37 |
+| All 142 pages, sum | 435.6 ms | 706 MB | 238.0 ms | 101 MB | 0.14 |
+
+Per restyled element, on the pages with many elements: 10,000 paragraphs (30,000 elements: p, b, i) from 9.7 KB to 1.8 KB,
+2,000 table rows (10,000 elements: a row and its four cells) from about 33 KB to 1.8 KB. The median page allocates 0.38 of before and
+takes 0.56 of the time: on a small page the fixed part of a style update weighs more than its few elements (the benchmark's
+style update builds the rule set of the user-agent and author sheets again); `rules-5000` is mostly that rule set.
+
+What one restyled element allocates now, measured with `GC.GetAllocatedBytesForCurrentThread` around the steps of
+`AngleSharpStyleEngine.Compute` (a page of 3,000 paragraphs with b and i, user-agent sheet only, Debug build, about 1.9 KB
+in all):
+
+| Part | Bytes per element |
+|---|---:|
+| The `ComputedStyle` record itself (about 200 properties) | 1,400 |
+| Matching the rules (`SelectorMatcher`, the user-agent rules) | 224 |
+| The rest of `StyleComputer.Compute` (lengths, lists of single values) | about 170 |
+| `ElementStyle` | 72 |
+| `VarSubstitution.Substitute` | 32 |
+| Cascade, presentational hints, pseudo-element checks, comparison with the old style | 0 |
+
+Before the rework of this ticket, the same page took 3.3 KB per element after the builder: the matcher's `foreach` over the
+compounds' list interface (an enumerator per compound tested, 550 bytes), the comparison with the old style (336 bytes, see
+above), the specificity computed per declaration with enumerators (106 bytes), a `StringBuilder` of the presentational hints
+(104 bytes), closures of the pseudo-element checks and an empty dictionary for a missing keyframe overlay. The record is the
+floor as long as its public form stays (#1618 keeps it; grouped fields would be a change of the contract).
+
+`DomChangeBenchmarks` (the page of "Micro-benchmarks" above):
+
+| Change | main: mean | main: allocated | #1618: mean | #1618: allocated |
+|---|---:|---:|---:|---:|
+| Typing | 6.1 ms | 0.51 MB | 6.8 ms | 0.51 MB |
+| ListInsert | 188.7 ms | 163.1 MB | 170.0 ms | 111.0 MB |
+| ClassToggle | 148.5 ms | 29.5 MB | 118.1 ms | 5.3 MB |
+
+ClassToggle restyles the 2000 list items: its allocation falls to 0.18, its time by a fifth (the style update is not the
+larger part of it). Typing restyles nothing. ListInsert's allocation is mostly layout (the 1000 items after the insert).
+
+## After the walks over the whole page (#1620)
+
+Measured on 2027-01-01 in the agent container, `main` at `09ea03281` against the ticket branch of #1620 (Release, one run
+each with the short job, nothing else running): `tests/run-benchmarks.sh <folder> --filter '*DomChange*Typing*'`.
+
+| Change | main: mean | main: allocated | #1620: mean | #1620: allocated |
+|---|---:|---:|---:|---:|
+| Typing (style and layout) | 24.35 ms | 870 KB | 1.62 ms | 203 KB |
+
+What #1620 takes out after a small layout: the placement of the out-of-flow boxes walks only the subtrees that hold one (a
+bit per fragment, found once, as fragments are immutable and unchanged subtrees keep theirs) and takes a box placed for the
+same placeholder in the same containing block as it was; the document's size takes the cached extent of every subtree
+without out-of-flow and transformed boxes; the scroll containers and the query containers' sizes are collected only in the
+subtrees that hold one (the scroll containers a second time only where clamping changed an offset). `getComputedStyle`
+styles the page without a layout; it lays out only when a value that depends on layout is read (width and height other than a
+length, the percentage and calc() insets of a positioned box, as Chrome), or the page has query containers.
+
+The per-change figures of the sample page (`IncrementalLayoutSample.html`, the table of #1479) were not measured again: the
+headless host's `render` writes its frame before the page's `?start=N` changes have run (no
+`incremental-layout-sample: done` in the console), so the difference of two runs says nothing. The micro-benchmark above is
+the same change (one character more in the text field) on the same kind of page.
+
 ## Parse caches of the style engine (#1617)
 
 The style attribute, the presentational hints and every `var()` substitution are parsed once per text (caches per style
@@ -444,6 +531,125 @@ and small against a style update: per update a few additions and the struct `Sty
 type checks, per long task one entry in a priority queue of 20. So the counters stay on without an option; a machine without
 other load can measure the 2 % with the same commands.
 
+## DOMParser and innerHTML (#1621)
+
+`MarkupParseBenchmarks` (`tests/run-benchmarks.sh artifacts/benchmarks --filter '*MarkupParse*'`): the parses the script
+host makes for `DOMParser.parseFromString` and for `innerHTML`, on one TodoMVC item as Speedometer's Adding100Items parses
+it and on a list of 100 of them. Before: `main` at `09ea03281`, with the same workloads as the script host made them there
+(the string's UTF-8 with encoding sniffing, a new AngleSharp parser per call, a scratch document and a holder fragment per
+fragment, a walk for the scripts afterwards). After: the string parsed as it is, one parser per thread and scripting state,
+the fragment's context elements kept, nodes built straight into the result fragment, subtrees built detached and inserted
+once, the scripts marked as they are created. Short job, in process, one after the other in the same container (2 CPUs,
+other work running), so the times are rough; the allocations are exact.
+
+| Benchmark | Before | After | Allocated before | Allocated after |
+|---|---:|---:|---:|---:|
+| DOMParser, one item | 336 us | 310 us | 42.5 KB | 18.9 KB |
+| DOMParser, 100 items | 5.69 ms | 4.30 ms | 928.5 KB | 849.0 KB |
+| innerHTML, one item | 97 us | 60 us | 45.7 KB | 15.3 KB |
+| innerHTML, 100 items | 1.91 ms | 1.72 ms | 880.5 KB | 850.1 KB |
+
+The fixed cost per call (parser, browsing context, scratch document, the UTF-8 round trip) is gone: about 25 to 30 KB less
+per call, which is what the small parses of Adding100Items pay. What is left is AngleSharp's own tree and our copy of it;
+that goes only with the own tree builder.
+
+`HtmlFragmentBenchmarks` of #1613 (100 cards) now parses as the script host does since #1621: the string as it is, the
+fragment built straight into a `DocumentFragment` that replaces the div's children (`ReplaceAll`). Allocated: DOMParser
+704.5 KB, innerHTML 704.8 KB (before, in the table of #1613: 0.7 MB each). For these large parses the fixed cost per call
+is a small share, so the allocations hardly change. The times of this run (12.95 ms with a spread of ±43 ms, and 5.58 ms
+with ±25 ms) came on a busy host and cannot be compared with the 6.0 and 2.5 ms of #1613; rerun them on a quiet machine.
+
+## After incremental style sheets (#1616)
+
+A sheet appended at the end of the order, or one rule inserted or deleted through CSSOM, no longer drops the rule set and
+restyles the whole document: the rule set is extended (or built again for a rule inside the order) and only the elements in
+the buckets of the new or removed rules (id, class, tag) are restyled. A sheet inserted in the middle, removed or disabled,
+`@import`, `@layer`, `@keyframes`, universal, `:has()` and shadow-crossing rules still restyle the whole tree
+(`@font-face` and `@page` do not: the cascade never reads them); the style engine keeps the reason
+(`LastFullRestyleReason`, for tests; the real-sites summary has no column for it yet). The document keeps its style and
+link elements as they are inserted and removed, so collecting its sheets no longer walks the document.
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia and heise> <folder> --layout-metrics`,
+main (09ea03281) then the branch at 44141ed43 (a style or link element a script inserts no longer marks its parent's whole
+subtree: only its siblings and the parent alone), one run each, back to back on the same 2 cores with nothing else running:
+
+| Site | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| wikipedia | 5 → 5 | 10539 → 8328 | 4 → 4 | 5171 → 5392 | 4 → 4 | 23282 → 20287 | 16609 → 13981 |
+| heise | 8 → 13 | 8408 → 7255 | 6 → 11 | 2691 → 3949 | 5 → 10 | 13919 → 14280 | 8515 → 8421 |
+
+Wikipedia's style time drops by about a fifth and its longest style and layout task from 16.6 to 14.0 s; the number of
+recalculations stays. heise recalculates more often in the same settle time, each one cheaper (style time 8.4 → 7.3 s in
+13 instead of 8). One run each, so the figures move by some 10 % from run to run (the runs of earlier states
+gave 8215 → 7798 and 9509 → 8865 style ms for wikipedia). The long recalculations that remain come from DOM changes (the
+ticket for exact invalidation on DOM changes), from sheets that arrive before others (linked sheets and their @import
+targets load in any order, which restyles the whole document), or from the first styling of the page. Which of these it
+is needs the reason in the measurement.
+
+Correctness at 44141ed43: the WPT reftests with `--gate` 0 regressions (two pages whose render process ended in the full
+run passed three times with `--only`; `css/filter-effects/filter-effect-remove-unattached.html`, which an earlier run
+listed, fails alone on main 09ea03281 as well and passed in this run), the reference pages 115 of 115 unchanged (without
+`animations/` and `print/`; the two `webgpu/` pages differ only because the container has no GPU adapter), `css/cssom/`
+and `css/cssom-view/` 0 regressions, Acid2 passed.
+
+## Faster selector matching (#1619)
+
+Measured on 2027-01-01 in the agent container: the ticket branch of #1619 before its change (`f65b79018~1`, i.e. `main`)
+against its commit `f65b79018` (the ancestor Bloom filter in the style traversal, the index cache of `:nth-child()` and its
+kin per parent, `:default` without a search of the document, `:has()` without allocation per element, its compound's other
+keys tested first and its results cached per style run). One run each, one after the other, nothing else running: read the
+numbers as a direction, not as a median. The design-token page of the measurement ticket (#1613) was not on `main` then, so
+the page is a generated one (the design-token benchmark after the merge of `main` follows below): 8 sections of 400 list items each under 400 descendant rules of 200 themes (`.theme-N .token-N`,
+`.theme-N > .row .swatch-N`), 300 cards with `:has(img)`, `:has(> .badge)` and `:has(+ .card .note)`, `:nth-child(2n+1)`,
+`:nth-child(3n of .on)`, `:nth-last-child(-n+3)`, `:nth-of-type(5n)` and `form :default` on a button and a checkbox in every
+card. The page is checked in as `docs/investigations/selector-matching/style-page.html`; it is served from localhost and run
+as a site list of one line (the real-site runner takes only http and https). GitHub is the `github` line of
+`tests/real-sites.txt`.
+
+```
+python3 -m http.server 8619 --bind 127.0.0.1 --directory docs/investigations/selector-matching &
+printf 'stylebench http://127.0.0.1:8619/style-page.html\n' > artifacts/style-page.txt
+grep '^github' tests/real-sites.txt > artifacts/github.txt
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/style-page.txt artifacts/style-1 --layout-metrics
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/github.txt artifacts/github-1 --layout-metrics
+```
+
+| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | StyleLayout tasks | their ms | longest ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| generated page | before | 2 | 1247 | 1 | 988 | 1 | 2792 | 2792 |
+| generated page | #1619 | 2 | 818 | 1 | 981 | 1 | 2277 | 2277 |
+| github | before | 5 | 8569 | 4 | 2469 | 4 | 14270 | 10342 |
+| github | #1619 | 8 | 4099 | 7 | 2241 | 3 | 7593 | 6922 |
+
+- The generated page's style time falls by a third (1247 to 818 ms) with the same recalcs and layouts; its layout is
+  unchanged, as it should be.
+- GitHub loaded in both runs (in #1477 it timed out three times). Its style ms halve (8569 to 4099) although the run after the
+  change made 8 recalcs instead of 5 (the live page loads differently from run to run); the longest style and layout task
+  falls from 10.3 to 6.9 s.
+
+The design-token benchmark of #1613 (`DesignTokenBenchmarks`), measured on 2027-01-02 after `main` with #1613 and #1617 was
+merged into the branch: `origin/main` at `557546e82` against the branch at `78f7dffdd`, each twice in turn with
+`tests/run-benchmarks.sh <folder> --filter '*DesignTokenBenchmarks*' --iterationCount 12` (the short job's 3 iterations
+spread too much on the 2 cores: single runs of BodyAppend gave 154 to 293 ms on either side). Mean of the two runs each:
+
+| Operation | `main`: mean | #1619: mean | `main`: allocated | #1619: allocated |
+|---|---:|---:|---:|---:|
+| FullStyle | 46.1 ms (47.4, 44.7) | 48.7 ms (47.9, 49.6) | 52.8 MB | 52.1 MB |
+| SheetInsert | 54.8 ms (53.6, 56.0) | 54.3 ms (55.3, 53.3) | 55.5 MB | 54.8 MB |
+| BodyAppend | 158.7 ms (156.9, 160.6) | 146.5 ms (138.0, 154.9) | 55.3 MB | 54.5 MB |
+
+On this page the change is within the spread: its style is dominated by the 1000 custom properties and their var() (the
+parse caches of #1617), it has only a few :has() and :nth-child() rules and no long descendant chains, and its 300 cards are
+short lists. The selector work pays where the generated page above and GitHub have it: many descendant rules, :has() over
+large content and long lists.
+
+Correctness, run by hand on the branch: the WPT reftests with `--gate` against `baseline.txt` over `css/selectors/` (the
+`:has()` pages included), `css/css-lists/`, `css/css-nesting/`, `css/css-conditional/`, `css/css-content/`,
+`css/CSS2/generated-content/`, `css/CSS2/tables/` and `css/css-ui/`: no regression (one page of `css/selectors/`,
+`caret-color-visited-inheritance.html`, timed out in the batch and passes alone), 16 pages of `css/CSS2/tables/` newly
+passed. Acid2 passes with `--gate`. The reference pages: 117 of 133 unchanged; `webgpu/cube` and `webgpu/triangle` differ
+only for lack of a WebGPU adapter, the two animation pages are shot per time, 12 have no reference yet, as on `main`.
+
 ## Measure again
 
 ```
@@ -465,3 +671,32 @@ dotnet run --project tests/ManagedWebEngine.Benchmarks -c Release -- --style-gc-
 
 Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`
 under "Style and layout" and in `results.json` (`evidence.layout` of every engine result); the benchmarks in `summary.md`.
+
+## After the fine style invalidation (#1615)
+
+The style engine's count of restyled elements (`AngleSharpStyleEngine.RestyledElements`) per change on the page of
+`DomChangeBenchmarks` (a form, 2000 list items with a bold word each, 200 paragraphs with two inline elements each),
+measured with `DomChangeInvalidationTests.The_dom_change_benchmark_restyles_the_changed_item_only`
+(`tests/ManagedWebEngine.Css.AngleSharp.Tests`), which builds the same page and sheet; before on `main` at `09ea03281`,
+after on the ticket branch. The counts do not depend on the machine.
+
+| Change | Restyled before | Restyled after |
+|---|---:|---:|
+| ClassToggle (`active` on) | 2000 | 2 |
+| ClassToggle (`active` off) | 2000 | 2 |
+| ListInsert (the item inserted) | 4602 | 1 |
+| ListInsert (the item removed) | 4601 | 0 |
+
+- Before, a class switch restyled the item with its subtree and every following item with its subtree (the sibling
+  rule), about 1000 items and their bold words; an insert or a removal restyled the list with all its items and the 200
+  paragraphs after it.
+- After, the class switch restyles the item (`.active` is a subject) and its bold word, which inherits the new colour and
+  weight; the inserted item is styled alone, a removal restyles nothing: the page has no structural rule (`:nth-*`,
+  `:first/last/only-*`, `+`, `~`) that could match a list item (the user-agent sheet's `summary:first-of-type` counts only
+  where a summary is among the children), no `:empty` and no `:has()`.
+- Still coarse: an attribute no selector uses still restyles its element (presentational hints, `attr()`), and `lang`, `dir`,
+  `disabled`, `contenteditable`, `inert`, a table's `border` and `cellpadding` and the body's link colours restyle its
+  subtree; a shadow host, a slotted element, the siblings of a shadow host and, where a shadow tree's rules use
+  `:host-context()`, every changed element restyle their subtree; sheet changes restyle everything (their own ticket).
+  Details in `docs/architecture/contracts.md` 9.154.
+- The benchmark times were not measured again for this ticket.

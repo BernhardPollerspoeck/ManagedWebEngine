@@ -186,20 +186,22 @@ public sealed class DynamicStateTests
 
         var parser = new AngleSharpCssParser();
         var engine = new AngleSharpStyleEngine(parser);
-        engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet("li { color: red }", new CssParseOptions(page.Document.Url, CssOrigin.Author))]);
+        // A structural rule for the body's children and a class of the body used for its descendants (#1615: without them an
+        // insertion or a class restyles only what changed).
+        const string Css = "li { color: red } body > ul:first-child { margin: 0 } .dark li { color: blue }";
+        engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet(Css, new CssParseOptions(page.Document.Url, CssOrigin.Author))]);
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
         Assert.Equal(new StyleUpdateStats(14, FullStyleCause.Initial), engine.LastUpdate);
 
-        // Inside the list: the list's subtree only, no full recalculation.
+        // Inside the list: the new item only, no full recalculation.
         page.Add(list, "li");
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
-        Assert.Equal(FullStyleCause.None, engine.LastUpdate.FullRecalc);
-        Assert.Equal(12, engine.LastUpdate.RestyledElements);
+        Assert.Equal(new StyleUpdateStats(1, FullStyleCause.None), engine.LastUpdate);
 
-        // Under the body: the whole body again.
+        // Under the body, where the structural rule looks at the children: the whole body again.
         page.Add("p");
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
-        Assert.Equal(new StyleUpdateStats(14, FullStyleCause.Insertion), engine.LastUpdate);
+        Assert.Equal(new StyleUpdateStats(13, FullStyleCause.Insertion), engine.LastUpdate);
 
         page.Body.SetAttribute("class", "dark");
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
@@ -208,10 +210,11 @@ public sealed class DynamicStateTests
         engine.UpdateStyles(page.Document, new StyleEnvironment(new Size(400, 600), 1));
         Assert.Equal(FullStyleCause.Viewport, engine.LastUpdate.FullRecalc);
 
+        // A new sheet restyles everything; the insertion in the same update adds no cause of its own.
         engine.SetStyleSheets(page.Document, [parser.ParseStyleSheet("li { color: blue }", new CssParseOptions(page.Document.Url, CssOrigin.Author))]);
         page.Add("p");
         engine.UpdateStyles(page.Document, new StyleEnvironment(new Size(400, 600), 1));
-        Assert.Equal(FullStyleCause.StyleSheets | FullStyleCause.Insertion, engine.LastUpdate.FullRecalc);
+        Assert.Equal(FullStyleCause.StyleSheets, engine.LastUpdate.FullRecalc);
 
         // Nothing changed: nothing restyled.
         engine.UpdateStyles(page.Document, new StyleEnvironment(new Size(400, 600), 1));

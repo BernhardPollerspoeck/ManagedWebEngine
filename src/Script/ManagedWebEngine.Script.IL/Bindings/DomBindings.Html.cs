@@ -18,6 +18,89 @@ internal sealed partial class DomBindings
     /// <summary>The realm's known CSS property names: a property is known when the cascade's parse keeps it with <c>inherit</c>.</summary>
     private CssPropertyNames CssNames => _cssNames ??= new CssPropertyNames(name => Realm.Host.ParseStyleDeclarations(name + ": inherit").Count > 0);
 
+    /// <summary>
+    /// The selection API of text controls (HTML 4.10.18.6): select(), setSelectionRange() and selectionStart, selectionEnd and
+    /// selectionDirection on the form control state's selection, as Jint's (#1308, #1638).
+    /// </summary>
+    private IEnumerable<InterfaceMember> TextSelectionMembers() =>
+    [
+        new OperationMember("select", 0, (self, _) =>
+        {
+            if (TextState(This<Element>(self), selectionAttributes: false) is { } state)
+            {
+                state.Select(0, state.Value.Length);
+            }
+
+            return Undefined.Value;
+        }),
+        new OperationMember("setSelectionRange", 2, (self, args) =>
+        {
+            var state = SelectableState(This<Element>(self));
+            SetSelectionRange(state, SelectionOffset(WebIdl.Arg(args, 0)), SelectionOffset(WebIdl.Arg(args, 1)),
+                args.Length > 2 && args[2] is not Undefined ? WebIdl.DomString(args[2]) : null);
+            return Undefined.Value;
+        }),
+        new AttributeMember("selectionStart",
+            self => TextState(This<Element>(self), selectionAttributes: true) is { } state ? (double)HiddenOffset(state, state.SelectionStart) : null!,
+            (self, value) =>
+            {
+                var state = SelectableState(This<Element>(self));
+                var start = SelectionOffset(value);
+                SetSelectionRange(state, start, Math.Max(start, state.SelectionEnd), Direction(state));
+            }),
+        new AttributeMember("selectionEnd",
+            self => TextState(This<Element>(self), selectionAttributes: true) is { } state ? (double)HiddenOffset(state, state.SelectionEnd) : null!,
+            (self, value) =>
+            {
+                var state = SelectableState(This<Element>(self));
+                SetSelectionRange(state, state.SelectionStart, SelectionOffset(value), Direction(state));
+            }),
+        new AttributeMember("selectionDirection",
+            self => TextState(This<Element>(self), selectionAttributes: true) is { } state ? Direction(state) : null!,
+            (self, value) =>
+            {
+                var state = SelectableState(This<Element>(self));
+                SetSelectionRange(state, state.SelectionStart, state.SelectionEnd, WebIdl.DomString(value));
+            }),
+    ];
+
+    // A text control's value for its form control state, as setRangeText takes it: a textarea's text, an input's attribute.
+    private static string TextControlValue(Element element) =>
+        element.LocalName == "textarea" ? element.TextContent ?? string.Empty : element.GetAttribute("value") ?? string.Empty;
+
+    // The state of a text control the selection API applies to; null for other inputs.
+    private static FormControlState? TextState(Element element, bool selectionAttributes) =>
+        TextControlOperations.SelectionApplies(element, selectionAttributes) ? element.GetOrCreateFormState(TextControlValue(element)) : null;
+
+    private static FormControlState SelectableState(Element element) =>
+        TextControlOperations.SelectableState(element, () => TextControlValue(element));
+
+    // A password the host filled does not tell its length through the selection either (#1392).
+    private static int HiddenOffset(FormControlState state, int offset) => state.ValueHiddenFromScript ? 0 : offset;
+
+    private static int SelectionOffset(object value) => (int)Math.Min(int.MaxValue, Operations.ToUint32(Operations.ToNumber(value)));
+
+    // setSelectionRange: a start after the end moves to the end; "backward" puts the caret at the start.
+    private static void SetSelectionRange(FormControlState state, int start, int end, string? direction)
+    {
+        start = Math.Min(start, end);
+        if (direction == "backward")
+        {
+            state.Select(end, start);
+        }
+        else
+        {
+            state.Select(start, end);
+        }
+    }
+
+    private static string Direction(FormControlState state) => state.SelectionDirection switch
+    {
+        SelectionDirection.Forward => "forward",
+        SelectionDirection.Backward => "backward",
+        _ => "none",
+    };
+
     private IEnumerable<InterfaceDefinition> CollectionInterfaces() =>
     [
         new("NodeList", null, 0, null,
@@ -136,31 +219,31 @@ internal sealed partial class DomBindings
                 WebIdl.Require(args, 1, "DOMTokenList", "contains");
                 return list.Tokens.Contains(WebIdl.DomString(args[0]));
             }),
-            new OperationMember("add", 0, (self, args) => Guard(() =>
+            new OperationMember("add", 0, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 DomTokenListOperations.Add(list.Owner, list.AttributeName, [.. args.Select(WebIdl.DomString)]);
                 return Undefined.Value;
-            })),
-            new OperationMember("remove", 0, (self, args) => Guard(() =>
+            }),
+            new OperationMember("remove", 0, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 DomTokenListOperations.Remove(list.Owner, list.AttributeName, [.. args.Select(WebIdl.DomString)]);
                 return Undefined.Value;
-            })),
-            new OperationMember("toggle", 1, (self, args) => Guard(() =>
+            }),
+            new OperationMember("toggle", 1, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 WebIdl.Require(args, 1, "DOMTokenList", "toggle");
                 return DomTokenListOperations.Toggle(list.Owner, list.AttributeName, WebIdl.DomString(args[0]),
                     WebIdl.Arg(args, 1) is Undefined ? null : WebIdl.Boolean(args[1]));
-            })),
-            new OperationMember("replace", 2, (self, args) => Guard(() =>
+            }),
+            new OperationMember("replace", 2, (self, args) =>
             {
                 var list = This<TokenListData>(self);
                 WebIdl.Require(args, 2, "DOMTokenList", "replace");
                 return DomTokenListOperations.Replace(list.Owner, list.AttributeName, WebIdl.DomString(args[0]), WebIdl.DomString(args[1]));
-            })),
+            }),
             .. ArrayIteration(withForEach: true),
         ]),
     ];
@@ -190,30 +273,41 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("HTMLElement", "Element", 0, null,
         [
             .. HtmlInterfaces.HtmlElementAttributes.Select(Reflected),
-            new AttributeMember("style", self => Wrap(_styles.GetValue(This<Element>(self), key => new StyleData(key,
-                    new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
-                (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
-            new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
-            // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4) through the engine's focus hooks, as
-            // Jint's (#1571; Blazor focuses the heading after each navigation).
-            new AttributeMember("tabIndex", self => (double)FocusOperations.TabIndex(This<Element>(self)),
-                (self, value) => FocusOperations.SetTabIndex(This<Element>(self), Operations.ToInt32(value))),
-            new OperationMember("focus", 0, (self, _) =>
+            .. HtmlOrSvgMembers(),
+            // contentEditable and isContentEditable (HTML 6.8.1) and draggable (HTML 6.11.6), as Jint's (#1385, #1424).
+            new AttributeMember("contentEditable", self => ContentEditable.Get(This<Element>(self)), (self, value) =>
             {
-                FocusOperations.Focus(This<Element>(self));
-                return Undefined.Value;
+                var text = WebIdl.DomString(value);
+                if (!ContentEditable.TrySet(This<Element>(self), text))
+                {
+                    throw DomError("SyntaxError", "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('" + text
+                        + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.");
+                }
             }),
-            new OperationMember("blur", 0, (self, _) =>
-            {
-                FocusOperations.Blur(This<Element>(self));
-                return Undefined.Value;
-            }),
+            new AttributeMember("isContentEditable", self => ContentEditable.IsContentEditable(This<Element>(self))),
+            new AttributeMember("draggable", self => Draggable.Of(This<Element>(self)),
+                (self, value) => This<Element>(self).SetAttribute(AttributeNames.Draggable, WebIdl.Boolean(value) ? "true" : "false")),
+            // translate (HTML 3.2.6.8): the translation mode, "yes" or "" enabled and "no" disabled, inherited from the parent
+            // element otherwise, enabled at the root; the setter writes "yes" or "no".
+            new AttributeMember("translate", self => TranslateEnabled(This<Element>(self)),
+                (self, value) => This<Element>(self).SetAttribute("translate", WebIdl.Boolean(value) ? "yes" : "no")),
             // click() (HTML 6.4.6) through the shared ClickOperations, as Jint's (#1614).
             new OperationMember("click", 0, (self, _) =>
             {
                 ClickOperations.Click(This<Element>(self));
                 return Undefined.Value;
             }),
+            // contentEditable and isContentEditable (HTML 6.8.1), as Jint's (#1385, #1638).
+            new AttributeMember("contentEditable", self => ContentEditable.Get(This<Element>(self)), (self, value) =>
+            {
+                var text = WebIdl.DomString(value);
+                if (!ContentEditable.TrySet(This<Element>(self), text))
+                {
+                    throw DomError("SyntaxError", "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('"
+                        + text + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.");
+                }
+            }),
+            new AttributeMember("isContentEditable", self => ContentEditable.IsContentEditable(This<Element>(self))),
             // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set
             // through the shared RenderedTextOperations, as Jint's.
             new AttributeMember("innerText", self => Realm.Host.GetInnerText(This<Element>(self)),
@@ -227,6 +321,20 @@ internal sealed partial class DomBindings
             }),
         ], HtmlConstructor: true);
         yield return new InterfaceDefinition("HTMLUnknownElement", "HTMLElement", 0, null, []);
+
+        // The SVG element interfaces, as Jint's (#1258, #1448): style, dataset and focus as on HTMLElement, and createSVGRect (a
+        // zero DOMRect, SVGRect being DOMRect's legacy alias).
+        yield return new InterfaceDefinition("SVGElement", "Element", 0, null, [.. HtmlOrSvgMembers()]);
+        yield return new InterfaceDefinition("SVGGraphicsElement", "SVGElement", 0, null, []);
+        yield return new InterfaceDefinition("SVGSVGElement", "SVGGraphicsElement", 0, null,
+        [
+            new OperationMember("createSVGRect", 0, (self, _) =>
+            {
+                This<Element>(self);
+                return Wrap(new RectData(0, 0, 0, 0, readOnly: false));
+            }),
+        ]);
+        yield return new InterfaceDefinition("SVGAElement", "SVGGraphicsElement", 0, null, []);
         foreach (var definition in HtmlInterfaces.All)
         {
             foreach (var localName in definition.LocalNames)
@@ -238,6 +346,17 @@ internal sealed partial class DomBindings
             if (definition.Name == "HTMLTemplateElement")
             {
                 members.Add(new AttributeMember("content", self => Wrap(This<TemplateElement>(self).Content)));
+                // Declarative shadow DOM (#1636, as Jint's #1305): shadowRootMode is an enumerated attribute limited to
+                // known values, the others boolean attributes.
+                members.Add(new AttributeMember("shadowRootMode", self => This<Element>(self).GetAttribute("shadowrootmode")?.ToLowerInvariant() switch
+                {
+                    "open" => "open",
+                    "closed" => "closed",
+                    _ => string.Empty,
+                }, (self, value) => This<Element>(self).SetAttribute("shadowrootmode", WebIdl.DomString(value))));
+                members.Add(Reflected(new ReflectedAttribute("shadowRootDelegatesFocus", ReflectKind.Bool)));
+                members.Add(Reflected(new ReflectedAttribute("shadowRootClonable", ReflectKind.Bool)));
+                members.Add(Reflected(new ReflectedAttribute("shadowRootSerializable", ReflectKind.Bool)));
             }
             else if (definition.Name is "HTMLInputElement" or "HTMLButtonElement")
             {
@@ -255,6 +374,61 @@ internal sealed partial class DomBindings
                 }
             }
 
+            if (definition.Name == "HTMLFormElement")
+            {
+                // form.elements, length and reset() (HTML 4.10.3), as Jint's: the listed elements whose form owner is the form, in
+                // tree order, without image buttons; reset() fires reset and, unless it is cancelled, resets the controls.
+                members.Add(new AttributeMember("elements", self =>
+                {
+                    var form = This<Element>(self);
+                    return Wrap(new HtmlCollectionData(form.GetRootNode(), childrenOnly: false, element => IsFormControl(form, element)));
+                }));
+                members.Add(new AttributeMember("length", self =>
+                {
+                    var form = This<Element>(self);
+                    return (double)FormValidation.Descendants(form.GetRootNode()).Count(element => IsFormControl(form, element));
+                }));
+                members.Add(new OperationMember("reset", 0, (self, _) =>
+                {
+                    var form = This<Element>(self);
+                    if (_lockedForReset.Add(form))
+                    {
+                        try
+                        {
+                            if (form.DispatchEvent(new Event("reset") { Bubbles = true, Cancelable = true, IsTrusted = true }))
+                            {
+                                Realm.Host.ResetForm(form);
+                            }
+                        }
+                        finally
+                        {
+                            _lockedForReset.Remove(form);
+                        }
+                    }
+
+                    return Undefined.Value;
+                }));
+            }
+
+            if (definition.Name == "HTMLFieldSetElement")
+            {
+                // fieldset.elements (HTML 4.10.15): the listed elements below the fieldset, as Jint's.
+                members.Add(new AttributeMember("elements", self =>
+                    Wrap(new HtmlCollectionData(This<Element>(self), childrenOnly: false, IsListedElement))));
+            }
+
+            if (definition.Name == "HTMLLabelElement")
+            {
+                // label.control, form and htmlFor (HTML 4.10.4), as Jint's.
+                members.Add(new AttributeMember("control", self => Wrap(FormValidation.LabeledControl(This<Element>(self)))));
+                members.Add(new AttributeMember("form", self =>
+                    Wrap(FormValidation.LabeledControl(This<Element>(self)) is { } control && FormValidation.IsListed(control)
+                        ? FormValidation.FormOwner(control)
+                        : null)));
+                members.Add(new AttributeMember("htmlFor", self => This<Element>(self).GetAttribute("for") ?? string.Empty,
+                    (self, value) => This<Element>(self).SetAttribute("for", WebIdl.DomString(value))));
+            }
+
             if (definition.Name == "HTMLSelectElement")
             {
                 // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection, as Jint's.
@@ -262,9 +436,17 @@ internal sealed partial class DomBindings
                     select => new HtmlCollectionData(select, childrenOnly: false, element => FormValidation.IsListedOption(select, element))))));
             }
 
+            if (definition.Name is "HTMLButtonElement" or "HTMLFieldSetElement" or "HTMLInputElement" or "HTMLObjectElement"
+                or "HTMLOutputElement" or "HTMLSelectElement" or "HTMLTextAreaElement")
+            {
+                // The form owner of a listed element (HTML 4.10.17.3), as Jint's (#1638).
+                members.Add(new AttributeMember("form", self => Wrap(FormValidation.FormOwner(This<Element>(self)))));
+            }
+
             if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")
             {
-                members.Add(new OperationMember("setRangeText", 1, (self, args) => Guard(() =>
+                members.AddRange(TextSelectionMembers());
+                members.Add(new OperationMember("setRangeText", 1, (self, args) =>
                 {
                     var element = This<Element>(self);
                     var ranged = args.Length > 2;
@@ -272,7 +454,7 @@ internal sealed partial class DomBindings
                         WebIdl.DomString(WebIdl.Arg(args, 0)), ranged ? UnsignedLong(args[1]) : null, ranged ? UnsignedLong(args[2]) : null,
                         args.Length > 3 && args[3] is not Undefined ? WebIdl.DomString(args[3]) : "preserve");
                     return Undefined.Value;
-                })));
+                }));
             }
 
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);
@@ -340,6 +522,56 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("DOMStringMap", null, 0, null, []);
     }
 
+    /// <summary>The members of HTMLOrSVGElement and ElementCSSInlineStyle that HTMLElement and SVGElement share.</summary>
+    private IEnumerable<InterfaceMember> HtmlOrSvgMembers() =>
+    [
+        new AttributeMember("style", self => Wrap(_styles.GetValue(This<Element>(self), key => new StyleData(key,
+                new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
+            (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
+        new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
+        // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4) through the engine's focus hooks, as
+        // Jint's (#1571; Blazor focuses the heading after each navigation).
+        new AttributeMember("tabIndex", self => (double)FocusOperations.TabIndex(This<Element>(self)),
+            (self, value) => FocusOperations.SetTabIndex(This<Element>(self), Operations.ToInt32(value))),
+        new OperationMember("focus", 0, (self, _) =>
+        {
+            FocusOperations.Focus(This<Element>(self));
+            return Undefined.Value;
+        }),
+        new OperationMember("blur", 0, (self, _) =>
+        {
+            FocusOperations.Blur(This<Element>(self));
+            return Undefined.Value;
+        }),
+    ];
+
+    // The forms whose reset() runs now (HTML: locked for reset).
+    private readonly HashSet<Element> _lockedForReset = [];
+
+    /// <summary>A listed element of the form: a form control or a form-associated custom element once it is custom.</summary>
+    private static bool IsListedElement(Element element) =>
+        element.IsHtml && element.LocalName is "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea"
+        || FormValidation.IsFormAssociatedCustomElement(element) && element.CustomElementState == CustomElementState.Custom;
+
+    private static bool IsFormControl(Element form, Element element) => IsListedElement(element) && FormValidation.FormOwner(element) == form
+        && !(element.LocalName == "input" && FormValidation.InputType(element) == "image");
+
+    private static bool TranslateEnabled(Element element)
+    {
+        for (Element? current = element; current is not null; current = current.ParentElement)
+        {
+            switch (current.GetAttribute("translate")?.ToLowerInvariant())
+            {
+                case "yes" or "":
+                    return true;
+                case "no":
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
     private AttributeMember Reflected(ReflectedAttribute attribute) => new(attribute.Name,
         self => AttributeReflection.Get(This<Element>(self), attribute),
         (self, value) =>
@@ -365,23 +597,15 @@ internal sealed partial class DomBindings
         new AttributeMember("innerHTML", self => Realm.Host.SerializeNode(This<Element>(self), includeNode: false), (self, value) =>
         {
             var target = This<Element>(self);
-            Guard(() =>
-            {
-                MarkupOperations.ReplaceChildren(target, Realm.Host.ParseFragment(NullToEmpty(value), target));
-                return Undefined.Value;
-            });
+            MarkupOperations.ReplaceChildren(target, Realm.Host.ParseFragment(NullToEmpty(value), target));
         }),
         new AttributeMember("outerHTML", self => Realm.Host.SerializeNode(This<Element>(self), includeNode: true), (self, value) =>
         {
             var target = This<Element>(self);
             var markup = NullToEmpty(value);
-            Guard(() =>
-            {
-                MarkupOperations.ReplaceWithMarkup(target, context => Realm.Host.ParseFragment(markup, context));
-                return Undefined.Value;
-            });
+            MarkupOperations.ReplaceWithMarkup(target, context => Realm.Host.ParseFragment(markup, context));
         }),
-        new OperationMember("insertAdjacentHTML", 2, (self, args) => Guard(() =>
+        new OperationMember("insertAdjacentHTML", 2, (self, args) =>
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentHTML");
@@ -391,8 +615,8 @@ internal sealed partial class DomBindings
                 ?? throw new DomException("NoModificationAllowedError", "Failed to execute 'insertAdjacentHTML': the element has no parent element.");
             MarkupOperations.InsertAdjacent(target, where, Realm.Host.ParseFragment(markup, context));
             return Undefined.Value;
-        })),
-        new OperationMember("insertAdjacentElement", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("insertAdjacentElement", 2, (self, args) =>
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentElement");
@@ -406,15 +630,15 @@ internal sealed partial class DomBindings
             var where = Position(whereText, "insertAdjacentElement");
 
             return Wrap(MarkupOperations.InsertAdjacent(target, where, inserted));
-        })),
-        new OperationMember("insertAdjacentText", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("insertAdjacentText", 2, (self, args) =>
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentText");
             var where = Position(WebIdl.DomString(args[0]), "insertAdjacentText");
             MarkupOperations.InsertAdjacent(target, where, target.NodeDocument.CreateTextNode(WebIdl.DomString(args[1])));
             return Undefined.Value;
-        })),
+        }),
     ];
 
     private static string Position(string where, string method) =>

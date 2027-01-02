@@ -139,7 +139,7 @@ internal static partial class Runtime
         }
 
         var slot = Operations.Find(realm.GlobalObject, name) ?? throw Operations.ReferenceError($"{name} is not defined");
-        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(realm.GlobalObject, []) : Undefined.Value : slot.Value;
+        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.CallGetter(realm.GlobalObject) : Undefined.Value : slot.Value;
     }
 
     public static string TypeOfGlobal(string name)
@@ -212,9 +212,12 @@ internal static partial class Runtime
 
         for (var o = Operations.ToObject(target); o is not null; o = o.GetPrototypeOf())
         {
+            // The keys of the last object on the chain (mostly Object.prototype) shadow nothing further up, so they are only
+            // looked up in the seen keys, not added (#1636); a proxy's [[GetPrototypeOf]] is a trap and keeps its place.
+            var last = !o.IsProxy && o.GetPrototypeOf() is null;
             foreach (var key in o.OwnKeys())
             {
-                if (seen.Add(key) && o.GetOwn(key) is { } slot && (slot.Flags & PropertyFlags.Enumerable) != 0)
+                if ((last ? !seen.Contains(key) : seen.Add(key)) && o.GetOwn(key) is { } slot && (slot.Flags & PropertyFlags.Enumerable) != 0)
                 {
                     keys.Add(key);
                 }

@@ -575,6 +575,9 @@ internal sealed class Engine : IAsyncDisposable
     /// <summary>See <see cref="Page.LayoutsSkipped"/>; for tests.</summary>
     internal int LayoutsSkipped(PageId page) => _pages.TryGetValue(page, out var found) ? found.LayoutsSkipped : 0;
 
+    /// <summary>How many layouts the page's scripts asked for between frames (#1620), for the tests.</summary>
+    internal int LayoutsForScripts(PageId page) => _pages.TryGetValue(page, out var found) ? found.LayoutsForScripts : 0;
+
     /// <summary>The origin of the page's top-level document, for the tests of LoadHtml (#1458).</summary>
     internal Origin? TopOrigin(PageId page) => _pages.TryGetValue(page, out var found) ? found.TopOrigin : null;
 

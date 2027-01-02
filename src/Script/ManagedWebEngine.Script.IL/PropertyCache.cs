@@ -103,7 +103,7 @@ internal sealed class PropertyCache(string key)
     }
 
     private static object Read(PropertySlot slot, object receiver) =>
-        !slot.IsAccessor ? slot.Value : slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value;
+        !slot.IsAccessor ? slot.Value : slot.Getter is JsFunction getter ? getter.CallGetter(receiver) : Undefined.Value;
 
     private object Miss(JsObject o, Shape shape)
     {

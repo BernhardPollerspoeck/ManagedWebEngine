@@ -127,7 +127,12 @@ internal sealed partial class ScriptRunner
 
     IReadOnlyDictionary<string, string> IScriptHost.GetComputedStyle(Element element, string? pseudoElement)
     {
-        UpdateLayout();
+        // Only the style (#1620); a value whose resolved value depends on layout lays the page out when it is read.
+        if (_context is { } context)
+        {
+            context.Page.UpdateStyleNow(context);
+        }
+
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         if (!element.IsConnected || element.NodeDocument != _document || ElementStyle.Of(element) is not { } styles)
         {
@@ -157,7 +162,154 @@ internal sealed partial class ScriptRunner
             values[name] = value;
         }
 
-        return values;
+        var dependent = pseudoElement is null ? LayoutDependentProperties(style) : [];
+        return dependent.Count == 0 ? values : new LayoutDependentValues(values, dependent, () => ResolveLayoutValues(element, style, dependent, values));
+    }
+
+    // The properties whose resolved value is the used value (CSSOM, getComputedStyle), as in Chrome: width and height other
+    // than a length (auto, a percentage, calc(), an intrinsic size) and the percentage and calc() insets of a positioned box.
+    private static List<string> LayoutDependentProperties(ComputedStyle style)
+    {
+        var names = new List<string>();
+        if (style.Width.Kind != LengthKind.Length || style.Width.Calc is not null)
+        {
+            names.Add("width");
+        }
+
+        if (style.Height.Kind != LengthKind.Length || style.Height.Calc is not null)
+        {
+            names.Add("height");
+        }
+
+        if (style.Position != Position.Static)
+        {
+            foreach (var (name, inset) in (ReadOnlySpan<(string, LengthPercentageAuto)>)[("top", style.Top), ("right", style.Right),
+                ("bottom", style.Bottom), ("left", style.Left)])
+            {
+                if (inset.Kind == LengthKind.Percentage || inset.Calc is not null)
+                {
+                    names.Add(name);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    // Lays the page out and puts the used values of the properties into the values; an element without a box (display: none)
+    // and an inline box (width and height) keep their computed values.
+    private void ResolveLayoutValues(Element element, ComputedStyle style, List<string> names, Dictionary<string, string> values)
+    {
+        UpdateLayout();
+        if (FirstBox(element) is not { } box)
+        {
+            return;
+        }
+
+        Size? containingBlock = null;
+        foreach (var name in names)
+        {
+            float? used = name switch
+            {
+                "width" when box.Box is not InlineBox => style.BoxSizing == BoxSizing.BorderBox
+                    ? box.Size.Width
+                    : Math.Max(0, box.Size.Width - box.Border.Left - box.Border.Right - box.Padding.Left - box.Padding.Right - box.VerticalScrollbarWidth),
+                "height" when box.Box is not InlineBox => style.BoxSizing == BoxSizing.BorderBox
+                    ? box.Size.Height
+                    : Math.Max(0, box.Size.Height - box.Border.Top - box.Border.Bottom - box.Padding.Top - box.Padding.Bottom - box.HorizontalScrollbarHeight),
+                "top" => style.Top.Resolve((containingBlock ??= ContainingBlockSize(element, style)).Height),
+                "bottom" => style.Bottom.Resolve((containingBlock ??= ContainingBlockSize(element, style)).Height),
+                "left" => style.Left.Resolve((containingBlock ??= ContainingBlockSize(element, style)).Width),
+                "right" => style.Right.Resolve((containingBlock ??= ContainingBlockSize(element, style)).Width),
+                _ => null,
+            };
+            if (used is { } value && values.ContainsKey(name))
+            {
+                values[name] = InspectorData.ComputedText(value);
+            }
+        }
+    }
+
+    // The size of a positioned element's containing block: for a relative or sticky box its parent's content box, for an
+    // absolute box the padding box of the nearest positioned or transformed ancestor, for a fixed box the nearest transformed
+    // one; else the viewport (the initial containing block).
+    private Size ContainingBlockSize(Element element, ComputedStyle style)
+    {
+        var inFlow = style.Position is Position.Relative or Position.Sticky;
+        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            var ancestorStyle = ElementStyle.Of(ancestor)?.Style;
+            if (ancestorStyle is null || FirstBox(ancestor) is not { } box)
+            {
+                continue;
+            }
+
+            if (inFlow && box.Box is not InlineBox)
+            {
+                return new Size(Math.Max(0, box.Size.Width - box.Border.Left - box.Border.Right - box.Padding.Left - box.Padding.Right),
+                    Math.Max(0, box.Size.Height - box.Border.Top - box.Border.Bottom - box.Padding.Top - box.Padding.Bottom));
+            }
+
+            if (!inFlow && (ancestorStyle.HasTransform || (style.Position == Position.Absolute && ancestorStyle.Position != Position.Static)))
+            {
+                return new Size(Math.Max(0, box.Size.Width - box.Border.Left - box.Border.Right),
+                    Math.Max(0, box.Size.Height - box.Border.Top - box.Border.Bottom));
+            }
+        }
+
+        return Viewport();
+    }
+
+    private BoxFragment? FirstBox(Element element)
+    {
+        if (_context?.Fragments is not { } fragments || element.NodeDocument != _document)
+        {
+            return null;
+        }
+
+        var boxes = new List<PlacedBox>();
+        CollectBoxes(fragments.Root, default, default, element, boxes, inFixed: false, Matrix3D.Identity);
+        return boxes.Count > 0 ? boxes[0].Fragment : null;
+    }
+
+    /// <summary>
+    /// The values of getComputedStyle where some depend on layout (#1620): the page is laid out only when one of those is read
+    /// (or all values are), so reading any other property costs no layout.
+    /// </summary>
+    private sealed class LayoutDependentValues(Dictionary<string, string> values, IReadOnlyCollection<string> dependent, Action resolve)
+        : IReadOnlyDictionary<string, string>
+    {
+        private bool _resolved;
+
+        public int Count => values.Count;
+
+        public IEnumerable<string> Keys => values.Keys;
+
+        public IEnumerable<string> Values => Resolved().Values;
+
+        public string this[string key] => Resolve(key)[key];
+
+        public bool ContainsKey(string key) => values.ContainsKey(key);
+
+        public bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string value) =>
+            Resolve(key).TryGetValue(key, out value);
+
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => Resolved().GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private Dictionary<string, string> Resolve(string key) => dependent.Contains(key) ? Resolved() : values;
+
+        private Dictionary<string, string> Resolved()
+        {
+            if (!_resolved)
+            {
+                _resolved = true;
+                resolve();
+            }
+
+            return values;
+        }
     }
 
     /// <summary>The computed display as CSS text (the short keywords where CSS has them).</summary>

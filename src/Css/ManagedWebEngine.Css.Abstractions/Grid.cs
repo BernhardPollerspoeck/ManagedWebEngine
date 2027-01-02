@@ -80,7 +80,7 @@ public sealed class GridTrackList : IEquatable<GridTrackList>
     public static GridTrackList Of(params GridTrackSize[] tracks) =>
         new([new GridTrackGroup(GridRepeatKind.Count, 1, tracks, [.. Enumerable.Repeat<IReadOnlyList<string>>([], tracks.Length + 1)])]);
 
-    public bool Equals(GridTrackList? other) => other is not null && Groups.SequenceEqual(other.Groups);
+    public bool Equals(GridTrackList? other) => ReferenceEquals(this, other) || (other is not null && Groups.SequenceEqual(other.Groups));
 
     public override bool Equals(object? obj) => obj is GridTrackList other && Equals(other);
 
