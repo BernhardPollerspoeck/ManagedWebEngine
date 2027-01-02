@@ -238,6 +238,17 @@ internal sealed partial class DomBindings
             if (definition.Name == "HTMLTemplateElement")
             {
                 members.Add(new AttributeMember("content", self => Wrap(This<TemplateElement>(self).Content)));
+                // Declarative shadow DOM (#1636, as Jint's #1305): shadowRootMode is an enumerated attribute limited to
+                // known values, the others boolean attributes.
+                members.Add(new AttributeMember("shadowRootMode", self => This<Element>(self).GetAttribute("shadowrootmode")?.ToLowerInvariant() switch
+                {
+                    "open" => "open",
+                    "closed" => "closed",
+                    _ => string.Empty,
+                }, (self, value) => This<Element>(self).SetAttribute("shadowrootmode", WebIdl.DomString(value))));
+                members.Add(Reflected(new ReflectedAttribute("shadowRootDelegatesFocus", ReflectKind.Bool)));
+                members.Add(Reflected(new ReflectedAttribute("shadowRootClonable", ReflectKind.Bool)));
+                members.Add(Reflected(new ReflectedAttribute("shadowRootSerializable", ReflectKind.Bool)));
             }
             else if (definition.Name is "HTMLInputElement" or "HTMLButtonElement")
             {

@@ -194,7 +194,7 @@ internal sealed partial class Realm
         {
             Getter(p, name, name, t => t switch
             {
-                JsRegExp r => r.Flags.Contains(flag, StringComparison.Ordinal),
+                JsRegExp r => r.Flags.Contains(flag, StringComparison.Ordinal) ? Operations.True : Operations.False,
                 _ when ReferenceEquals(t, RegExpPrototype) => Undefined.Value,
                 _ => throw TypeError($"RegExp.prototype.{name} getter called on non-RegExp object"),
             });
@@ -297,9 +297,9 @@ internal sealed partial class Realm
     {
         var p = pattern is Undefined ? string.Empty : Operations.ToString(pattern);
         var f = flags is Undefined ? string.Empty : Operations.ToString(flags);
-        foreach (var (c, i) in f.Select((c, i) => (c, i)))
+        for (var i = 0; i < f.Length; i++)
         {
-            if (!"dgimsuvy".Contains(c, StringComparison.Ordinal) || f.IndexOf(c, StringComparison.Ordinal) != i)
+            if (!"dgimsuvy".Contains(f[i], StringComparison.Ordinal) || f.IndexOf(f[i], StringComparison.Ordinal) != i)
             {
                 throw SyntaxError($"Invalid flags supplied to RegExp constructor '{f}'");
             }
@@ -312,7 +312,9 @@ internal sealed partial class Realm
             throw SyntaxError($"Invalid flags supplied to RegExp constructor '{f}'");
         }
 
-        if (JavaScriptParser.ValidateRegExp(p, unicode, sets) is { } error)
+        // A pattern the realm has a program of for the same flags was validated already (a literal by the parser, any other
+        // by this check; String.prototype.split constructs a splitter on every call, #1636), so only a new one is validated.
+        if (!_regExpCache.ContainsKey(f + "/" + p) && JavaScriptParser.ValidateRegExp(p, unicode, sets) is { } error)
         {
             throw SyntaxError($"Invalid regular expression: /{p}/{f}: {error}");
         }
@@ -729,6 +731,13 @@ internal sealed partial class Realm
         {
             fullUnicode = flags.Contains('u', StringComparison.Ordinal) || flags.Contains('v', StringComparison.Ordinal);
             Set(rx, "lastIndex", 0.0, true);
+            // The built-in exec of a global RegExp without named groups (testharness.js escapes every assert's arguments
+            // and its URL, #1636): the same matches without building and reading a result array per match.
+            if (rx is JsRegExp { Program.HasNamedGroups: false } regExp && regExp.Flags.Contains('g', StringComparison.Ordinal)
+                && !regExp.Flags.Contains('y', StringComparison.Ordinal) && ReferenceEquals(Get(rx, "exec"), RegExpExecFunction))
+            {
+                return ReplaceAllBuiltin(regExp, s, function, template, fullUnicode);
+            }
         }
 
         var results = new List<JsObject>();
@@ -799,6 +808,76 @@ internal sealed partial class Realm
         }
 
         return accumulated.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString();
+    }
+
+    /// <summary>
+    /// RegExp.prototype[@@replace] for a global RegExp whose exec is the built-in one and that has no named groups: the
+    /// steps of the spec's loop straight on the Regex. First every match (lastIndex after each, advanced past an empty one,
+    /// 0 after the last, the legacy statics of the last match), then the replacement of each, as the spec orders them, so
+    /// a replacer function sees the same state. lastIndex is a writable number here: the caller has just set it to 0.
+    /// </summary>
+    private string ReplaceAllBuiltin(JsRegExp r, string s, JsFunction? function, string template, bool fullUnicode)
+    {
+        var program = r.Program;
+        var matches = new List<Match>();
+        var lastIndex = 0.0;
+        while (lastIndex <= s.Length)
+        {
+            var match = RunRegex(program, s, (int)lastIndex);
+            if (!match.Success)
+            {
+                break;
+            }
+
+            matches.Add(match);
+            lastIndex = match.Index + match.Length;
+            if (match.Length == 0)
+            {
+                lastIndex = AdvanceStringIndex(s, lastIndex, fullUnicode);
+            }
+        }
+
+        Set(r, "lastIndex", 0.0, true);
+        if (matches.Count > 0)
+        {
+            (_legacyInput, _legacySubject, _legacyMatch, _legacyProgram) = r.LegacyFeaturesEnabled ? (s, s, matches[^1], program) : (null, null, null, null);
+        }
+
+        var groupCount = program.Translated.GroupCount;
+        var accumulated = new StringBuilder();
+        var nextSourcePosition = 0;
+        foreach (var match in matches)
+        {
+            var captures = new List<object>(groupCount);
+            for (var i = 1; i <= groupCount; i++)
+            {
+                var group = match.Groups[program.GroupNumbers[i]];
+                captures.Add(group.Success ? group.Value : Undefined.Value);
+            }
+
+            string replacement;
+            if (function is not null)
+            {
+                var args = new object[groupCount + 3];
+                args[0] = match.Value;
+                captures.CopyTo(args, 1);
+                args[groupCount + 1] = (double)match.Index;
+                args[groupCount + 2] = s;
+                replacement = Operations.ToString(function.Call(Undefined.Value, args));
+            }
+            else
+            {
+                replacement = GetSubstitution(match.Value, s, match.Index, captures, Undefined.Value, template);
+            }
+
+            if (match.Index >= nextSourcePosition)
+            {
+                accumulated.Append(s, nextSourcePosition, match.Index - nextSourcePosition).Append(replacement);
+                nextSourcePosition = match.Index + match.Length;
+            }
+        }
+
+        return nextSourcePosition >= s.Length ? accumulated.ToString() : accumulated.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString();
     }
 
     /// <summary>GetSubstitution (22.1.3.19.1): $$, $&amp;, $`, $', $n, $nn and $&lt;name&gt;.</summary>
