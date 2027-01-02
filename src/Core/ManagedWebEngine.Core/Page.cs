@@ -84,11 +84,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         Width = width;
         Height = height;
         DeviceScale = deviceScale;
-        // The fonts, the shaper and the image cache count their time into the page's task split (#1648); the shaper works on
-        // the fonts underneath, so its own font work counts once, as shaping.
-        var fonts = services.Fonts.CreatePageFonts();
-        _fonts = new TimedPageFonts(fonts, Performance);
-        _shaper = new TimedTextShaper(services.Shaper(fonts), Performance);
+        // The fonts, the shaper and the image cache count their time into the page's task split (#1648); the font work inside
+        // a shaping counts once, as shaping.
+        var fonts = new TimedPageFonts(services.Fonts.CreatePageFonts(), Performance);
+        _fonts = fonts;
+        _shaper = new TimedTextShaper(services.Shaper(fonts), fonts, Performance);
         Images = new ImageCache(_fonts, services.VectorImages, services.Images, performance: Performance);
         Canvases = new CanvasElements(Images, services.Canvas, services.WebGl, _fonts, _shaper, services.Gpu);
         Media = new MediaElements(this, services.Media);

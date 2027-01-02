@@ -5,18 +5,21 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The page's fonts, counting the time of matching, fallback and loading web fonts into the page's task split (#1648). The
-/// layout, the canvases and the image cache use these; the shaper the fonts underneath, so its own font work counts once, as
-/// shaping (<see cref="TimedTextShaper"/>).
+/// layout, the shaper, the canvases and the image cache share them; the font work inside a shaping counts once, as shaping
+/// (<see cref="TimedTextShaper"/>).
 /// </summary>
 internal sealed class TimedPageFonts(IPageFontSystem fonts, PagePerformance performance) : IPageFontSystem
 {
+    /// <summary>A shaping runs: it counts its font work itself.</summary>
+    internal bool Shaping { get; set; }
+
     public int Generation => fonts.Generation;
 
     public FontFace Match(in FontQuery query)
     {
         var start = Stopwatch.GetTimestamp();
         var face = fonts.Match(query);
-        performance.AddText(Stopwatch.GetTimestamp() - start);
+        Count(start);
         return face;
     }
 
@@ -24,7 +27,7 @@ internal sealed class TimedPageFonts(IPageFontSystem fonts, PagePerformance perf
     {
         var start = Stopwatch.GetTimestamp();
         var face = fonts.MatchForCodePoint(codePoint, query, language);
-        performance.AddText(Stopwatch.GetTimestamp() - start);
+        Count(start);
         return face;
     }
 
@@ -37,7 +40,7 @@ internal sealed class TimedPageFonts(IPageFontSystem fonts, PagePerformance perf
         }
         finally
         {
-            performance.AddText(Stopwatch.GetTimestamp() - start);
+            Count(start);
         }
     }
 
@@ -50,7 +53,7 @@ internal sealed class TimedPageFonts(IPageFontSystem fonts, PagePerformance perf
         }
         finally
         {
-            performance.AddText(Stopwatch.GetTimestamp() - start);
+            Count(start);
         }
     }
 
@@ -61,17 +64,39 @@ internal sealed class TimedPageFonts(IPageFontSystem fonts, PagePerformance perf
     public void Clear() => fonts.Clear();
 
     public void Dispose() => fonts.Dispose();
+
+    private void Count(long start)
+    {
+        if (!Shaping)
+        {
+            performance.AddText(Stopwatch.GetTimestamp() - start);
+        }
+    }
 }
 
-/// <summary>The page's text shaper, counting the time of shaping a run into the page's task split (#1648).</summary>
-internal sealed class TimedTextShaper(ITextShaper shaper, PagePerformance performance) : ITextShaper, IDisposable
+/// <summary>
+/// The page's text shaper, counting the time of shaping a run into the page's task split (#1648), the font work of the page's
+/// <paramref name="fonts"/> in it included.
+/// </summary>
+internal sealed class TimedTextShaper(ITextShaper shaper, TimedPageFonts fonts, PagePerformance performance) : ITextShaper, IDisposable
 {
     public ShapedText Shape(ReadOnlySpan<char> text, in ShapeOptions options)
     {
         var start = Stopwatch.GetTimestamp();
-        var shaped = shaper.Shape(text, options);
-        performance.AddText(Stopwatch.GetTimestamp() - start);
-        return shaped;
+        var outer = !fonts.Shaping;
+        fonts.Shaping = true;
+        try
+        {
+            return shaper.Shape(text, options);
+        }
+        finally
+        {
+            if (outer)
+            {
+                fonts.Shaping = false;
+                performance.AddText(Stopwatch.GetTimestamp() - start);
+            }
+        }
     }
 
     public void Dispose() => (shaper as IDisposable)?.Dispose();
