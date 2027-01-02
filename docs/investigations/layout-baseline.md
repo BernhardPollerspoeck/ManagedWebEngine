@@ -466,6 +466,12 @@ The fixed cost per call (parser, browsing context, scratch document, the UTF-8 r
 per call, which is what the small parses of Adding100Items pay. What is left is AngleSharp's own tree and our copy of it;
 that goes only with the own tree builder.
 
+`HtmlFragmentBenchmarks` of #1613 (100 cards) now parses as the script host does since #1621: the string as it is, the
+fragment built straight into a `DocumentFragment` that replaces the div's children (`ReplaceAll`). Allocated: DOMParser
+704.5 KB, innerHTML 704.8 KB (before, in the table of #1613: 0.7 MB each). For these large parses the fixed cost per call
+is a small share, so the allocations hardly change. The times of this run (12.95 ms with a spread of ±43 ms, and 5.58 ms
+with ±25 ms) came on a busy host and cannot be compared with the 6.0 and 2.5 ms of #1613; rerun them on a quiet machine.
+
 ## Measure again
 
 ```
