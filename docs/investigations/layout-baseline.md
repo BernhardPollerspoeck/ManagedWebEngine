@@ -700,3 +700,49 @@ after on the ticket branch. The counts do not depend on the machine.
   `:host-context()`, every changed element restyle their subtree; sheet changes restyle everything (their own ticket).
   Details in `docs/architecture/contracts.md` 9.154.
 - The benchmark times were not measured again for this ticket.
+
+## NewsSite-Nuxt and Perf-Dashboard on Script.IL (#1653)
+
+Profiled on 2027-01-02 in the agent container (2 cores) on `main` at `cc2962e30`, one workload at a time:
+
+```
+dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer <folder> --engine il \
+  --workload NewsSite-Nuxt --workload-seconds 60 --step-log 1 --trace --steps
+dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer <folder> --engine il \
+  --workload Perf-Dashboard --workload-seconds 20 --step-log 1 --trace
+dotnet-trace report <folder>/<workload>.nettrace topN -n 80 --inclusive
+```
+
+### Perf-Dashboard: an unanswered alert, behind it `document.importNode`
+
+- Step log: `loaded` at 3.9 s, then not a single metrics line until the timeout at 60 s: the engine thread answered nothing.
+- Trace (inclusive, engine thread): `PerformMicrotaskCheckpoint` → `PromiseJob.Call` → the `alert` of the window
+  (`SetUpWindow`) → `IScriptHost.ShowDialog` → `Page.ScriptDialogHost.Show` with 8.2 % of all samples, i.e. the
+  whole time after the load: the engine waits for the host's answer to a script dialog. The headless host answers every
+  dialog with its default, the Speedometer program did not answer at all, so the page stood still without an error.
+- Fixed in the program: it answers a dialog with its default (as the headless host and Playwright's Chromium do), writes a
+  `dialog` line into the step log and names the dialog as the first error. The run then reports in 4.8 s:
+  `alert: Failed to load the site manifest: TypeError: document.importNode is not a function` (the dashboard's
+  `_ensureShadowTree` imports its templates), followed by `window.onhashchange is not a function` (set only after the
+  manifest) and the missing `Perf-Dashboard.Render-sync-end` mark.
+- `document.importNode` in Script.IL is in #1624 (not on `main` at the time of this profile); with it Perf-Dashboard gets
+  past its first obstacle. Its next one is open until #1624 is merged.
+
+### NewsSite-Nuxt: a microtask chain of forced layouts, then `document.elementFromPoint`
+
+- Step log: from 3.7 s to 26 s one task of 16.1 s (`Script`, from `benchmark-runner.mjs`, the workload's prepare)
+  followed by 6.1 s `StyleLayout`; inside it, at 19.9 s, `The microtasks ran longer than the time limit; 3 queued
+  microtasks were dropped.` The page's `layoutMs` grew from 256 to 16 251 ms in that task while `layouts` went from 6
+  to 16: ten layouts of about 1.6 s each, all asked for by script.
+- Trace: under `Realm.Invoke` (microtasks) the geometry getters (`ElementGeometryMembers` → `LayoutOf` →
+  `GetElementLayout` → `ScriptRunner.UpdateLayout` → `Page.UpdateLayoutNow`) take almost all of the script time; the
+  layout itself is `FlexFormattingContext.Measure`, `InlineFormattingContext` (shaping with HarfBuzz, line breaking)
+  of the whole page each time, not an incremental layout.
+- Counting the forced layouts out of the checkpoint's limit (tried on the branch) does not help: the chain then keeps
+  refilling for more than 65 s and the engine thread answers nothing. So the cut-off is what lets the page go on; the
+  cause is a chain of microtasks that does not end in the engine (in Chromium the workload's start takes 0.2 s). Which
+  condition it waits for is open: own ticket.
+- After the cut-off the runner's `layout()` after the first step called `document.elementFromPoint`, which Script.IL
+  did not have (`Uncaught TypeError: document.elementFromPoint is not a function`, so the `NavigateToUS-sync-end` mark
+  was missing). Fixed: `elementFromPoint` and `elementsFromPoint` in Script.IL, as in Jint (`WindowApiTests` runs the
+  hit test on both engines). The run afterwards got past it; within 90 s it did not report a result.
