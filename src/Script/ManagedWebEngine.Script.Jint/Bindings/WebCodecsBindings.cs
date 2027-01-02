@@ -106,6 +106,12 @@ internal sealed class WebCodecsBindings
             int width = I(args[2]), height = I(args[3]);
             return _engine.Intrinsics.Uint8ClampedArray.Construct(WebCodecsScript.ToRgba(TypeConverter.ToString(args[0]), args[1].AsUint8Array(), width, height));
         });
+        Set(native, "convert", args =>
+        {
+            int width = I(args[3]), height = I(args[4]);
+            return _engine.Intrinsics.Uint8Array.Construct(
+                WebCodecsScript.Convert(TypeConverter.ToString(args[0]), TypeConverter.ToString(args[1]), args[2].AsUint8Array(), width, height));
+        });
         var install = engine.Evaluate(Prepared);
         canvas.VideoFrameRgba = engine.Call(install, native);
     }

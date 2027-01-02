@@ -42,9 +42,27 @@ internal sealed record TestharnessResult(HarnessStatus Status, string? Message, 
     /// </summary>
     public int Total => Subtests.Count == 0 && Status != HarnessStatus.Ok ? 1 : Subtests.Count;
 
-    /// <summary>The page did not report within the runner's time per page.</summary>
-    public static TestharnessResult PageTimeout(TimeSpan timeout) =>
-        new(HarnessStatus.Timeout, $"no result within {timeout.TotalSeconds:0} s", []);
+    /// <summary>
+    /// The page did not report within the runner's time per page: a timeout with the subtests it reported before (the JSON
+    /// of their <see cref="SubtestMarker"/> lines; an unreadable one is left out, #1647).
+    /// </summary>
+    public static TestharnessResult PageTimeout(TimeSpan timeout, IEnumerable<string> subtests)
+    {
+        var reported = new List<Subtest>();
+        foreach (var subtest in subtests)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(subtest);
+                reported.Add(ReadSubtest(json.RootElement));
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+            }
+        }
+
+        return new(HarnessStatus.Timeout, $"no result within {timeout.TotalSeconds:0} s", reported);
+    }
 
     /// <summary>The page could not be run (load failure, engine fault): a harness error with that message.</summary>
     public static TestharnessResult PageError(string message) => new(HarnessStatus.Error, message, []);
@@ -75,6 +93,11 @@ internal sealed record TestharnessResult(HarnessStatus Status, string? Message, 
     /// The result in a console line, or null when the line is not a result line. A result line whose JSON cannot be read
     /// is a harness error.
     /// </summary>
+    private static Subtest ReadSubtest(JsonElement test) => new(
+        test.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString()! : string.Empty,
+        (SubtestStatus)ReadStatus(test, maximum: (int)SubtestStatus.PreconditionFailed, unknown: (int)SubtestStatus.Fail),
+        Text(test));
+
     public static TestharnessResult? Parse(string consoleText)
     {
         if (!consoleText.StartsWith(Marker, StringComparison.Ordinal))
@@ -91,10 +114,7 @@ internal sealed record TestharnessResult(HarnessStatus Status, string? Message, 
             {
                 foreach (var test in tests.EnumerateArray())
                 {
-                    subtests.Add(new Subtest(
-                        test.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString()! : string.Empty,
-                        (SubtestStatus)ReadStatus(test, maximum: (int)SubtestStatus.PreconditionFailed, unknown: (int)SubtestStatus.Fail),
-                        Text(test)));
+                    subtests.Add(ReadSubtest(test));
                 }
             }
 

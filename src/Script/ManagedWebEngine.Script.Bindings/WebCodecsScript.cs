@@ -9,7 +9,8 @@ namespace ManagedWebEngine.Script.Bindings;
 /// timestamp, duration, bytes), encodeVideo(handle, format, bytes, width, height, timestamp, duration, keyFrame),
 /// encodeAudio(handle, f32Bytes, sampleRate, channels, frames, timestamp), flush(handle, id), reset(handle), close(handle),
 /// take(handle) (the next output: { error } or { flushed } or a frame, audio or chunk record, or null), fromImage(element)
-/// ({ data, width, height } in straight BGRA, or null) and toRgba(format, bytes, width, height). Bytes cross as Uint8Arrays.
+/// ({ data, width, height } in straight BGRA, or null), toRgba(format, bytes, width, height) and convert(from, to, bytes,
+/// width, height) (the pixels in another RGB format, for copyTo). Bytes cross as Uint8Arrays.
 /// The script returns the function the canvas's drawImage calls with a VideoFrame (its RGBA pixels, null once closed,
 /// undefined for anything else). The pixel conversions are <see cref="ToBgra"/>,
 /// <see cref="ToRgba"/>, <see cref="Unpremultiply"/> and <see cref="Pack"/>.
@@ -89,6 +90,16 @@ public static class WebCodecsScript
             : [[w * 4, w * 4 * h]];
           const sizeOf = (format, w, h) => planesOf(format, w, h).reduce((sum, [, bytes]) => sum + bytes, 0);
           const live = (frame, method) => { const s = P(frame); if (s.closed) throw domError('InvalidStateError', fail('VideoFrame', method, 'VideoFrame is closed.')); return s; };
+          // The format of copyTo's and allocationSize's options: the frame's own, or one of the RGB formats to convert to;
+          // the other pixel formats are valid but not supported as a target.
+          const PIXEL_FORMATS = ['I420', 'I420P10', 'I420P12', 'I420A', 'I420AP10', 'I420AP12', 'I422', 'I422P10', 'I422P12', 'I422A',
+            'I422AP10', 'I422AP12', 'I444', 'I444P10', 'I444P12', 'I444A', 'I444AP10', 'I444AP12', 'NV12', ...RGB_FORMATS];
+          const copyFormat = (s, options, method) => {
+            const format = options === null || typeof options !== 'object' || options.format === undefined ? s.format : String(options.format);
+            if (format === s.format || RGB_FORMATS.includes(format)) return format;
+            if (PIXEL_FORMATS.includes(format)) throw domError('NotSupportedError', fail('VideoFrame', method, `Conversion to ${format} is not supported.`));
+            throw new TypeError(fail('VideoFrame', method, `The provided value '${format}' is not a valid enum value of type VideoPixelFormat.`));
+          };
           class DOMRectReadOnlyLike {
             constructor(x, y, width, height) { Object.assign(this, { x, y, width, height, top: y, left: x, right: x + width, bottom: y + height }); }
           }
@@ -141,15 +152,16 @@ public static class WebCodecsScript
             get timestamp() { return P(this).timestamp; }
             get duration() { return P(this).duration; }
             get colorSpace() { return { primaries: 'bt709', transfer: 'bt709', matrix: P(this).format === 'I420' ? 'bt709' : 'rgb', fullRange: P(this).format !== 'I420' }; }
-            allocationSize() { const s = live(this, 'allocationSize'); return sizeOf(s.format, s.codedWidth, s.codedHeight); }
+            allocationSize(options = {}) { const s = live(this, 'allocationSize'); return sizeOf(copyFormat(s, options, 'allocationSize'), s.codedWidth, s.codedHeight); }
             copyTo(destination, options = {}) {
-              let s;
-              try { s = live(this, 'copyTo'); } catch (e) { return Promise.reject(e); }
+              let s, format;
+              try { s = live(this, 'copyTo'); format = copyFormat(s, options, 'copyTo'); } catch (e) { return Promise.reject(e); }
               const view = viewBytes(destination, 'destination');
-              if (view.byteLength < s.data.byteLength) return Promise.reject(new TypeError(fail('VideoFrame', 'copyTo', 'destination is not large enough.')));
-              view.set(s.data);
+              if (view.byteLength < sizeOf(format, s.codedWidth, s.codedHeight)) return Promise.reject(new TypeError(fail('VideoFrame', 'copyTo', 'destination is not large enough.')));
+              // Another format of the options is converted natively: from an opaque format (RGBX, BGRX, I420) alpha is 255.
+              view.set(format === s.format ? s.data : native.convert(s.format, format, s.data, s.codedWidth, s.codedHeight));
               let offset = 0;
-              const layout = planesOf(s.format, s.codedWidth, s.codedHeight).map(([stride, bytes]) => { const plane = { offset, stride }; offset += bytes; return plane; });
+              const layout = planesOf(format, s.codedWidth, s.codedHeight).map(([stride, bytes]) => { const plane = { offset, stride }; offset += bytes; return plane; });
               return Promise.resolve(layout);
             }
             clone() { live(this, 'clone'); return new VideoFrame(this, {}); }
@@ -526,6 +538,24 @@ public static class WebCodecsScript
                 }
 
                 pixels[to + 3] = a;
+            }
+        }
+
+        return pixels;
+    }
+
+    /// <summary>
+    /// A frame's pixels in another RGB format (RGBA, RGBX, BGRA, BGRX), for copyTo with a format: straight, with alpha 255
+    /// from an opaque format (RGBX, BGRX, I420).
+    /// </summary>
+    public static byte[] Convert(string from, string to, byte[] data, int width, int height)
+    {
+        var pixels = ToBgra(from, data, width, height, premultiply: false);
+        if (to is "RGBA" or "RGBX")
+        {
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
             }
         }
 

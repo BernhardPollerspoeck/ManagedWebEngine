@@ -24,6 +24,12 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
     /// </summary>
     internal static readonly TimeSpan ReftestWaitLimit = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>
+    /// The start of the child's line for each subtest as the page reports it, before the page's result (#1647): the runner
+    /// keeps them when the page does not finish within its time and the child is killed.
+    /// </summary>
+    internal const string SubtestLine = "subtest\t";
+
     private Process? _process;
 
     public async Task<Rendering> RenderAsync(string url)
@@ -42,13 +48,15 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
     /// <summary>Runs a testharness.js page (a worker made with <c>testharness: true</c>) and returns its result.</summary>
     public async Task<TestharnessResult> RunTestharnessAsync(string url)
     {
-        var (answer, error, timedOut) = await AskAsync(url, "no result");
-        return timedOut ? TestharnessResult.PageTimeout(timeout)
+        var subtests = new List<string>();
+        var (answer, error, timedOut) = await AskAsync(url, "no result", subtests);
+        return timedOut ? TestharnessResult.PageTimeout(timeout, subtests)
             : answer is null ? TestharnessResult.PageError(error!)
             : TestharnessResult.Parse(answer) ?? TestharnessResult.PageError("no result line");
     }
 
-    private async Task<(string? Answer, string? Error, bool TimedOut)> AskAsync(string url, string nothing)
+    /// <summary>Asks the child for a page; the subtests it reports before its answer go to <paramref name="subtests"/>.</summary>
+    private async Task<(string? Answer, string? Error, bool TimedOut)> AskAsync(string url, string nothing, List<string>? subtests = null)
     {
         _process ??= Start(folder, testharness);
         using var cancel = new CancellationTokenSource(timeout);
@@ -66,6 +74,11 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
                 if (line.StartsWith("error\t", StringComparison.Ordinal))
                 {
                     return (null, line[6..], false);
+                }
+
+                if (line.StartsWith(SubtestLine, StringComparison.Ordinal))
+                {
+                    subtests?.Add(line[SubtestLine.Length..]);
                 }
             }
 
@@ -130,7 +143,11 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
             string line;
             try
             {
-                line = await RunPageAsync(url, width, height);
+                line = await RunPageAsync(url, width, height, subtest =>
+                {
+                    output.WriteLine(SubtestLine + subtest.ReplaceLineEndings(" "));
+                    output.Flush();
+                });
             }
             catch (Exception exception)
             {
@@ -150,7 +167,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
     /// </summary>
     internal static bool IsScriptTimeLimitStop(string text) => text.StartsWith("The script ran longer than ", StringComparison.Ordinal);
 
-    internal static async Task<string> RunPageAsync(string url, int width, int height)
+    internal static async Task<string> RunPageAsync(string url, int width, int height, Action<string>? subtestReported = null)
     {
         // getUserMedia's pages (#1506) on the test camera and microphone, as Chrome runs WPT with its fake devices.
         await using var connection = HeadlessEngine.Start(ownScriptEngine: OwnScriptEngine, fakeCaptureDevices: true);
@@ -169,6 +186,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
                     return "ok\t" + console.Text;
                 case ConsoleMessage console when console.Text.StartsWith(TestharnessResult.SubtestMarker, StringComparison.Ordinal):
                     subtests.Add(console.Text[TestharnessResult.SubtestMarker.Length..]);
+                    subtestReported?.Invoke(subtests[^1]);
                     break;
                 // An uncaught error inside testharness.js itself: the harness cannot finish, so waiting for its result
                 // would only run into the timeout. It is a harness error, reported once the page has loaded, with the

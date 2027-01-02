@@ -45,12 +45,25 @@ public sealed class TestharnessResultTests
     [Fact]
     public void A_page_timeout_counts_as_one_failed_subtest()
     {
-        var result = TestharnessResult.PageTimeout(TimeSpan.FromSeconds(10));
+        var result = TestharnessResult.PageTimeout(TimeSpan.FromSeconds(10), []);
 
         Assert.Equal(HarnessStatus.Timeout, result.Status);
         Assert.Equal("no result within 10 s", result.Message);
         Assert.Equal(0, result.Passed);
         Assert.Equal(1, result.Total);
+    }
+
+    [Fact]
+    public void A_page_timeout_keeps_the_subtests_reported_before_it()
+    {
+        var result = TestharnessResult.PageTimeout(TimeSpan.FromSeconds(10),
+            ["""{"name":"first","status":0,"message":null}""", "not json", """{"name":"second","status":1,"message":"expected 255 but got 65"}"""]);
+
+        Assert.Equal(HarnessStatus.Timeout, result.Status);
+        Assert.Equal(["first", "second"], result.Subtests.Select(subtest => subtest.Name));
+        Assert.Equal("expected 255 but got 65", result.Subtests[1].Message);
+        Assert.Equal(1, result.Passed);
+        Assert.Equal(2, result.Total);
     }
 
     [Fact]

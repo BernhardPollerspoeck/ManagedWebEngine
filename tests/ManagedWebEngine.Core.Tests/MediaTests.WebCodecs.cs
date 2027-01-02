@@ -148,6 +148,34 @@ public sealed partial class MediaTests
         Assert.Equal((byte)180, pixels[100 * stride + 300 * 4 + 1]);
     }
 
+    [Fact]
+    public async Task VideoFrame_copyTo_converts_to_the_format_of_its_options_with_alpha_255_from_an_opaque_format()
+    {
+        // #1647: BGRX to BGRA kept the X byte (65) as alpha; another format of the options was not converted at all.
+        await using var session = await Session.OpenAsync("""
+            <script>
+              (async () => {
+                const bgrx = new VideoFrame(new Uint8Array(8 * 4 * 4).fill(0x41), { format: 'BGRX', codedWidth: 8, codedHeight: 4, timestamp: 0 });
+                const bgra = new Uint8Array(bgrx.allocationSize({ format: 'BGRA' }));
+                const layout = await bgrx.copyTo(bgra, { format: 'BGRA' });
+                const rgbx = new VideoFrame(new Uint8Array([1, 2, 3, 4]), { format: 'RGBX', codedWidth: 1, codedHeight: 1, timestamp: 0 });
+                const rgba = new Uint8Array(4);
+                await rgbx.copyTo(rgba, { format: 'RGBA' });
+                const swapped = new Uint8Array(4);
+                await new VideoFrame(new Uint8Array([1, 2, 3, 4]), { format: 'RGBA', codedWidth: 1, codedHeight: 1, timestamp: 0 }).copyTo(swapped, { format: 'BGRX' });
+                let unsupported;
+                try { rgbx.allocationSize({ format: 'I420' }); } catch (e) { unsupported = e.name; }
+                return [bgra.length, bgra[3], bgra.subarray(124).join(), layout[0].offset + '/' + layout[0].stride, rgba.join(), swapped.join(),
+                  unsupported, await rgbx.copyTo(rgba, { format: 'NV12' }).catch(e => e.name), await rgbx.copyTo(rgba, { format: 'XYZ' }).catch(e => e.name)].join('|');
+              })().then(v => window.result = v, e => window.result = 'failed: ' + e);
+            </script>
+            """, codecs: new FakeCodecs());
+
+        await session.WaitForAsync("window.result === undefined ? '' : 'done'", "done");
+        Assert.Equal("128|255|65,65,65,255|0/32|1,2,3,255|3,2,1,4|NotSupportedError|NotSupportedError|TypeError",
+            JsonSerializer.Deserialize<string>(await session.EvaluateAsync("window.result")));
+    }
+
     /// <summary>The test media backend with codecs.</summary>
     private sealed class CodecBackend(TestMediaBackend inner, IMediaCodecs codecs) : IMediaBackend
     {

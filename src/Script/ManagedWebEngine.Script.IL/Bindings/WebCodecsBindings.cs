@@ -91,6 +91,8 @@ internal sealed class WebCodecsBindings
         });
         Set(native, "toRgba", args =>
             _realm.TypedArrayOver(ElementKind.Uint8Clamped, WebCodecsScript.ToRgba(Str(args, 0), Bytes(args, 1), Int(args, 2), Int(args, 3))));
+        Set(native, "convert", args =>
+            Uint8(WebCodecsScript.Convert(Str(args, 0), Str(args, 1), Bytes(args, 2), Int(args, 3), Int(args, 4))));
         realm.RunBindingScript(WebCodecsScript.Source, WebCodecsScript.SourceUrl, [native]);
     }
 
