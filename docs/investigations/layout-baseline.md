@@ -706,12 +706,16 @@ after on the ticket branch. The counts do not depend on the machine.
 A long task (`LongTask`) now also says where the time went that no counter held before (the kind `Other`): `ParseMs` (HTML
 and, since this ticket, style sheets), `PaintMs` and `RasterMs` apart (before, one sum that no field showed), `BoxTreeMs`
 (building the box tree, a part of `LayoutMs`, from `ILayoutEngine.LastBoxTreeTime`), `TextMs` (shaping and fonts: matching,
-fallback, loading web fonts; counted by the page's `TimedPageFonts` and `TimedTextShaper`, wherever they run, so in layout
-too), `ImageDecodeMs` (decoding and SVG raster of the page's image cache on the engine thread, mostly in paint and raster),
-`WaitMs` (the engine thread waiting for a module script, a part of script) and `OtherMs`, the rest: the duration without
-script, style, layout, parse, paint, raster and the text and image work outside layout and frames. The creation of a
-document's realm counts as script now (without the set-up jobs it runs, which count themselves): it is most of the rest
-that #1624 found. `--layout-metrics` shows the new columns and the assigned share in the table "Longest tasks".
+fallback, loading web fonts; counted by the page's `TimedPageFonts` and `TimedTextShaper`), `ImageDecodeMs` (decoding and SVG
+raster of the page's image cache on the engine thread, mostly in paint and raster), `WaitMs` (the engine thread waiting for a
+module script, a part of script) and `OtherMs`, the rest. Text, images and style sheet parsing count wherever they run; where
+that is inside a phase with a time of its own (a layout, a style update, a frame, getComputedStyle's style update), the phase
+keeps them and the rest does not lose them twice, so a sheet parsed in a style update is in `StyleMs` and in `ParseMs`. A
+canvas's text and images count as the script that draws them. The rest is the duration without script, style, layout, HTML
+parse, paint, raster and the counted work outside those phases. The creation of a document's realm counts as script now
+(without the set-up jobs it runs, which count themselves, and not again when a running script reaches a frame's realm): it
+is most of the rest that #1624 found. `--layout-metrics` shows the new columns and the assigned share in the table "Longest
+tasks".
 
 Measured on 2027-01-02 in the agent container (2 cores, Release), one run:
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <qsp list> <folder> --layout-metrics --engine il` with
@@ -719,16 +723,17 @@ the four QSP lines of `tests/real-sites.txt`. The first task of each document is
 
 | Site | Task ms | Script ms | Style ms | Layout ms | of it box tree | Text ms | Parse ms | Paint ms | Raster ms | Image decode ms | Rest ms | Assigned |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| qsp | 2611 | 1078 | 246 | 486 | 25 | 229 | 115 | 52 | 265 | 0 | 371 | 86% |
-| anvil | 2582 | 770 | 295 | 455 | 24 | 199 | 127 | 55 | 753 | 214 | 128 | 95% |
-| nodus | 1693 | 791 | 271 | 373 | 21 | 159 | 11 | 43 | 62 | 0 | 143 | 92% |
-| vandle | 2801 | 789 | 365 | 756 | 32 | 346 | 176 | 66 | 501 | 265 | 148 | 95% |
+| qsp | 2743 | 940 | 303 | 551 | 27 | 251 | 157 | 70 | 301 | 0 | 422 | 85% |
+| anvil | 2953 | 837 | 377 | 544 | 34 | 236 | 191 | 65 | 807 | 219 | 132 | 96% |
+| nodus | 1895 | 871 | 288 | 440 | 24 | 165 | 9 | 56 | 74 | 0 | 157 | 92% |
+| vandle | 3128 | 947 | 458 | 777 | 35 | 326 | 188 | 77 | 520 | 258 | 160 | 95% |
 
 What the numbers say:
 
-- The script part of the first task is mostly the realm's creation with Script.IL (about 0.7 to 1 s; the pages' own scripts
+- The script part of the first task is mostly the realm's creation with Script.IL (about 0.8 to 0.9 s; the pages' own scripts
   take some 30 to 140 ms): the biggest piece to shorten.
-- Raster is next on anvil and vandle (0.5 to 0.75 s), and there image decoding takes a good part of it (decoded when first
-  drawn); nodus's second longest task (1 s) is almost only image decoding in raster.
-- Text shaping and fonts take about half of layout (159 to 346 ms), the box tree only 21 to 32 ms.
+- Raster is next on anvil and vandle (0.5 to 0.8 s), and there image decoding takes a good part of it (decoded when first
+  drawn); in an earlier run nodus's second longest task (1 s) was almost only image decoding in raster.
+- Text shaping and fonts take about half of layout (165 to 326 ms), the box tree only 24 to 35 ms.
 - No wait: the QSP pages load no module script that the engine thread waits for.
+- Still counted twice, as before #1648: the style and layout a script forces (they are in script and in style and layout).
