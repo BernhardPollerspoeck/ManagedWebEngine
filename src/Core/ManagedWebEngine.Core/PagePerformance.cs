@@ -78,8 +78,17 @@ internal sealed class PagePerformance
     private int _taskFullRecalcs;
     private StyleRecalcReasons _taskFullRecalcReasons;
     private long _taskPaintTicks;
+    private long _taskRasterTicks;
     private long _taskParseTicks;
     private string? _taskScriptUrl;
+
+    // The rest of the current task split further (#1648): the box tree (a part of layout), text shaping and fonts, image
+    // decoding, the engine thread's waits, and the text and image work that ran inside a layout or a frame (counted there).
+    private long _taskBoxTreeTicks;
+    private long _taskTextTicks;
+    private long _taskImageTicks;
+    private long _taskWaitTicks;
+    private long _taskNestedTicks;
 
     /// <summary>The page got a host message in the current task.</summary>
     public void Touch() => _touched = true;
@@ -141,9 +150,31 @@ internal sealed class PagePerformance
         }
     }
 
-    /// <summary>A document's style and layout pass; <paramref name="laidOut"/> false when its layout was reused.</summary>
-    public void AddLayout(TimeSpan style, TimeSpan layout, bool laidOut)
+    /// <summary>
+    /// Text shaping or font work (#1648): matching, fallback, loading a web font, shaping a run. Engine thread; inside a layout
+    /// or a frame it is a part of their time, which <see cref="TextAndImageTicks"/> lets the caller tell.
+    /// </summary>
+    public void AddText(long ticks) => _taskTextTicks += ticks;
+
+    /// <summary>Decoding an image or rasterising an SVG image on the engine thread (#1648).</summary>
+    public void AddImageDecode(long ticks) => _taskImageTicks += ticks;
+
+    /// <summary>The engine thread waited in the task (#1648): for a module script, a worker's script, a synchronous request.</summary>
+    public void AddWait(long ticks) => _taskWaitTicks += ticks;
+
+    /// <summary>
+    /// The text and image work of the current task so far (#1648): a layout or a frame notes it before and after, and passes
+    /// the difference as their nested part.
+    /// </summary>
+    public long TextAndImageTicks => _taskTextTicks + _taskImageTicks;
+
+    /// <summary>
+    /// A document's style and layout pass; <paramref name="laidOut"/> false when its layout was reused. <paramref name="boxTree"/>
+    /// is the layout's box tree part, <paramref name="nestedTicks"/> the text and image work in the pass (#1648).
+    /// </summary>
+    public void AddLayout(TimeSpan style, TimeSpan layout, bool laidOut, TimeSpan boxTree = default, long nestedTicks = 0)
     {
+        _taskNestedTicks += nestedTicks;
         if (!laidOut)
         {
             return;
@@ -160,11 +191,16 @@ internal sealed class PagePerformance
         _frameLayoutTicks += layoutTicks;
         _taskStyleTicks += styleTicks;
         _taskLayoutTicks += layoutTicks;
+        _taskBoxTreeTicks += ToTicks(boxTree);
     }
 
-    /// <summary>A frame went to the host: its paint and raster durations, and whether it was composited without the paint phase.</summary>
-    public void AddFrame(TimeSpan paint, TimeSpan raster, bool composited)
+    /// <summary>
+    /// A frame went to the host: its paint and raster durations, whether it was composited without the paint phase, and the
+    /// text and image work in them (#1648).
+    /// </summary>
+    public void AddFrame(TimeSpan paint, TimeSpan raster, bool composited, long nestedTicks = 0)
     {
+        _taskNestedTicks += nestedTicks;
         var paintTicks = ToTicks(paint);
         var rasterTicks = ToTicks(raster);
         _touched = true;
@@ -172,7 +208,8 @@ internal sealed class PagePerformance
         _compositedFrames += composited ? 1 : 0;
         _paintTicks += paintTicks;
         _rasterTicks += rasterTicks;
-        _taskPaintTicks += paintTicks + rasterTicks;
+        _taskPaintTicks += paintTicks;
+        _taskRasterTicks += rasterTicks;
         _lastFrame = new FramePhaseTimings(Ms(_frameStyleTicks), Ms(_frameLayoutTicks), Ms(paintTicks), Ms(rasterTicks));
         _frameStyleTicks = _frameLayoutTicks = 0;
     }
@@ -197,7 +234,8 @@ internal sealed class PagePerformance
         }
 
         _touched = false;
-        _taskScriptTicks = _taskStyleTicks = _taskLayoutTicks = _taskPaintTicks = _taskParseTicks = 0;
+        _taskScriptTicks = _taskStyleTicks = _taskLayoutTicks = _taskPaintTicks = _taskRasterTicks = _taskParseTicks = 0;
+        _taskBoxTreeTicks = _taskTextTicks = _taskImageTicks = _taskWaitTicks = _taskNestedTicks = 0;
         _taskRestyled = 0;
         _taskFullRecalcs = 0;
         _taskFullRecalcReasons = StyleRecalcReasons.None;
@@ -238,16 +276,20 @@ internal sealed class PagePerformance
     private void AddLongTask(long start, long duration)
     {
         var styleLayoutTicks = _taskStyleTicks + _taskLayoutTicks;
-        var other = duration - _taskScriptTicks - styleLayoutTicks - _taskPaintTicks - _taskParseTicks;
+        var paintTicks = _taskPaintTicks + _taskRasterTicks;
+        // The text and image work outside a layout and a frame has a class of its own (#1648); what no counter holds is the rest.
+        var ownTextAndImage = Math.Max(0, TextAndImageTicks - _taskNestedTicks);
+        var other = duration - _taskScriptTicks - styleLayoutTicks - paintTicks - _taskParseTicks;
+        var rest = Math.Max(0, other - ownTextAndImage);
         var (kind, most) = (LongTaskKind.Script, _taskScriptTicks);
         if (styleLayoutTicks > most)
         {
             (kind, most) = (LongTaskKind.StyleLayout, styleLayoutTicks);
         }
 
-        if (_taskPaintTicks > most)
+        if (paintTicks > most)
         {
-            (kind, most) = (LongTaskKind.Paint, _taskPaintTicks);
+            (kind, most) = (LongTaskKind.Paint, paintTicks);
         }
 
         if (_taskParseTicks > most)
@@ -273,6 +315,14 @@ internal sealed class PagePerformance
             RestyledElements = _taskRestyled,
             FullStyleRecalcs = _taskFullRecalcs,
             FullStyleRecalcReasons = _taskFullRecalcReasons,
+            ParseMs = Ms(_taskParseTicks),
+            PaintMs = Ms(_taskPaintTicks),
+            RasterMs = Ms(_taskRasterTicks),
+            BoxTreeMs = Ms(_taskBoxTreeTicks),
+            TextMs = Ms(_taskTextTicks),
+            ImageDecodeMs = Ms(_taskImageTicks),
+            WaitMs = Ms(_taskWaitTicks),
+            OtherMs = Ms(rest),
         };
         _longTasks.Enqueue(task);
 

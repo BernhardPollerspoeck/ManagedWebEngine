@@ -17,6 +17,9 @@ public interface ILayoutEngine
     /// </summary>
     FragmentTree Layout(Document document, in LayoutEnvironment environment);
 
+    /// <summary>How long building the box tree took in the last <see cref="Layout"/> call (#1648); zero where the engine does not say.</summary>
+    TimeSpan LastBoxTreeTime => TimeSpan.Zero;
+
     /// <summary>
     /// The node under <paramref name="pointCssPx"/> (document coordinates in CSS px): the node of the topmost, deepest
     /// fragment that contains the point, or of its nearest ancestor fragment with a node. Null outside every fragment.

@@ -101,10 +101,21 @@ internal static class EngineRunner
                             LongestTasks = [.. splits],
                         };
                         break;
-                    case ["split", var duration, var script, var style, var layoutPart, var restyledInTask, var fullInTask, var reasons]:
+                    case ["split", var duration, var script, var style, var layoutPart, var restyledInTask, var fullInTask, var reasons,
+                        var parse, var paint, var raster, var boxTree, var text, var imageDecode, var wait, var other]:
                         splits.Add(new LongTaskSplit(double.Parse(duration, CultureInfo.InvariantCulture), double.Parse(script, CultureInfo.InvariantCulture),
                             double.Parse(style, CultureInfo.InvariantCulture), double.Parse(layoutPart, CultureInfo.InvariantCulture),
-                            long.Parse(restyledInTask, CultureInfo.InvariantCulture), int.Parse(fullInTask, CultureInfo.InvariantCulture), reasons));
+                            long.Parse(restyledInTask, CultureInfo.InvariantCulture), int.Parse(fullInTask, CultureInfo.InvariantCulture), reasons)
+                        {
+                            ParseMs = double.Parse(parse, CultureInfo.InvariantCulture),
+                            PaintMs = double.Parse(paint, CultureInfo.InvariantCulture),
+                            RasterMs = double.Parse(raster, CultureInfo.InvariantCulture),
+                            BoxTreeMs = double.Parse(boxTree, CultureInfo.InvariantCulture),
+                            TextMs = double.Parse(text, CultureInfo.InvariantCulture),
+                            ImageDecodeMs = double.Parse(imageDecode, CultureInfo.InvariantCulture),
+                            WaitMs = double.Parse(wait, CultureInfo.InvariantCulture),
+                            OtherMs = double.Parse(other, CultureInfo.InvariantCulture),
+                        });
                         break;
                     case ["requests", var network, var cached]:
                         cacheCounts = (int.Parse(network, CultureInfo.InvariantCulture), int.Parse(cached, CultureInfo.InvariantCulture));
@@ -394,7 +405,9 @@ internal static class EngineRunner
                         {
                             await send(["split", F(task.DurationMs), F(task.ScriptMs), F(task.StyleMs), F(task.LayoutMs),
                                 task.RestyledElements.ToString(CultureInfo.InvariantCulture), task.FullStyleRecalcs.ToString(CultureInfo.InvariantCulture),
-                                task.FullStyleRecalcReasons == StyleRecalcReasons.None ? "" : task.FullStyleRecalcReasons.ToString()]);
+                                task.FullStyleRecalcReasons == StyleRecalcReasons.None ? "" : task.FullStyleRecalcReasons.ToString(),
+                                F(task.ParseMs), F(task.PaintMs), F(task.RasterMs), F(task.BoxTreeMs), F(task.TextMs), F(task.ImageDecodeMs),
+                                F(task.WaitMs), F(task.OtherMs)]);
                         }
 
                         // The style and layout figures (#1477): the page's counters and its long tasks of kind StyleLayout; since

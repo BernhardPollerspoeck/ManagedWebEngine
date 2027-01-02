@@ -110,12 +110,14 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         var styled = Stopwatch.GetTimestamp();
         FragmentTree fragments;
+        var boxTree = TimeSpan.Zero;
         var laidOutAgain = dirty || (!animated.Changed && !reuseLayout) || animated.NeedsLayout || _lastFragments is null || _lastDocument != document || _lastViewport != viewport
             || _lastDevicePixelRatio != devicePixelRatio;
         if (laidOutAgain)
         {
             fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
-            fragments = ApplyContainerQueries(document, environment, devicePixelRatio, fragments);
+            boxTree = layoutEngine.LastBoxTreeTime;
+            fragments = ApplyContainerQueries(document, environment, devicePixelRatio, fragments, ref boxTree);
         }
         else if (animated.PaintChanged.Count == 0)
         {
@@ -146,7 +148,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         }
 
         return new LaidOutDocument(fragments, containers, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
-            laidOutAgain);
+            laidOutAgain, boxTree);
     }
 
     /// <summary>
@@ -193,7 +195,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         beforeStyle?.Invoke(document);
         UpdateStyles(document, environment);
         var fragments = layoutEngine.Layout(document, new LayoutEnvironment(content, 1));
-        fragments = ApplyContainerQueries(document, environment, 1, fragments);
+        var printBoxTree = TimeSpan.Zero;
+        fragments = ApplyContainerQueries(document, environment, 1, fragments, ref printBoxTree);
         _lastFragments = null;
         _lastList = null;
         _paintNeeded = true;
@@ -250,7 +253,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     // Container queries (#1242): the descendants of a query container are styled once its size is known. After a layout the
     // containers' content-box sizes go to the cascade; where one changed and styles depend on it, the containers' subtrees are
     // styled and the document laid out again, until the sizes settle. A page without containers pays one empty lookup.
-    private FragmentTree ApplyContainerQueries(Document document, StyleEnvironment environment, float devicePixelRatio, FragmentTree fragments)
+    private FragmentTree ApplyContainerQueries(Document document, StyleEnvironment environment, float devicePixelRatio, FragmentTree fragments,
+        ref TimeSpan boxTree)
     {
         for (var pass = 0; pass < MaxContainerPasses; pass++)
         {
@@ -270,6 +274,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
             UpdateStyles(document, environment);
             fragments = layoutEngine.Layout(document, new LayoutEnvironment(environment.ViewportCssPx, devicePixelRatio));
+            boxTree += layoutEngine.LastBoxTreeTime;
         }
 
         return fragments;
@@ -547,7 +552,7 @@ internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scro
 /// and layout took, and whether layout ran (false when only paint-only animated values changed, #1184).
 /// </summary>
 internal readonly record struct LaidOutDocument(FragmentTree Fragments, IReadOnlyList<ScrollContainer> ScrollContainers, TimeSpan Style,
-    TimeSpan Layout, bool LaidOut);
+    TimeSpan Layout, bool LaidOut, TimeSpan BoxTree = default);
 
 /// <summary>
 /// One painted frame: how long the paint phase and the raster (compositor, paint backend and reading the pixels) took, whether

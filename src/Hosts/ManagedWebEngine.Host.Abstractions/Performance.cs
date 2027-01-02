@@ -93,6 +93,39 @@ public readonly record struct LongTask(long Id, long StartMs, float DurationMs, 
 
     /// <summary>The reasons of the task's full style recalculations, all of them together; None without one.</summary>
     public StyleRecalcReasons FullStyleRecalcReasons { get; init; }
+
+    /// <summary>HTML parsing for the task's documents, in milliseconds (#1648).</summary>
+    public float ParseMs { get; init; }
+
+    /// <summary>The paint phase (display lists) of the task's frames, in milliseconds (#1648).</summary>
+    public float PaintMs { get; init; }
+
+    /// <summary>The raster of the task's frames (display list to pixels), in milliseconds (#1648).</summary>
+    public float RasterMs { get; init; }
+
+    /// <summary>Building the box tree, a part of <see cref="LayoutMs"/>, in milliseconds (#1648).</summary>
+    public float BoxTreeMs { get; init; }
+
+    /// <summary>
+    /// Text shaping and fonts (matching, fallback, loading web fonts), in milliseconds (#1648), wherever they ran: in layout
+    /// and the box tree (then a part of <see cref="LayoutMs"/>), in paint or on their own.
+    /// </summary>
+    public float TextMs { get; init; }
+
+    /// <summary>Decoding images and rasterising SVG images on the engine thread, in milliseconds (#1648), in paint and raster or on their own.</summary>
+    public float ImageDecodeMs { get; init; }
+
+    /// <summary>
+    /// How long the engine thread waited in the task (#1648): for a module script, a worker's script or a synchronous
+    /// request a script asked for (then a part of <see cref="ScriptMs"/>), in milliseconds.
+    /// </summary>
+    public float WaitMs { get; init; }
+
+    /// <summary>
+    /// What no counter holds (#1648): the task's duration without script, style, layout, parse, paint, raster and the text and
+    /// image work outside them, in milliseconds; at least 0.
+    /// </summary>
+    public float OtherMs { get; init; }
 }
 
 /// <summary>What took most of a long task.</summary>

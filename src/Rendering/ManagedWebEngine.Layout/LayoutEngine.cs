@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout.Paint;
@@ -27,11 +28,15 @@ public sealed class LayoutEngine : ILayoutEngine
     /// </summary>
     internal List<Box>? LaidOut { get; set; }
 
+    public TimeSpan LastBoxTreeTime { get; private set; }
+
     public FragmentTree Layout(Document document, in LayoutEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);
         var builder = new BoxTreeBuilder(_services.Images, _services.Fonts, _services.Shaper, _services.Frames, _services.Media);
+        var boxTreeStart = Stopwatch.GetTimestamp();
         var root = builder.Build(document);
+        LastBoxTreeTime = Stopwatch.GetElapsedTime(boxTreeStart);
         var dispatcher = new LayoutDispatcher(_services.FormattingContexts, _services.Fonts, _services.Shaper, _services.LineBreaker,
             environment) { BidiResolver = _services.BidiResolver, LaidOut = LaidOut };
         var viewport = environment.ViewportCssPx;

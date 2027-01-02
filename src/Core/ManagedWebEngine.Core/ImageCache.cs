@@ -23,7 +23,7 @@ namespace ManagedWebEngine.Core;
 /// when it is drawn (or read) after that, a raster is rasterised again. What a frame draws is never dropped for that frame.
 /// </remarks>
 internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorDecoder = null, IImageDecoder? decoder = null,
-    long limitBytes = ImageCache.DefaultLimitBytes) : IImageLookup, IPaintResources
+    long limitBytes = ImageCache.DefaultLimitBytes, PagePerformance? performance = null) : IImageLookup, IPaintResources
 {
     /// <summary>
     /// The default limit of the decoded pixels per page, 128 MiB: about 16 full-HD images or 128 images of a megapixel at
@@ -460,7 +460,7 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
 
         if (!_rasters.TryGetValue((image, width, height), out var raster))
         {
-            if (_vectors[image].Rasterize(width, height) is { } bitmap)
+            if (Timed(() => _vectors[image].Rasterize(width, height)) is { } bitmap)
             {
                 if (_freeRasterSlots.TryPop(out var slot))
                 {
@@ -497,8 +497,8 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
             return bitmap;
         }
 
-        var decoded = _encoded.TryGetValue(id, out var encoded) ? decoder?.Decode(encoded.Data, encoded.MimeType)
-            : _rasterKeys.TryGetValue(id, out var key) && _vectors.TryGetValue(key.Image, out var vector) ? vector.Rasterize(key.Width, key.Height)
+        var decoded = _encoded.TryGetValue(id, out var encoded) ? Timed(() => decoder?.Decode(encoded.Data, encoded.MimeType))
+            : _rasterKeys.TryGetValue(id, out var key) && _vectors.TryGetValue(key.Image, out var vector) ? Timed(() => vector.Rasterize(key.Width, key.Height))
             : null;
         if (decoded is null)
         {
@@ -508,6 +508,25 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         _bitmaps[id.Value] = decoded;
         Track(id, decoded);
         return decoded;
+    }
+
+    // A decode or an SVG raster of the engine thread, counted for the page's task split (#1648).
+    private T Timed<T>(Func<T> work)
+    {
+        if (performance is null)
+        {
+            return work();
+        }
+
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            performance.AddImageDecode(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        }
     }
 
     private void Track(ImageId id, Bitmap bitmap)
@@ -583,12 +602,13 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         {
             FreeRasters(svg);
             svg.Markup = markup;
-            svg.Image = vectorDecoder.Decode(System.Text.Encoding.UTF8.GetBytes(markup), "image/svg+xml");
+            var bytes = System.Text.Encoding.UTF8.GetBytes(markup);
+            svg.Image = Timed(() => vectorDecoder.Decode(bytes, "image/svg+xml"));
         }
 
         if (!svg.Rasters.TryGetValue((width, height), out var raster))
         {
-            if (svg.Image?.Rasterize(width, height) is { } bitmap)
+            if (Timed(() => svg.Image?.Rasterize(width, height)) is { } bitmap)
             {
                 raster = InlineSvgSlot(bitmap);
             }

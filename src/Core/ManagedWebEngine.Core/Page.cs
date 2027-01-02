@@ -84,9 +84,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         Width = width;
         Height = height;
         DeviceScale = deviceScale;
-        _fonts = services.Fonts.CreatePageFonts();
-        _shaper = services.Shaper(_fonts);
-        Images = new ImageCache(_fonts, services.VectorImages, services.Images);
+        // The fonts, the shaper and the image cache count their time into the page's task split (#1648); the shaper works on
+        // the fonts underneath, so its own font work counts once, as shaping.
+        var fonts = services.Fonts.CreatePageFonts();
+        _fonts = new TimedPageFonts(fonts, Performance);
+        _shaper = new TimedTextShaper(services.Shaper(fonts), Performance);
+        Images = new ImageCache(_fonts, services.VectorImages, services.Images, performance: Performance);
         Canvases = new CanvasElements(Images, services.Canvas, services.WebGl, _fonts, _shaper, services.Gpu);
         Media = new MediaElements(this, services.Media);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
@@ -1321,6 +1324,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
+        var textAndImages = Performance.TextAndImageTicks;
         // The nested documents are painted into the page's display list, so only a page without them composites alone.
         var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
             _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
@@ -1341,7 +1345,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _paintTime += paint;
         _rasterTime += raster;
         _compositedFrames += composited ? 1 : 0;
-        Performance.AddFrame(paint, raster, composited);
+        Performance.AddFrame(paint, raster, composited, Performance.TextAndImageTicks - textAndImages);
         var documentSize = fragments.DocumentSize;
         if (documentSize != _publishedDocumentSize)
         {
@@ -1461,12 +1465,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     private void LayOutDocument(BrowsingContext context, bool reuseLayout = false)
     {
+        var textAndImages = Performance.TextAndImageTicks;
         var laidOut = context.Pipeline.LayOut(context.Document!, context.Viewport, DeviceScale, context.ElementScroll, context.Animations,
             reuseLayout);
         LayoutsSkipped += laidOut.LaidOut ? 0 : 1;
         _styleTime += laidOut.Style;
         _layoutTime += laidOut.Layout;
-        Performance.AddLayout(laidOut.Style, laidOut.Layout, laidOut.LaidOut);
+        Performance.AddLayout(laidOut.Style, laidOut.Layout, laidOut.LaidOut, laidOut.BoxTree, Performance.TextAndImageTicks - textAndImages);
         context.Fragments = laidOut.Fragments;
         context.ScrollContainers = laidOut.ScrollContainers;
         context.DocumentSize = laidOut.Fragments.DocumentSize;

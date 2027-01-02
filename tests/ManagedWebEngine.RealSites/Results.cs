@@ -132,10 +132,28 @@ internal sealed record LayoutFigures(long StyleRecalcs, double StyleMs, long Lay
 
 /// <summary>
 /// Where the time of one long task went (#1613): its duration, script, style and layout in ms, the elements restyled in it, its
-/// full style recalculations and their reasons (empty without one).
+/// full style recalculations and their reasons (empty without one); since #1648 parse, paint and raster, the box tree (in
+/// layout), text and fonts, image decoding, the engine thread's waits (in script) and the rest no counter holds.
 /// </summary>
 internal sealed record LongTaskSplit(double DurationMs, double ScriptMs, double StyleMs, double LayoutMs, long RestyledElements,
-    int FullStyleRecalcs, string Reasons);
+    int FullStyleRecalcs, string Reasons)
+{
+    public double ParseMs { get; init; }
+
+    public double PaintMs { get; init; }
+
+    public double RasterMs { get; init; }
+
+    public double BoxTreeMs { get; init; }
+
+    public double TextMs { get; init; }
+
+    public double ImageDecodeMs { get; init; }
+
+    public double WaitMs { get; init; }
+
+    public double OtherMs { get; init; }
+}
 
 /// <summary>
 /// One site in both browsers, and the rough similarity of their first screens (0 to 1; null without both). EngineMasked: the

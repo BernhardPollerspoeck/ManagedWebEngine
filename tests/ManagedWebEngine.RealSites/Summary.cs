@@ -206,8 +206,8 @@ internal static class Summary
             .Append("`-`: the engine did not answer.\n");
 
         text.Append("\n#### Longest tasks\n\n")
-            .Append("| Site | Run | Task ms | Script ms | Style ms | Layout ms | Restyled | Full recalcs |\n")
-            .Append("|---|---|---:|---:|---:|---:|---:|---|\n");
+            .Append("| Site | Run | Task ms | Script ms | Style ms | Layout ms | Box tree ms | Text ms | Parse ms | Paint ms | Raster ms | Image decode ms | Wait ms | Rest ms | Assigned | Restyled | Full recalcs |\n")
+            .Append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
         foreach (var result in results)
         {
             TaskRows(text, result.Site, "ManagedWebEngine", result.Engine);
@@ -217,8 +217,10 @@ internal static class Summary
             }
         }
 
-        text.Append("\nThe page's five longest tasks of its lifetime (the engine keeps the 20 longest), where their time went; the rest of a ")
-            .Append("task is parse, paint and other work.\n");
+        text.Append("\nThe page's five longest tasks of its lifetime (the engine keeps the 20 longest), where their time went (#1648): box tree ")
+            .Append("is a part of layout; text (shaping and fonts) and image decode count wherever they ran, in layout and paint too; wait ")
+            .Append("(the engine thread waiting for a module script) is a part of script; rest is what no counter holds, and assigned the ")
+            .Append("share of the task that is not rest.\n");
     }
 
     private static void TaskRows(StringBuilder text, Site site, string run, BrowserResult result)
@@ -227,9 +229,12 @@ internal static class Summary
         {
             var full = task.FullStyleRecalcs == 0 ? "-" : string.Create(CultureInfo.InvariantCulture, $"{task.FullStyleRecalcs} ({Cell(task.Reasons)})");
             text.Append(CultureInfo.InvariantCulture,
-                $"| {site.Name} | {run} | {task.DurationMs:0} | {task.ScriptMs:0} | {task.StyleMs:0} | {task.LayoutMs:0} | {task.RestyledElements} | {full} |\n");
+                $"| {site.Name} | {run} | {task.DurationMs:0} | {task.ScriptMs:0} | {task.StyleMs:0} | {task.LayoutMs:0} | {task.BoxTreeMs:0} | {task.TextMs:0} | {task.ParseMs:0} | {task.PaintMs:0} | {task.RasterMs:0} | {task.ImageDecodeMs:0} | {task.WaitMs:0} | {task.OtherMs:0} | {Assigned(task)} | {task.RestyledElements} | {full} |\n");
         }
     }
+
+    private static string Assigned(LongTaskSplit task) =>
+        task.DurationMs <= 0 ? "-" : string.Create(CultureInfo.InvariantCulture, $"{(task.DurationMs - task.OtherMs) / task.DurationMs:0%}");
 
     private static void LayoutRow(StringBuilder text, Site site, string run, BrowserResult result)
     {

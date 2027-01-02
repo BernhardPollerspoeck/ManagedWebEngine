@@ -2443,6 +2443,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token, policy: policy,
             type: NetworkResourceType.Script, initiator: document.Url.Href), limit.Token);
         bool arrived;
+        var waitStart = Stopwatch.GetTimestamp();
         try
         {
             arrived = fetch.Wait(timeLeft ?? Timeout.InfiniteTimeSpan, cancellationToken);
@@ -2454,6 +2455,11 @@ internal sealed partial class BrowsingContext : IDisposable
         catch (OperationCanceledException)
         {
             return null;
+        }
+        finally
+        {
+            // The engine thread's wait for the module, for the page's task split (#1648).
+            _page.Performance.AddWait(Stopwatch.GetTimestamp() - waitStart);
         }
 
         if (!arrived)
