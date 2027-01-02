@@ -95,7 +95,7 @@ internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break
 
 /// <summary>
 /// The compiler: the own parser's AST to expression trees, which the runtime compiles to IL in collectible dynamic
-/// methods. Each script is compiled at once; each function on its first call.
+/// methods. Each script is compiled at once (interpreted without a loop of its own); each function is interpreted on its first call and compiled on its second (#1650).
 /// </summary>
 internal sealed partial class Compiler
 {

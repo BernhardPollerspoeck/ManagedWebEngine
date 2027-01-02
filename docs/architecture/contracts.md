@@ -4553,4 +4553,15 @@ constructor of NumberFormat and DateTimeFormat is one pair of helpers (`ChainInt
 | 5.2 Host | — | `LongTask.CompileMs` (init; part of `ScriptMs`); `PerformanceMetricsReported.Scripts`: `ScriptTiming(Url, CompileMs, RunMs, Runs)`, the 20 with the most time, most first (empty URL: unknown origin); out of process the top-level renderer's, as the long tasks | in and out of process (the IPC's JSON carries the new members) |
 | tests | — | RealSites: the longest long tasks with their compile ms, and a line "scripts" per engine result with the five scripts with the most time (compile and run ms, runs) in `summary.md` | the comparison with Jint on real sites |
 
-Functions were compiled on their first call already (`FunctionTemplate`'s lazy code), and compiled scripts are kept per engine by their text (`ILScriptEngine`); #1650 measures, it does not change either.
+| 4.9 Script.IL | a function compiled to machine code on its first call; a script body compiled | tiered code: `FunctionTemplate.Code` builds the expression tree on the first call (`Compiler.FunctionTree`, with `FunctionContext.HasLoop`) and interprets it for that call, unless the body has a loop of its own, a debugger's sequence points or the interpreter refuses it; the second call compiles the same tree (so its constants, inline caches and inner templates stay the same objects), which every later call runs; a tree the compiler refuses after the interpreter ran it stays interpreted. A script body without a loop of its own and without a debugger is interpreted (it runs once per realm) | the measurement: on github and orf most of Script.IL's script time was compiling (core.js 5.5 s compiling, 1.4 s running; the privacy SDK on orf 5.4 s compiling, 0.15 s running, once) |
+
+Compiled scripts were kept per engine by their text (`ILScriptEngine`) already. The RealSites runs of github and orf (two each, the same machine) before and after the tiers, against Jint:
+
+| | Jint | Script.IL before | Script.IL tiered |
+|---|---|---|---|
+| orf: load, script ms | 12.0 s, 13.8 s; 12.4 s, 13.9 s | 19.7 s, 16.3 s; 20.6 s, 22.0 s | 15.4 s, 16.1 s; 15.7 s, 16.6 s |
+| github: load, script ms | 28.4 s, 14.1 s; 24.6 s, 12.1 s | no load event in 30 s, 17.9 s; 17.2 s | no load event in 30 s, 17.7 s; 17.1 s |
+| github core.js: compile + run | — | 5.5 + 1.4 s; 5.6 + 1.4 s | 3.2 + 1.3 s; 3.0 + 1.4 s |
+| orf privacy SDK: compile + run | — | 5.4 + 0.1 s (once) | 2.5 + 2.8 s; 2.6 + 2.7 s |
+
+Script.IL is still slower than Jint on both sites: code that runs once but long (the privacy SDK's straight-line code and its functions called once) now costs the interpreter's time instead of RyuJIT's.
