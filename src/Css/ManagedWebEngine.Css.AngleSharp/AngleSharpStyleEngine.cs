@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
 
@@ -77,12 +78,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             .Where(m => m.Selector.PseudoElement == PseudoElement.None).ToList();
         var styleAttribute = StyleAttributeOf(element);
         var hints = HintsOf(element, state.Environment);
-        var entries = CascadeEntries(matched, PseudoElement.None, hints, styleAttribute);
         var winners = new Dictionary<PropertyId, (int Source, int Index)>();
-        foreach (var entry in entries)
-        {
-            winners[entry.Declaration.Property] = (entry.Source, entry.Index);
-        }
+        CascadeWinners(matched, PseudoElement.None, hints, styleAttribute, [], null, winners);
 
         // The rules in the cascade's order of their selectors (a rule matched by two selectors of its list counts once, at the
         // more specific one), highest precedence first.
@@ -452,15 +449,19 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     // :host rules and its slot's ::slotted() rules.
     private List<MatchedRule> MatchRules(Element element, StyleScope scope, StyleContext context)
     {
-        var matched = scope.Rules.Match(element, scope.Root?.Host);
-        if (scope.UserAgent is { } userAgent)
-        {
-            matched.InsertRange(0, userAgent.Match(element));
-        }
+        var matched = new List<MatchedRule>();
+        MatchRules(element, scope, context, matched);
+        return matched;
+    }
 
+    private void MatchRules(Element element, StyleScope scope, StyleContext context, List<MatchedRule> matched)
+    {
+        // The user-agent rules of a shadow tree come first.
+        scope.UserAgent?.Match(element, matched);
+        scope.Rules.Match(element, matched, scope.Root?.Host);
         if (!element.NodeDocument.HasShadowRoots)
         {
-            return matched;
+            return;
         }
 
         if (element.ShadowRoot is { } own && ShadowRulesOf(own, context.Environment) is { } hostRules)
@@ -478,8 +479,6 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             MatchParts(element, partRoot, scope, context, matched);
         }
-
-        return matched;
     }
 
     // The ::part() rules matching an element of a shadow tree (CSS Shadow Parts 4.1): :host::part() of its own tree, then
@@ -1060,27 +1059,41 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return result;
     }
 
+    // The matched rules of the thread's current Compute (#1618), taken while it runs: a nested Compute makes its own.
+    [ThreadStatic]
+    private static List<MatchedRule>? t_matched;
+
     private ElementStyle Compute(Element element, ComputedStyle? parent, StyleScope scope, StyleContext context)
     {
-        var matched = MatchRules(element, scope, context);
-        var styleAttribute = StyleAttributeOf(element);
-        var hints = HintsOf(element, context.Environment);
-        var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
-        return new ElementStyle(
-            style,
-            ComputePseudo(element, style, matched, PseudoElement.Before, context),
-            ComputePseudo(element, style, matched, PseudoElement.After, context),
-            ComputeSelection(element, style, matched, context),
-            ComputePlaceholder(element, style, matched, context),
-            ComputeBackdrop(element, style, matched, context),
-            ComputeMarker(element, style, matched, context));
+        var matched = t_matched ?? [];
+        t_matched = null;
+        try
+        {
+            MatchRules(element, scope, context, matched);
+            var styleAttribute = StyleAttributeOf(element);
+            var hints = HintsOf(element, context.Environment);
+            var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
+            return new ElementStyle(
+                style,
+                ComputePseudo(element, style, matched, PseudoElement.Before, context),
+                ComputePseudo(element, style, matched, PseudoElement.After, context),
+                ComputeSelection(element, style, matched, context),
+                ComputePlaceholder(element, style, matched, context),
+                ComputeBackdrop(element, style, matched, context),
+                ComputeMarker(element, style, matched, context));
+        }
+        finally
+        {
+            matched.Clear();
+            t_matched = matched;
+        }
     }
 
     // ::backdrop (#1236): only of an element in the top layer; it needs no content.
     private ComputedStyle? ComputeBackdrop(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
     {
         if (style.Display == Display.None || !element.NodeDocument.TopLayer.Contains(element)
-            || !matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Backdrop))
+            || !HasPseudo(matched, PseudoElement.Backdrop))
         {
             return null;
         }
@@ -1091,34 +1104,46 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // ::marker (#1237): the style of a list item's marker, its content included, when a ::marker rule matches.
     private ComputedStyle? ComputeMarker(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
-        style.Display.ListItem && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Marker)
+        style.Display.ListItem && HasPseudo(matched, PseudoElement.Marker)
             ? ComputeWithVariables(element, style, matched, PseudoElement.Marker, null, null, context)
             : null;
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
     private SelectionStyle? ComputeSelection(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
     {
-        if (!matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Selection))
+        if (!HasPseudo(matched, PseudoElement.Selection))
         {
             return null;
         }
 
-        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Selection, null, null, context, out var values);
-        return new SelectionStyle(
-            values.ContainsKey(PropertyId.Color) ? computed.Color : null,
-            values.ContainsKey(PropertyId.BackgroundColor) ? computed.BackgroundColor : null);
+        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Selection, null, null, context, out var declared);
+        return new SelectionStyle(declared.Color ? computed.Color : null, declared.BackgroundColor ? computed.BackgroundColor : null);
     }
 
     // ::placeholder (#1234): only for a text control with a placeholder attribute; inherits from the control.
     private ComputedStyle? ComputePlaceholder(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
         FormValidation.IsTextControl(element) && element.HasAttribute("placeholder")
-            && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Placeholder)
+            && HasPseudo(matched, PseudoElement.Placeholder)
             ? ComputeWithVariables(element, style, matched, PseudoElement.Placeholder, null, null, context)
             : null;
 
+    // Whether a rule for the pseudo-element matched; a loop, as a lambda over pseudo would allocate per element (#1618).
+    private static bool HasPseudo(List<MatchedRule> matched, PseudoElement pseudo)
+    {
+        foreach (var rule in matched)
+        {
+            if (rule.Selector.PseudoElement == pseudo)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
     {
-        if (!matched.Exists(m => m.Selector.PseudoElement == pseudo) || style.Display == Display.None)
+        if (!HasPseudo(matched, pseudo) || style.Display == Display.None)
         {
             return null;
         }
@@ -1132,47 +1157,78 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, Dictionary<PropertyId, CssValue>? overlay = null) =>
         ComputeWithVariables(element, parent, matched, pseudo, hints, styleAttribute, context, out _, overlay);
 
-    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, out Dictionary<PropertyId, CssValue> values, Dictionary<PropertyId, CssValue>? overlay = null)
-    {
-        var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
-        values = Cascade(matched, pseudo, hints, styleAttribute, out var cascadeOrder);
-        foreach (var (property, value) in overlay ?? [])
-        {
-            values[property] = value;
-            cascadeOrder[property] = int.MaxValue;
-        }
+    // The cascaded values and their cascade keys of the thread's current ComputeWithVariables (#1618), taken while it runs.
+    [ThreadStatic]
+    private static Dictionary<PropertyId, CssValue>? t_values;
 
-        var mode = element.NodeDocument.Mode;
-        VarSubstitution.Substitute(values, customProperties, (value, text) => ParseSubstitution(value, text, mode));
-        var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder);
-        return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
+    [ThreadStatic]
+    private static Dictionary<PropertyId, CascadeKey>? t_order;
+
+    // declared: whether color and background-color are among the cascaded values (::selection takes only those).
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, out (bool Color, bool BackgroundColor) declared, Dictionary<PropertyId, CssValue>? overlay = null)
+    {
+        var values = t_values ?? [];
+        var cascadeOrder = t_order ?? [];
+        t_values = null;
+        t_order = null;
+        try
+        {
+            var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
+            CascadeWinners(matched, pseudo, hints, styleAttribute, cascadeOrder, values, null);
+            if (overlay is not null)
+            {
+                foreach (var (property, value) in overlay)
+                {
+                    values[property] = value;
+                    cascadeOrder[property] = CascadeKey.Overlay;
+                }
+            }
+
+            var mode = element.NodeDocument.Mode;
+            VarSubstitution.Substitute(values, customProperties, (value, text) => ParseSubstitution(value, text, mode));
+            declared = (values.ContainsKey(PropertyId.Color), values.ContainsKey(PropertyId.BackgroundColor));
+            return StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder, customProperties);
+        }
+        finally
+        {
+            values.Clear();
+            cascadeOrder.Clear();
+            t_values = values;
+            t_order = cascadeOrder;
+        }
     }
 
-    // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
-    // The winning declaration per property is the last one in this order. Presentational hints are author declarations
-    // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
-    // order: the place of each winning declaration in that order, so a flow-relative property and the physical property it
-    // maps to are decided by cascade order once the element's writing-mode is known (CSS Logical Properties 1, §4; #1294).
-    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints,
-        DeclarationBlock? styleAttribute, out Dictionary<PropertyId, int> order)
+    /// <summary>
+    /// The winning declaration per property (CSS Cascade 5, 6.1), in one pass over the declarations without sorting them
+    /// (#1618): the one with the highest <see cref="CascadeKey"/>. Presentational hints are author declarations with specificity
+    /// 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them. The winner's key goes into
+    /// <paramref name="keys"/> (it decides between a flow-relative property and the physical one it maps to once the
+    /// writing-mode is known, CSS Logical Properties 1, §4; #1294), its value into <paramref name="values"/> and its place (the
+    /// index in <paramref name="matched"/> and in its block) into <paramref name="sources"/>.
+    /// </summary>
+    private static void CascadeWinners(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute,
+        Dictionary<PropertyId, CascadeKey> keys, Dictionary<PropertyId, CssValue>? values, Dictionary<PropertyId, (int Source, int Index)>? sources)
     {
-        var winners = new Dictionary<PropertyId, CssValue>();
-        order = [];
-        var position = 0;
-        foreach (var entry in CascadeEntries(matched, pseudo, hints, styleAttribute))
+        void Offer(Declaration declaration, in CascadeKey key, int source)
         {
-            winners[entry.Declaration.Property] = entry.Declaration.Value;
-            order[entry.Declaration.Property] = position++;
+            ref var current = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, declaration.Property, out var exists);
+            if (exists && key.CompareTo(current) <= 0)
+            {
+                return;
+            }
+
+            current = key;
+            if (values is not null)
+            {
+                values[declaration.Property] = declaration.Value;
+            }
+
+            if (sources is not null)
+            {
+                sources[declaration.Property] = (source, key.Index);
+            }
         }
 
-        return winners;
-    }
-
-    /// <summary>The declarations in cascade order, lowest precedence first; Source is the index in <paramref name="matched"/>.</summary>
-    private static List<(int Rank, int Context, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)> CascadeEntries(
-        List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
-    {
-        var entries = new List<(int Rank, int Context, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)>();
         for (var source = 0; source < matched.Count; source++)
         {
             var rule = matched[source];
@@ -1182,6 +1238,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             }
 
             var declarations = rule.Declarations.Declarations;
+            var specificity = rule.Selector.Specificity;
             for (var i = 0; i < declarations.Count; i++)
             {
                 // Important declarations reverse the layer order: the first layer wins, unlayered rules lose (Cascade 5, 6.4).
@@ -1189,7 +1246,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
                 var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
                 // The cascade context (Cascade 5, 6.1): normal declarations of the outer context win, important ones of the inner.
                 var context = important ? rule.Context : -rule.Context;
-                entries.Add((Rank(rule.Origin, important), context, false, layer, rule.Selector.Specificity, rule.Order, i, source, declarations[i]));
+                Offer(declarations[i], new CascadeKey(Rank(rule.Origin, important), context, false, layer, specificity, rule.Order, i), source);
             }
         }
 
@@ -1198,7 +1255,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = hints.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, important: false), 0, false, int.MinValue, default, -1, i, HintsSource, declarations[i]));
+                Offer(declarations[i], new CascadeKey(Rank(CssOrigin.Author, important: false), 0, false, int.MinValue, default, -1, i), HintsSource);
             }
         }
 
@@ -1207,42 +1264,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = styleAttribute.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), 0, true, 0, default, int.MaxValue, i, StyleAttributeSource, declarations[i]));
+                Offer(declarations[i], new CascadeKey(Rank(CssOrigin.Author, declarations[i].Important), 0, true, 0, default, int.MaxValue, i), StyleAttributeSource);
             }
         }
-
-        entries.Sort((a, b) =>
-        {
-            var result = a.Rank.CompareTo(b.Rank);
-            if (result == 0)
-            {
-                result = a.Context.CompareTo(b.Context);
-            }
-
-            if (result == 0)
-            {
-                result = a.StyleAttribute.CompareTo(b.StyleAttribute);
-            }
-
-            if (result == 0)
-            {
-                result = a.Layer.CompareTo(b.Layer);
-            }
-
-            if (result == 0)
-            {
-                result = a.Specificity.CompareTo(b.Specificity);
-            }
-
-            if (result == 0)
-            {
-                result = a.Order.CompareTo(b.Order);
-            }
-
-            return result == 0 ? a.Index.CompareTo(b.Index) : result;
-        });
-
-        return entries;
     }
 
     internal static int Rank(CssOrigin origin, bool important) => (origin, important) switch
@@ -1280,6 +1304,48 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         /// <summary>The rules of one of the document's shadow trees use :host-context() (#1615).</summary>
         public bool UsesHostContext { get; set; }
+    }
+}
+
+/// <summary>
+/// The place of a declaration in cascade order (CSS Cascade 5, 6.1; #1618): origin and importance, cascade context, the style
+/// attribute, layer, specificity, source order and the place in its block, compared in that order; the higher one wins.
+/// </summary>
+internal readonly record struct CascadeKey(int Rank, int Context, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index)
+    : IComparable<CascadeKey>
+{
+    /// <summary>A keyframe's declaration: above every declaration of the cascade (the animation origin).</summary>
+    public static CascadeKey Overlay { get; } = new(int.MaxValue, 0, false, 0, default, 0, 0);
+
+    public int CompareTo(CascadeKey other)
+    {
+        var result = Rank.CompareTo(other.Rank);
+        if (result == 0)
+        {
+            result = Context.CompareTo(other.Context);
+        }
+
+        if (result == 0)
+        {
+            result = StyleAttribute.CompareTo(other.StyleAttribute);
+        }
+
+        if (result == 0)
+        {
+            result = Layer.CompareTo(other.Layer);
+        }
+
+        if (result == 0)
+        {
+            result = Specificity.CompareTo(other.Specificity);
+        }
+
+        if (result == 0)
+        {
+            result = Order.CompareTo(other.Order);
+        }
+
+        return result == 0 ? Index.CompareTo(other.Index) : result;
     }
 }
 

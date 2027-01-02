@@ -56,12 +56,14 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
     {
+        // Index loops: the cascade asks for specificities per element, and foreach over the list interface allocates (#1618).
         var result = default(Specificity);
-        foreach (var compound in compounds)
+        for (var c = 0; c < compounds.Count; c++)
         {
-            foreach (var simple in compound.Simple)
+            var simples = compounds[c].Simple;
+            for (var i = 0; i < simples.Count; i++)
             {
-                result = Add(result, simple switch
+                result = Add(result, simples[i] switch
                 {
                     IdSelector => new Specificity(1, 0, 0),
                     ClassSelector or AttributeSelector => new Specificity(0, 1, 0),
@@ -89,9 +91,9 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         var max = default(Specificity);
         if (list is not null)
         {
-            foreach (var selector in list.Selectors)
+            for (var i = 0; i < list.Selectors.Count; i++)
             {
-                var specificity = selector.Specificity;
+                var specificity = list.Selectors[i].Specificity;
                 if (specificity.CompareTo(max) > 0)
                 {
                     max = specificity;

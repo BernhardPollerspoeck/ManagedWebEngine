@@ -24,10 +24,15 @@ internal static class PresentationalHints
         "stroke-opacity", "fill-rule", "display", "visibility", "color",
     ];
 
+    // The text of the current Text on this thread, reused so an element without hints allocates nothing (#1618).
+    [ThreadStatic]
+    private static StringBuilder? t_css;
+
     /// <summary>The element's hints as CSS declarations, null without any; the style engine parses them (through its cache, #1617).</summary>
     public static string? Text(Element element, ICssParser parser, StyleEnvironment environment)
     {
-        var css = new StringBuilder();
+        var css = t_css ??= new StringBuilder();
+        css.Clear();
         if (element.NamespaceUri == Namespaces.Svg)
         {
             // Presentation attributes are author-level declarations below every author rule (SVG 2 §6.6); a value that
