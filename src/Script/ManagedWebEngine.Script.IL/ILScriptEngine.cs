@@ -36,7 +36,7 @@ public sealed class ILScriptEngine : IScriptEngine
             return new ParseResult(cached, null);
         }
 
-        var result = JavaScriptParser.ParseScript(text);
+        var result = CompileTime.Measure(() => JavaScriptParser.ParseScript(text));
         if (result.Program is { } program && _parsed.Count < CacheLimit)
         {
             _parsed.TryAdd(text, program);
@@ -66,14 +66,14 @@ public sealed class ILScriptEngine : IScriptEngine
             }
         }
 
-        var parsed = JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict });
+        var parsed = CompileTime.Measure(() => JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict }));
         if (parsed.Error is { } error)
         {
             syntaxError = error.Message;
             return null;
         }
 
-        var code = Compiler.CompileEval(parsed.Program!, text);
+        var code = CompileTime.Measure(() => Compiler.CompileEval(parsed.Program!, text));
         declaresArguments = !parsed.Program!.Strict && parsed.Program.Scope.VarNames.Contains("arguments");
         lock (_evalOrder)
         {
@@ -95,9 +95,9 @@ public sealed class ILScriptEngine : IScriptEngine
     {
         if (!_parsed.Values.Contains(program))
         {
-            return Compiler.CompileProgram(program, text);
+            return CompileTime.Measure(() => Compiler.CompileProgram(program, text));
         }
 
-        return _compiled.GetOrAdd(program, p => new Lazy<FunctionCode>(() => Compiler.CompileProgram(p, text))).Value;
+        return _compiled.GetOrAdd(program, p => new Lazy<FunctionCode>(() => CompileTime.Measure(() => Compiler.CompileProgram(p, text)))).Value;
     }
 }

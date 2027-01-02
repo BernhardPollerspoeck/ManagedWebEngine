@@ -408,6 +408,7 @@ internal sealed partial class Realm : IScriptRealm
     {
         ArgumentNullException.ThrowIfNull(source);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var preparedAt = (Stopwatch.GetTimestamp(), CompileTime.Now());
         var parsed = _engine.Parse(source.Text);
         if (parsed.Error is { } syntax)
         {
@@ -432,7 +433,7 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return RunReported(source.Url, scriptUrl: source.Url, body: () =>
+        return RunReported(source.Url, scriptUrl: source.Url, preparedAt: preparedAt, body: () =>
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
@@ -634,9 +635,9 @@ internal sealed partial class Realm : IScriptRealm
     /// Runs a script or a callback of the host as a job; a JavaScript exception it did not catch goes to the bindings' "report
     /// an exception" (the error event at the window) before the result goes back to the host.
     /// </summary>
-    private ScriptResult RunReported(string url, Func<object> body, string? scriptUrl = null)
+    private ScriptResult RunReported(string url, Func<object> body, string? scriptUrl = null, (long Timestamp, long CompileTime)? preparedAt = null)
     {
-        var error = Execute(url, body, out _, out var thrown, scriptUrl);
+        var error = Execute(url, body, out _, out var thrown, scriptUrl, preparedAt);
         if (error is not null && thrown is not null && Bindings is { } bindings && !_disposed)
         {
             bindings.ReportUncaught(thrown, error);
@@ -651,7 +652,8 @@ internal sealed partial class Realm : IScriptRealm
     /// the page's script time, #1613) with <paramref name="scriptUrl"/>, the URL of the script it runs (null for a callback),
     /// as Jint does; the realm's set-up is not the page's script.
     /// </summary>
-    private ScriptError? Execute(string url, Func<object> body, out object? value, out object? thrown, string? scriptUrl = null)
+    private ScriptError? Execute(string url, Func<object> body, out object? value, out object? thrown, string? scriptUrl = null,
+        (long Timestamp, long CompileTime)? preparedAt = null)
     {
         value = null;
         thrown = null;
@@ -665,6 +667,13 @@ internal sealed partial class Realm : IScriptRealm
         var inPause = !outermost && DebugState?.IsPaused == true;
         var pausedLimits = inPause ? SaveLimits() : default;
         var started = outermost && !_settingUp ? Stopwatch.GetTimestamp() : 0;
+        var compileStarted = started != 0 ? CompileTime.Now() : 0;
+        if (preparedAt is { } prepared && started != 0)
+        {
+            // A classic script's parse and compile before its job are part of its time (#1650).
+            (started, compileStarted) = prepared;
+        }
+
         if (started != 0 && scriptUrl is null)
         {
             ForgetFirstCall(depth);
@@ -743,7 +752,7 @@ internal sealed partial class Realm : IScriptRealm
             Operations.CurrentRealm = previous;
             if (started != 0)
             {
-                Host.ScriptRan(started, Stopwatch.GetTimestamp(), scriptUrl ?? FirstCallUrl(depth));
+                Host.ScriptRan(started, Stopwatch.GetTimestamp(), scriptUrl ?? FirstCallUrl(depth), CompileTime.Now() - compileStarted);
             }
         }
     }

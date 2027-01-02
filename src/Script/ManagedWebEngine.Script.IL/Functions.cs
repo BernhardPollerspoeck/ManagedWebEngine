@@ -40,13 +40,13 @@ internal sealed class FunctionTemplate
         Name = name;
         Strict = node.Strict;
         Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
-        _code = new Lazy<FunctionCode>(() => Compiler.CompileFunction(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
+        _code = new Lazy<FunctionCode>(() => CompileTime.Measure(() => Compiler.CompileFunction(this, outer)), LazyThreadSafetyMode.ExecutionAndPublication);
         IsAsync = node.Async && !node.Generator;
         IsGenerator = node.Generator;
         IsAsyncGenerator = node.Async && node.Generator;
         if (node.Async || node.Generator)
         {
-            _resumable = new Lazy<ResumableCode>(() => Compiler.CompileResumable(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
+            _resumable = new Lazy<ResumableCode>(() => CompileTime.Measure(() => Compiler.CompileResumable(this, outer)), LazyThreadSafetyMode.ExecutionAndPublication);
         }
     }
 

@@ -286,6 +286,7 @@ public sealed class MessageSerializabilityTests
         var task = new LongTask(7, 2000, 180, LongTaskKind.StyleLayout, "http://example.test/app.js")
         {
             ScriptMs = 40.5f,
+            CompileMs = 12.5f,
             StyleMs = 90.25f,
             LayoutMs = 45,
             RestyledElements = 12_000,
@@ -299,6 +300,7 @@ public sealed class MessageSerializabilityTests
             LongestTasks = [task, new LongTask(2, 100, 90, LongTaskKind.Script, "")],
             RestyledElements = 50_000,
             FullStyleRecalcs = [new(StyleRecalcReasons.Initial, 1), new(StyleRecalcReasons.Insertion, 17)],
+            Scripts = [new ScriptTiming("http://example.test/app.js", 12.5f, 28, 3), new ScriptTiming("", 0, 1.5f, 1)],
         };
 
         var back = Assert.IsType<PerformanceMetricsReported>(IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(answer)));
@@ -308,7 +310,9 @@ public sealed class MessageSerializabilityTests
         Assert.NotEqual(answer, answer with { LongestTasks = [task] });
         Assert.NotEqual(answer, answer with { RestyledElements = 1 });
         Assert.NotEqual(answer, answer with { FullStyleRecalcs = [new(StyleRecalcReasons.Initial, 1)] });
+        Assert.NotEqual(answer, answer with { Scripts = [] });
         Assert.NotEqual(task, task with { StyleMs = 1 });
+        Assert.NotEqual(task, task with { CompileMs = 1 });
     }
 
     [Fact]

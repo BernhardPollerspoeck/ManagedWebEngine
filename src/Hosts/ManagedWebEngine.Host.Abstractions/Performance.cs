@@ -36,11 +36,19 @@ public sealed record PerformanceMetricsReported(PageId Page, long RequestId, Per
     /// </summary>
     public FullStyleRecalcCount[] FullStyleRecalcs { get; init; } = [];
 
+    /// <summary>
+    /// The page's scripts by URL with their time over the page's lifetime (#1650), split into compiling and running, at most the
+    /// engine's limit of them (20), the most time first; the time of a callback or listener counts for the script that handed it
+    /// over. Only an engine that tells its compile time apart (Script.IL) fills CompileMs; Jint's is 0.
+    /// </summary>
+    public ScriptTiming[] Scripts { get; init; } = [];
+
     public bool Equals(PerformanceMetricsReported? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Counters == other.Counters && LastFrame == other.LastFrame
         && LongTasks.AsSpan().SequenceEqual(other.LongTasks) && Content == other.Content && Process == other.Process
         && InputLatencies.AsSpan().SequenceEqual(other.InputLatencies) && LongestTasks.AsSpan().SequenceEqual(other.LongestTasks)
-        && RestyledElements == other.RestyledElements && FullStyleRecalcs.AsSpan().SequenceEqual(other.FullStyleRecalcs);
+        && RestyledElements == other.RestyledElements && FullStyleRecalcs.AsSpan().SequenceEqual(other.FullStyleRecalcs)
+        && Scripts.AsSpan().SequenceEqual(other.Scripts);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Counters, LongTasks.Length);
 }
@@ -79,6 +87,12 @@ public readonly record struct LongTask(long Id, long StartMs, float DurationMs, 
     /// <summary>The page's scripts, callbacks and microtasks in the task, in milliseconds.</summary>
     public float ScriptMs { get; init; }
 
+    /// <summary>
+    /// The part of <see cref="ScriptMs"/> the script engine spent compiling (#1650): parsing, compiling the scripts and the
+    /// functions called for the first time, the JIT; 0 for an engine without that split (Jint).
+    /// </summary>
+    public float CompileMs { get; init; }
+
     /// <summary>The style updates in the task (forced ones included), in milliseconds.</summary>
     public float StyleMs { get; init; }
 
@@ -94,6 +108,13 @@ public readonly record struct LongTask(long Id, long StartMs, float DurationMs, 
     /// <summary>The reasons of the task's full style recalculations, all of them together; None without one.</summary>
     public StyleRecalcReasons FullStyleRecalcReasons { get; init; }
 }
+
+/// <summary>
+/// A script of the page and its time (#1650), in milliseconds: Url (empty for the scripts of unknown origin), CompileMs the
+/// engine's compiling (parsing, the script and the functions called for the first time, the JIT), RunMs the rest of its
+/// script time, Runs how often it or a callback it handed over ran as an outermost script.
+/// </summary>
+public readonly record struct ScriptTiming(string Url, float CompileMs, float RunMs, long Runs);
 
 /// <summary>What took most of a long task.</summary>
 public enum LongTaskKind : byte { Script, StyleLayout, Paint, Parse, Other }

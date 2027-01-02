@@ -337,6 +337,14 @@ public interface IScriptHost
     {
     }
 
+    /// <summary>
+    /// As <see cref="ScriptRan(long, long, string?)"/>, with the part of the time the engine spent compiling (#1650):
+    /// <paramref name="compileTicks"/> in <see cref="System.Diagnostics.Stopwatch"/> ticks (parsing, compiling the script and
+    /// the functions called for the first time, the JIT), the rest ran. An engine without that split calls the other overload.
+    /// </summary>
+    void ScriptRan(long startTimestamp, long endTimestamp, string? scriptUrl, long compileTicks) =>
+        ScriptRan(startTimestamp, endTimestamp, scriptUrl);
+
     /// <summary><c>setTimeout</c> (<paramref name="repeat"/> false) and <c>setInterval</c>; returns the timer id (above 0).</summary>
     int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat);
 

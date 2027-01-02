@@ -23,6 +23,12 @@ internal sealed class PagePerformance
     /// <summary>How many of the longest tasks are kept (#1613), over the page's lifetime.</summary>
     internal const int MaxLongestTasks = 20;
 
+    /// <summary>How many scripts the report names with their time (#1650).</summary>
+    internal const int MaxReportedScripts = 20;
+
+    /// <summary>How many script URLs the page's figures keep apart at most; the time of further ones counts for none (#1650).</summary>
+    internal const int MaxKeptScripts = 1000;
+
     /// <summary>
     /// The causes of a full style recalculation, one bit each (<see cref="StyleRecalcReasons"/> without None). The DOM's
     /// <see cref="FullStyleCause"/> has the same bits, which a test of the two keeps.
@@ -53,6 +59,9 @@ internal sealed class PagePerformance
     private long _paintTicks;
     private long _rasterTicks;
     private long _scriptTicks;
+
+    // Per script URL its script and compile time and its outermost runs (#1650).
+    private readonly Dictionary<string, (long Ticks, long CompileTicks, long Runs)> _scripts = new(StringComparer.Ordinal);
     private long _taskTicks;
     private long _lastLongTaskId;
     private FramePhaseTimings _lastFrame;
@@ -72,6 +81,7 @@ internal sealed class PagePerformance
     // The current task: whether the page worked in it, and its work by kind.
     private bool _touched;
     private long _taskScriptTicks;
+    private long _taskCompileTicks;
     private long _taskStyleTicks;
     private long _taskLayoutTicks;
     private long _taskRestyled;
@@ -87,11 +97,20 @@ internal sealed class PagePerformance
     /// <summary>Whether the page worked in the current task so far.</summary>
     public bool Touched => _touched;
 
-    public void AddScript(long ticks, string? scriptUrl)
+    /// <summary>An outermost script or callback of <paramref name="ticks"/>, <paramref name="compileTicks"/> of them compiling (#1650).</summary>
+    public void AddScript(long ticks, string? scriptUrl, long compileTicks = 0)
     {
         _touched = true;
         _scriptTicks += ticks;
         _taskScriptTicks += ticks;
+        compileTicks = Math.Max(0, Math.Min(compileTicks, ticks));
+        _taskCompileTicks += compileTicks;
+        var key = scriptUrl ?? "";
+        if (_scripts.TryGetValue(key, out var script) || _scripts.Count < MaxKeptScripts)
+        {
+            _scripts[key] = (script.Ticks + ticks, script.CompileTicks + compileTicks, script.Runs + 1);
+        }
+
         if (scriptUrl is not null)
         {
             _taskScriptUrl = scriptUrl;
@@ -197,7 +216,7 @@ internal sealed class PagePerformance
         }
 
         _touched = false;
-        _taskScriptTicks = _taskStyleTicks = _taskLayoutTicks = _taskPaintTicks = _taskParseTicks = 0;
+        _taskScriptTicks = _taskCompileTicks = _taskStyleTicks = _taskLayoutTicks = _taskPaintTicks = _taskParseTicks = 0;
         _taskRestyled = 0;
         _taskFullRecalcs = 0;
         _taskFullRecalcReasons = StyleRecalcReasons.None;
@@ -216,6 +235,11 @@ internal sealed class PagePerformance
     /// <summary>The longest tasks of the page's lifetime (#1613), longest first (of equally long ones the older first).</summary>
     public LongTask[] LongestTasks() =>
         [.. _longestTasks.UnorderedItems.Select(item => item.Element).OrderByDescending(task => task.DurationMs).ThenBy(task => task.Id)];
+
+    /// <summary>The scripts with the most time (#1650), at most <see cref="MaxReportedScripts"/>, the most first (of equal ones by URL).</summary>
+    public ScriptTiming[] Scripts() =>
+        [.. _scripts.OrderByDescending(script => script.Value.Ticks).ThenBy(script => script.Key, StringComparer.Ordinal).Take(MaxReportedScripts)
+            .Select(script => new ScriptTiming(script.Key, Ms(script.Value.CompileTicks), Ms(script.Value.Ticks - script.Value.CompileTicks), script.Value.Runs))];
 
     /// <summary>The elements the style engine computed again over the page's lifetime (#1613).</summary>
     public long RestyledElements => _restyledElements;
@@ -268,6 +292,7 @@ internal sealed class PagePerformance
         var task = new LongTask(++_lastLongTaskId, Whole(start), Ms(duration), kind, _taskScriptUrl ?? "")
         {
             ScriptMs = Ms(_taskScriptTicks),
+            CompileMs = Ms(_taskCompileTicks),
             StyleMs = Ms(_taskStyleTicks),
             LayoutMs = Ms(_taskLayoutTicks),
             RestyledElements = _taskRestyled,

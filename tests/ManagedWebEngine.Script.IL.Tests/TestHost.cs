@@ -17,6 +17,12 @@ internal sealed class TestHost : IScriptHost
 
     public void Console(ScriptConsoleLevel level, string text, string url, int line) => Lines.Add(text);
 
+    /// <summary>The outermost scripts and callbacks the realm reported, with their compile time (#1650).</summary>
+    public List<(long Ticks, string? Url, long CompileTicks)> Runs { get; } = [];
+
+    public void ScriptRan(long startTimestamp, long endTimestamp, string? scriptUrl, long compileTicks) =>
+        Runs.Add((endTimestamp - startTimestamp, scriptUrl, compileTicks));
+
     public Queue<ScriptCallback> Timers { get; } = new();
 
     /// <summary>The host's tasks with arguments, run in order after the microtasks and before the timers.</summary>

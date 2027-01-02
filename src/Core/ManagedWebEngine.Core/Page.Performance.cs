@@ -41,6 +41,7 @@ internal sealed partial class Page
             LongestTasks = Performance.LongestTasks(),
             RestyledElements = Performance.RestyledElements,
             FullStyleRecalcs = Performance.FullStyleRecalcs(),
+            Scripts = Performance.Scripts(),
         };
     }
 

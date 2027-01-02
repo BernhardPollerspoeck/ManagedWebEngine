@@ -41,7 +41,7 @@ internal sealed partial class Realm
             }
             else
             {
-                var parsed = JavaScriptParser.ParseModule(source.Text);
+                var parsed = CompileTime.Measure(() => JavaScriptParser.ParseModule(source.Text));
                 if (parsed.Error is { } syntax)
                 {
                     return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url,
@@ -189,9 +189,10 @@ internal sealed partial class Realm
         try
         {
             // With a debugger the module gets sequence points, as a classic script (Debugger.cs).
-            module.Code = Compiler.CompileModule(program, text, module, out var scope,
-                DebugState?.Parsed(url, text, lineOffset, program));
-            module.Scope = scope;
+            CompileScope? scope = null;
+            module.Code = CompileTime.Measure(() => Compiler.CompileModule(program, text, module, out scope,
+                DebugState?.Parsed(url, text, lineOffset, program)));
+            module.Scope = scope!;
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -269,7 +270,7 @@ internal sealed partial class Realm
             }
             else
             {
-                var parsed = JavaScriptParser.ParseModule(source.Text);
+                var parsed = CompileTime.Measure(() => JavaScriptParser.ParseModule(source.Text));
                 if (parsed.Error is { } syntax)
                 {
                     throw Operations.SyntaxError($"{syntax.Message} ({url}:{syntax.Position.Line})");

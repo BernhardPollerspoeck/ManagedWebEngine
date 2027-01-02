@@ -541,6 +541,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     void IScriptHost.ScriptRan(long startTimestamp, long endTimestamp, string? scriptUrl) =>
         _context?.Page.Performance.AddScript(endTimestamp - startTimestamp, scriptUrl);
 
+    /// <summary>The same with the engine's compile time in it (#1650, Script.IL).</summary>
+    void IScriptHost.ScriptRan(long startTimestamp, long endTimestamp, string? scriptUrl, long compileTicks) =>
+        _context?.Page.Performance.AddScript(endTimestamp - startTimestamp, scriptUrl, compileTicks);
+
     /// <summary>A script or callback in the realm, with its start noted for <see cref="TimeLeft"/>.</summary>
     private ScriptResult Timed(Func<ScriptResult> call)
     {

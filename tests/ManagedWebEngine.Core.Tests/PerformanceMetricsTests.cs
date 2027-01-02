@@ -206,6 +206,38 @@ public sealed class PerformanceMetricsTests
     }
 
     [Fact]
+    public void Each_script_s_time_is_split_into_compiling_and_running()
+    {
+        // #1650: the engine's compile time of each outermost run goes into the long task and into the script's figures.
+        var performance = new PagePerformance();
+        var ticksPerMs = Stopwatch.Frequency / 1000;
+        performance.AddScript(80 * ticksPerMs, "http://example.test/app.js", 30 * ticksPerMs);
+        performance.AddScript(10 * ticksPerMs, "http://example.test/app.js", 0);
+        performance.AddScript(5 * ticksPerMs, "http://example.test/small.js", 2 * ticksPerMs);
+        performance.EndTask(1000 * ticksPerMs, 1100 * ticksPerMs, 0, touchedInCallback: true);
+
+        var task = Assert.Single(performance.LongTasks());
+        Assert.Equal(95, task.ScriptMs, 0.01f);
+        Assert.Equal(32, task.CompileMs, 0.01f);
+
+        // A later callback of app.js without compiling (Jint reports none), and one of unknown origin.
+        performance.AddScript(20 * ticksPerMs, "http://example.test/app.js");
+        performance.AddScript(1 * ticksPerMs, null);
+        var scripts = performance.Scripts();
+        Assert.Equal(["http://example.test/app.js", "http://example.test/small.js", ""], scripts.Select(s => s.Url));
+        Assert.Equal(new ScriptTiming("http://example.test/app.js", 30, 80, 3), Round(scripts[0]));
+        Assert.Equal(new ScriptTiming("http://example.test/small.js", 2, 3, 1), Round(scripts[1]));
+        Assert.Equal(new ScriptTiming("", 0, 1, 1), Round(scripts[2]));
+
+        // The next task starts without this one's compile time.
+        performance.AddScript(60 * ticksPerMs, null);
+        performance.EndTask(2000 * ticksPerMs, 2060 * ticksPerMs, 0, touchedInCallback: true);
+        Assert.Equal(0, performance.LongTasks()[^1].CompileMs);
+
+        static ScriptTiming Round(ScriptTiming script) => script with { CompileMs = MathF.Round(script.CompileMs), RunMs = MathF.Round(script.RunMs) };
+    }
+
+    [Fact]
     public void The_dom_s_causes_and_the_contract_s_reasons_of_a_full_style_recalculation_have_the_same_bits()
     {
         // PagePerformance casts one into the other (#1613).
