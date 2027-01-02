@@ -8,8 +8,32 @@ namespace ManagedWebEngine.Images.Svg;
 /// Parses SVG documents with Svg.Skia into <see cref="IVectorImage"/>s. An SVG used as an image loads nothing else:
 /// no DTDs, external entities, images or elements.
 /// </summary>
+/// <remarks>
+/// The first SVG of a process pays for Svg.Skia's start: its parser's tables, the JIT of its drawing code and the first
+/// &lt;text&gt;. On the real sites of #1651 that was one raster of 0.9 to 1 s inside the paint task (a small badge with text),
+/// where the same badge drawn again takes about 10 ms. So the first decoder of a process warms Svg.Skia up on a thread pool
+/// thread while the page loads, and every decode waits for that warm-up to end first: Svg.Skia is never used from two
+/// threads at once, and an image exists only after a decode, so its rasters come after the warm-up too.
+/// </remarks>
 public sealed class SvgImageDecoder : IVectorImageDecoder
 {
+    // A tiny SVG with what the first real ones draw: a rounded rect, a nested viewport with a stroked path, an animated
+    // polyline, and text with letter spacing and tspans in the usual system and monospace font stacks (each part costs
+    // the first SVG that has it 0.1 to 0.2 s on its own).
+    private const string WarmUpSvg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"10\" viewBox=\"0 0 40 10\">"
+        + "<rect width=\"40\" height=\"10\" rx=\"2\" fill=\"#123\"/>"
+        + "<svg x=\"1\" y=\"1\" width=\"8\" height=\"8\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"white\" stroke-linecap=\"round\">"
+        + "<path d=\"M12 2 4 5v6c0 5 3.5 8.5 8 11Z\"/></svg>"
+        + "<polyline points=\"30,5 32,3 34,7\" fill=\"none\" stroke=\"#0a5\"><animate attributeName=\"opacity\" values=\"0.4;1\" dur=\"1s\" repeatCount=\"indefinite\"/></polyline>"
+        + "<text x=\"10\" y=\"6\" font-family=\"-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif\" font-size=\"6\""
+        + " font-weight=\"700\" fill=\"#fff\" letter-spacing=\"-0.01em\">W<tspan fill=\"#0a5\" font-weight=\"800\">u</tspan>"
+        + "<tspan font-size=\"5\" font-weight=\"500\">.</tspan></text>"
+        + "<text x=\"10\" y=\"9\" font-family=\"ui-monospace,SFMono-Regular,Menlo,Consolas,monospace\" font-size=\"4\" fill=\"#fff\">1h</text></svg>";
+
+    // Started by the first decoder of the process, once.
+    private static readonly Lazy<Task> WarmUpTask = new(() => Task.Run(WarmUp));
+
     static SvgImageDecoder()
     {
         SvgDocument.DisableDtdProcessing = true;
@@ -17,6 +41,8 @@ public sealed class SvgImageDecoder : IVectorImageDecoder
         SvgDocument.ResolveExternalImages = ExternalType.None;
         SvgDocument.ResolveExternalElements = ExternalType.None;
     }
+
+    public SvgImageDecoder() => _ = WarmUpTask.Value;
 
     /// <summary>The MIME type hint is not needed: the document is recognised by its root element.</summary>
     public IVectorImage? Decode(ReadOnlySpan<byte> data, string? mimeTypeHint)
@@ -26,6 +52,8 @@ public sealed class SvgImageDecoder : IVectorImageDecoder
             return null;
         }
 
+        // The warm-up never throws (see WarmUp).
+        WarmUpTask.Value.Wait();
         SvgDocument document;
         try
         {
@@ -39,6 +67,20 @@ public sealed class SvgImageDecoder : IVectorImageDecoder
         }
 
         return document is null ? null : new SvgImage(document);
+    }
+
+    // Parses and draws the warm-up SVG once; what fails here fails again for a real SVG, which then is a broken image.
+    private static void WarmUp()
+    {
+        try
+        {
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(WarmUpSvg), writable: false);
+            new SvgImage(SvgDocument.Open<SvgDocument>(stream)).Rasterize(40, 10);
+        }
+        catch (Exception)
+        {
+            // Nothing to keep: the warm-up only fills Svg.Skia's tables and the JIT's code.
+        }
     }
 
     private sealed class SvgImage : IVectorImage
