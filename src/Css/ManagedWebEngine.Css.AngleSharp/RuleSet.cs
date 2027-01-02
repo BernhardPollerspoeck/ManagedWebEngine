@@ -366,13 +366,16 @@ internal sealed class RuleSet
         }
     }
 
-    /// <summary>Adds the rules matching <paramref name="element"/> to <paramref name="result"/>, each rule once.</summary>
-    public void Match(Element element, List<MatchedRule> result, Element? scopeHost = null)
+    /// <summary>
+    /// Adds the rules matching <paramref name="element"/> to <paramref name="result"/>, each rule once;
+    /// <paramref name="ancestors"/>, the filter of its ancestors, drops those that need an ancestor key none of them has.
+    /// </summary>
+    public void Match(Element element, List<MatchedRule> result, Element? scopeHost = null, AncestorFilter? ancestors = null)
     {
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(LookupId(id, quirks), element, result, this, scopeHost);
+            AddMatches(LookupId(id, quirks), element, result, this, scopeHost, ancestors);
         }
 
         var classes = element.ClassList;
@@ -381,12 +384,12 @@ internal sealed class RuleSet
             // Every rule sits in one bucket: only a class the element names twice would find its rules twice.
             if (!NamedBefore(classes, i, quirks))
             {
-                AddMatches(LookupClass(classes[i], quirks), element, result, this, scopeHost);
+                AddMatches(LookupClass(classes[i], quirks), element, result, this, scopeHost, ancestors);
             }
         }
 
-        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost);
-        AddMatches(_universal, element, result, this, scopeHost);
+        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost, ancestors);
+        AddMatches(_universal, element, result, this, scopeHost, ancestors);
     }
 
     private static bool NamedBefore(ClassList classes, int index, bool quirks)
@@ -433,7 +436,8 @@ internal sealed class RuleSet
         return result;
     }
 
-    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost)
+    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost,
+        AncestorFilter? ancestors)
     {
         if (candidates is null)
         {
@@ -442,7 +446,7 @@ internal sealed class RuleSet
 
         foreach (var candidate in candidates)
         {
-            if (SelectorMatcher.Matches(candidate.Selector, element, scopeHost)
+            if (SelectorMatcher.Matches(candidate.Selector, element, scopeHost, ancestors, candidate.AncestorHashes)
                 && (!set.HasContainerRules || candidate.Containers is not { } containers
                     || ContainerEvaluator.Matches(containers, element, set.ContainerSizes, set._environment)))
             {
@@ -494,6 +498,7 @@ internal sealed class RuleSet
 
     private void Index(MatchedRule rule)
     {
+        rule = rule with { AncestorHashes = AncestorFilter.HashesOf(rule.Selector) };
         NoteStates(rule.Selector);
         NoteHas(rule.Selector, nested: false);
         NoteInvalidation(rule.Selector, null);

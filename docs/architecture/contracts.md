@@ -282,6 +282,7 @@ public abstract partial class Node
     public void MarkSelfLayoutDirty(bool layout = true); // SelfLayoutDirty, ChildLayoutDirty on flat-tree ancestors, LayoutDirty on the document unless layout is false
     public void ClearLayoutFlags();          // called by the layout when it built the node's boxes
     public object? LayoutData { get; set; } // the boxes the node generated in the last layout (only the layout uses it)
+    public object? ChildIndexCache { get; set; } // the positions of the element children for :nth-child() and its kin (only the style engine uses it, #1619)
 }
 
 public partial class Element
@@ -293,7 +294,7 @@ public partial class Element
 }
 ```
 
-   Rules the DOM applies (since #1615, 9.154): inserting a child marks the inserted element `SubtreeStyleDirty` and the parent `ChildListStyleDirty` and `ChildStyleDirty`, removing one marks the parent so (under a shadow host the host is marked `SubtreeStyleDirty`, as its children are assigned to slots again); changing an attribute records the changed classes, ids or attribute name on the element and marks it `AttributeStyleDirty` (`open` of a details element and `exportparts` still mark `SubtreeStyleDirty`; more than 32 recorded changes fall back to `SubtreeStyleDirty` on the element and its parent); changing text data marks the text node `SelfLayoutDirty`. Every mutation marks its node `SelfLayoutDirty` (the parent for an insertion or removal, and the inserted node), which marks the document `LayoutDirty`; a new computed style marks its element (#1478, 9.134). The style engine decides from the rules' invalidation sets what these flags restyle (9.154).
+   Rules the DOM applies (since #1615, 9.154): inserting a child marks the inserted element `SubtreeStyleDirty` and the parent `ChildListStyleDirty` and `ChildStyleDirty`, removing one marks the parent so (under a shadow host the host is marked `SubtreeStyleDirty`, as its children are assigned to slots again); changing an attribute records the changed classes, ids or attribute name on the element and marks it `AttributeStyleDirty` (`open` of a details element and `exportparts` still mark `SubtreeStyleDirty`; more than 32 recorded changes fall back to `SubtreeStyleDirty` on the element and its parent); changing text data marks the text node `SelfLayoutDirty`. Inserting or removing a child drops the parent's `ChildIndexCache` (#1619), and a `form` attribute on an HTML element sets `Document.HasFormAttributes`, so the style engine's `:default` searches the document only where a control can name its form from outside it. Every mutation marks its node `SelfLayoutDirty` (the parent for an insertion or removal, and the inserted node), which marks the document `LayoutDirty`; a new computed style marks its element (#1478, 9.134). The style engine decides from the rules' invalidation sets what these flags restyle (9.154).
 
 2. **One mutation listener per document**, for Core (to schedule a rendering update) and later for `MutationObserver`, the inspector and the accessibility tree:
 
@@ -358,7 +359,7 @@ Reasoning:
 - **Swappability is not lost.** The DOM is the core, not a swappable module (principle 3). The swappable parts are the producers of the DOM (parser) and its consumers' algorithms (style engine, layout), and they all speak the same concrete DOM.
 - **Allocation-free traversal.** Child enumeration uses struct enumerators; `ClassList` and `AttributeList` index into arrays; names are interned so comparisons are reference compares in the hot path.
 
-What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the layout keeps an element's boxes only in that element's own `LayoutData`, #1478), or rely on `IDomMutationListener` (that is Core's).
+What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the layout keeps an element's boxes only in that element's own `LayoutData`, #1478; the style engine keeps the positions of a parent's element children only in the parent's own `ChildIndexCache`, which the DOM drops on every insertion and removal, #1619), or rely on `IDomMutationListener` (that is Core's).
 
 ### 3.2 DOM to style to layout
 

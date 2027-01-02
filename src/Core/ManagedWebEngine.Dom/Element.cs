@@ -590,6 +590,10 @@ public class Element : Node
                 case "rel" or "href" when IsHtml && LocalName == HtmlNames.Link && NodeDocument.HasShadowRoots && GetRoot() is Dom.ShadowRoot linkRoot:
                     linkRoot.MarkStyleSheetsDirty();
                     break;
+                // A control can name its form from anywhere in the document (the :default search, #1619).
+                case "form" when IsHtml && newValue is not null:
+                    NodeDocument.HasFormAttributes = true;
+                    break;
                 // HTML: the nonce attribute's change steps of an element including HTMLOrSVGElement set its cryptographic nonce.
                 case "nonce" when IncludesHtmlOrSvgElement:
                     Nonce = newValue ?? string.Empty;
