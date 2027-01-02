@@ -18,6 +18,89 @@ internal sealed partial class DomBindings
     /// <summary>The realm's known CSS property names: a property is known when the cascade's parse keeps it with <c>inherit</c>.</summary>
     private CssPropertyNames CssNames => _cssNames ??= new CssPropertyNames(name => Realm.Host.ParseStyleDeclarations(name + ": inherit").Count > 0);
 
+    /// <summary>
+    /// The selection API of text controls (HTML 4.10.18.6): select(), setSelectionRange() and selectionStart, selectionEnd and
+    /// selectionDirection on the form control state's selection, as Jint's (#1308, #1638).
+    /// </summary>
+    private IEnumerable<InterfaceMember> TextSelectionMembers() =>
+    [
+        new OperationMember("select", 0, (self, _) =>
+        {
+            if (TextState(This<Element>(self), selectionAttributes: false) is { } state)
+            {
+                state.Select(0, state.Value.Length);
+            }
+
+            return Undefined.Value;
+        }),
+        new OperationMember("setSelectionRange", 2, (self, args) =>
+        {
+            var state = SelectableState(This<Element>(self));
+            SetSelectionRange(state, SelectionOffset(WebIdl.Arg(args, 0)), SelectionOffset(WebIdl.Arg(args, 1)),
+                args.Length > 2 && args[2] is not Undefined ? WebIdl.DomString(args[2]) : null);
+            return Undefined.Value;
+        }),
+        new AttributeMember("selectionStart",
+            self => TextState(This<Element>(self), selectionAttributes: true) is { } state ? (double)HiddenOffset(state, state.SelectionStart) : null!,
+            (self, value) =>
+            {
+                var state = SelectableState(This<Element>(self));
+                var start = SelectionOffset(value);
+                SetSelectionRange(state, start, Math.Max(start, state.SelectionEnd), Direction(state));
+            }),
+        new AttributeMember("selectionEnd",
+            self => TextState(This<Element>(self), selectionAttributes: true) is { } state ? (double)HiddenOffset(state, state.SelectionEnd) : null!,
+            (self, value) =>
+            {
+                var state = SelectableState(This<Element>(self));
+                SetSelectionRange(state, state.SelectionStart, SelectionOffset(value), Direction(state));
+            }),
+        new AttributeMember("selectionDirection",
+            self => TextState(This<Element>(self), selectionAttributes: true) is { } state ? Direction(state) : null!,
+            (self, value) =>
+            {
+                var state = SelectableState(This<Element>(self));
+                SetSelectionRange(state, state.SelectionStart, state.SelectionEnd, WebIdl.DomString(value));
+            }),
+    ];
+
+    // A text control's value for its form control state, as setRangeText takes it: a textarea's text, an input's attribute.
+    private static string TextControlValue(Element element) =>
+        element.LocalName == "textarea" ? element.TextContent ?? string.Empty : element.GetAttribute("value") ?? string.Empty;
+
+    // The state of a text control the selection API applies to; null for other inputs.
+    private static FormControlState? TextState(Element element, bool selectionAttributes) =>
+        TextControlOperations.SelectionApplies(element, selectionAttributes) ? element.GetOrCreateFormState(TextControlValue(element)) : null;
+
+    private static FormControlState SelectableState(Element element) =>
+        TextControlOperations.SelectableState(element, () => TextControlValue(element));
+
+    // A password the host filled does not tell its length through the selection either (#1392).
+    private static int HiddenOffset(FormControlState state, int offset) => state.ValueHiddenFromScript ? 0 : offset;
+
+    private static int SelectionOffset(object value) => (int)Math.Min(int.MaxValue, Operations.ToUint32(Operations.ToNumber(value)));
+
+    // setSelectionRange: a start after the end moves to the end; "backward" puts the caret at the start.
+    private static void SetSelectionRange(FormControlState state, int start, int end, string? direction)
+    {
+        start = Math.Min(start, end);
+        if (direction == "backward")
+        {
+            state.Select(end, start);
+        }
+        else
+        {
+            state.Select(start, end);
+        }
+    }
+
+    private static string Direction(FormControlState state) => state.SelectionDirection switch
+    {
+        SelectionDirection.Forward => "forward",
+        SelectionDirection.Backward => "backward",
+        _ => "none",
+    };
+
     private IEnumerable<InterfaceDefinition> CollectionInterfaces() =>
     [
         new("NodeList", null, 0, null,
@@ -214,6 +297,17 @@ internal sealed partial class DomBindings
                 ClickOperations.Click(This<Element>(self));
                 return Undefined.Value;
             }),
+            // contentEditable and isContentEditable (HTML 6.8.1), as Jint's (#1385, #1638).
+            new AttributeMember("contentEditable", self => ContentEditable.Get(This<Element>(self)), (self, value) =>
+            {
+                var text = WebIdl.DomString(value);
+                if (!ContentEditable.TrySet(This<Element>(self), text))
+                {
+                    throw DomError("SyntaxError", "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('"
+                        + text + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.");
+                }
+            }),
+            new AttributeMember("isContentEditable", self => ContentEditable.IsContentEditable(This<Element>(self))),
             // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set
             // through the shared RenderedTextOperations, as Jint's.
             new AttributeMember("innerText", self => Realm.Host.GetInnerText(This<Element>(self)),
@@ -342,8 +436,16 @@ internal sealed partial class DomBindings
                     select => new HtmlCollectionData(select, childrenOnly: false, element => FormValidation.IsListedOption(select, element))))));
             }
 
+            if (definition.Name is "HTMLButtonElement" or "HTMLFieldSetElement" or "HTMLInputElement" or "HTMLObjectElement"
+                or "HTMLOutputElement" or "HTMLSelectElement" or "HTMLTextAreaElement")
+            {
+                // The form owner of a listed element (HTML 4.10.17.3), as Jint's (#1638).
+                members.Add(new AttributeMember("form", self => Wrap(FormValidation.FormOwner(This<Element>(self)))));
+            }
+
             if (definition.Name is "HTMLInputElement" or "HTMLTextAreaElement")
             {
+                members.AddRange(TextSelectionMembers());
                 members.Add(new OperationMember("setRangeText", 1, (self, args) =>
                 {
                     var element = This<Element>(self);

@@ -997,6 +997,49 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task Script_IL_runs_a_parent_function_in_its_own_realm_and_takes_a_frame_range_and_the_form_members()
+    {
+        // #1638: a listener of the parent, called by the frame's dispatch, reads the parent's globals; a range of the frame's
+        // document goes into the frame's selection; label.control, form, select(), images, defaultView and contentEditable.
+        await using var session = await Session.OpenAsync("""
+            <iframe id="f" srcdoc="<body><p id='p'>Some text</p><img><script>parent.postMessage('ready', '*');</script></body>"></iframe>
+            <form id="form"><input id="i" value="hello"><label id="l" for="i">x</label></form>
+            <script>
+              var parentOnly = 'parent global';
+              onmessage = () => {
+                const d = document.getElementById('f').contentDocument;
+                const p = d.getElementById('p');
+                p.addEventListener('ping', () => console.log('heard', typeof parentOnly === 'string' ? parentOnly : 'missing'));
+                p.dispatchEvent(new d.defaultView.CustomEvent('ping'));
+                const range = d.createRange();
+                range.setStart(p.firstChild, 0);
+                range.setEnd(p.firstChild, 4);
+                const selection = d.defaultView.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                console.log('range', selection.toString(), d.images.length, document.images.length, document.defaultView === window);
+                const input = document.getElementById('i'), label = document.getElementById('l');
+                input.select();
+                console.log('form', label.control === input, label.form === document.getElementById('form'), label.htmlFor,
+                  input.form.id, input.selectionStart, input.selectionEnd, input.selectionDirection);
+                input.setSelectionRange(1, 3, 'backward');
+                console.log('selection', input.selectionStart, input.selectionEnd, input.selectionDirection);
+                document.body.contentEditable = 'true';
+                console.log('editable', document.body.contentEditable, label.isContentEditable);
+              };
+            </script>
+            """, engine: "il");
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("heard parent global", console);
+        Assert.Contains("range Some 1 0 true", console);
+        Assert.Contains("form true true i form 0 5 forward", console);
+        Assert.Contains("selection 1 3 backward", console);
+        Assert.Contains("editable true true", console);
+    }
+
+    [Fact]
     public async Task The_page_reads_writes_and_calls_into_a_same_origin_frame_and_its_document()
     {
         await using var session = await Session.OpenAsync("""

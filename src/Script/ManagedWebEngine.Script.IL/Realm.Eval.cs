@@ -34,9 +34,12 @@ internal sealed partial class Realm
     /// <summary>
     /// The factory of an event handler content attribute (#1475): global code without the string compilation check, since
     /// inline handlers are checked by the host's own CSP check of the attribute (IScriptHost.AllowsEventHandlerAttribute). With
-    /// a debugger it is a script of its own and pauses, as the page's eval code.
+    /// a debugger it is a script of its own and pauses, as the page's eval code. It runs in this realm also when another realm's
+    /// code compiles the handler (the parent reads a frame element's handler, #1638), so the handler is this realm's function.
     /// </summary>
-    public object HandlerEval(string text) => CompileAndRunEval(text, false, null, false, DebugState);
+    public object HandlerEval(string text) => ReferenceEquals(Operations.CurrentRealm, this)
+        ? CompileAndRunEval(text, false, null, false, DebugState)
+        : RunCalledFromOtherRealm(() => CompileAndRunEval(text, false, null, false, DebugState));
 
     /// <summary>
     /// Compiles and runs eval code in a frame of its own (Error.prototype.stack names it &lt;anonymous&gt;, as V8 does). With a

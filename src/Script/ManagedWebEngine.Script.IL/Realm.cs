@@ -15,6 +15,8 @@ internal sealed partial class Realm : IScriptRealm
     private readonly ScriptRealmOptions _options;
     private long _deadline;
     private long _statements;
+    // The jobs of this realm that run now (Execute, RunCalledFromOtherRealm), nested ones counted too.
+    private int _jobs;
     private int _depth;
     private bool _disposed;
 
@@ -515,6 +517,35 @@ internal sealed partial class Realm : IScriptRealm
         return cloneError is null ? result : throw cloneError;
     }
 
+    /// <summary>
+    /// Runs <paramref name="call"/>, this realm's code called from another realm's code (a frame's event dispatch calling the
+    /// parent's listener, #1638), with this realm current, so the code's global names are its own.
+    /// A realm without a running job of its own gets fresh limits for it, as a job would.
+    /// </summary>
+    public object RunCalledFromOtherRealm(Func<object> call)
+    {
+        var previous = Operations.CurrentRealm;
+        if (_jobs == 0)
+        {
+            _deadline = _options.Limits.Timeout is { } timeout
+                ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency)
+                : long.MaxValue;
+            _statements = 0;
+        }
+
+        _jobs++;
+        Operations.CurrentRealm = this;
+        try
+        {
+            return call();
+        }
+        finally
+        {
+            _jobs--;
+            Operations.CurrentRealm = previous;
+        }
+    }
+
     public void DefineGlobal(string name, object? value)
     {
         var previous = Operations.CurrentRealm;
@@ -634,6 +665,7 @@ internal sealed partial class Realm : IScriptRealm
             }
         }
 
+        _jobs++;
         try
         {
             if (outermost)
@@ -672,6 +704,7 @@ internal sealed partial class Realm : IScriptRealm
         }
         finally
         {
+            _jobs--;
             _depth = depth;
             DebugState?.TrimFrames(frames);
             if (outermost && !_disposed)

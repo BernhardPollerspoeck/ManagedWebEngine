@@ -125,6 +125,7 @@ internal sealed class ScriptFunctionObject : JsFunction
     {
         Template = template;
         Closure = closure;
+        Realm = realm;
         Origin = realm.CurrentOrigin;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
@@ -151,6 +152,12 @@ internal sealed class ScriptFunctionObject : JsFunction
     }
 
     public FunctionTemplate Template { get; }
+
+    /// <summary>
+    /// The realm the function was made in: it runs there, so its global names are its own window's also when another realm's
+    /// code calls it, a frame's event dispatch for example (#1638).
+    /// </summary>
+    public Realm Realm { get; }
 
     /// <summary>The script or module the function was made in, for the frames of Error.prototype.stack; null when made by the host.</summary>
     public ScriptOrigin? Origin { get; init; }
@@ -199,6 +206,11 @@ internal sealed class ScriptFunctionObject : JsFunction
     public override object Call(object thisValue, object[] arguments)
     {
         var realm = Operations.CurrentRealm!;
+        if (!ReferenceEquals(realm, Realm))
+        {
+            return Realm.RunCalledFromOtherRealm(() => Call(thisValue, arguments));
+        }
+
         if (IsClassConstructor)
         {
             throw Operations.TypeError($"Class constructor {Operations.Get(this, "name") as string ?? Template.Name} cannot be invoked without 'new'");
@@ -238,6 +250,11 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
 
         var realm = Operations.CurrentRealm!;
+        if (!ReferenceEquals(realm, Realm))
+        {
+            return Realm.RunCalledFromOtherRealm(() => Construct(arguments, newTarget));
+        }
+
         JsObject? instance = null;
         if (Template.Kind != FunctionKind.DerivedConstructor)
         {
