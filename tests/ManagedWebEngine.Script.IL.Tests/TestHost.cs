@@ -318,6 +318,11 @@ internal sealed class TestHost : IScriptHost
 
     public ScriptViewport GetViewport() => new(800, 600, 1, 0, 0);
 
+    /// <summary>The hit test of document.elementFromPoint (#1652): the element at a point, null when unset.</summary>
+    public Func<double, double, Element?>? HitTest { get; set; }
+
+    public Element? ElementFromPoint(double x, double y) => HitTest?.Invoke(x, y);
+
     public void ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative) => Calls.Add($"scroll {x} {y}");
 
     /// <summary>The animation frame callbacks, in the order they were requested (#1475).</summary>

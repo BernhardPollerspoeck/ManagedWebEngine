@@ -192,6 +192,15 @@ internal sealed partial class DomBindings
         }),
         new OperationMember("getElementsByTagName", 1, (self, args) => ByTagName(This<Document>(self), args)),
         new OperationMember("getElementsByClassName", 1, (self, args) => ByClassName(This<Document>(self), args)),
+        // elementFromPoint (CSSOM View 5.1): the topmost element the host's hit test finds at the point of the viewport (CSS px),
+        // null outside it or before the first layout, as Jint's (#1652).
+        new OperationMember("elementFromPoint", 2, (self, args) =>
+        {
+            _ = This<Document>(self);
+            WebIdl.Require(args, 2, "Document", "elementFromPoint");
+            return Wrap(Host.ElementFromPoint(Operations.ToNumber(args[0]), Operations.ToNumber(args[1])));
+        }),
+        new OperationMember("open", 0, (self, args) => Open(This<Document>(self), args)),
         .. ParentNodeMembers("Document"),
     ]);
 
@@ -453,6 +462,34 @@ internal sealed partial class DomBindings
         new AttributeMember("previousElementSibling", self => Wrap(NodeOperations.ElementSibling(This<Node>(self).PreviousSibling, forward: false))),
         new AttributeMember("nextElementSibling", self => Wrap(NodeOperations.ElementSibling(This<Node>(self).NextSibling, forward: true))),
     ];
+
+    /// <summary>
+    /// document.open (HTML 8.4.1, #1652). With three arguments it is the window's open. Otherwise the document open steps as far
+    /// as the engine has them: an XML document throws, the document's children go, the document is in no-quirks mode, and the
+    /// document itself is returned. The engine has no script-created parser (no document.write), so the readiness stays as it
+    /// is and nothing waits for a close.
+    /// </summary>
+    private object Open(Document document, object[] args)
+    {
+        if (args.Length >= 3)
+        {
+            if (document != Document)
+            {
+                throw new DomException("InvalidAccessError", "Failed to execute 'open' on 'Document': The document has no browsing context.");
+            }
+
+            return Operations.Call(Operations.Get(Realm.GlobalObject, "open"), Realm.GlobalObject, [args[0], args[1], args[2]], "open");
+        }
+
+        if (document.ContentType != "text/html")
+        {
+            throw new DomException("InvalidStateError", "Failed to execute 'open' on 'Document': Only HTML documents support open().");
+        }
+
+        document.ReplaceAll(null);
+        document.Mode = DocumentMode.NoQuirks;
+        return Wrap(document);
+    }
 
     private object ByTagName(Node root, object[] args)
     {

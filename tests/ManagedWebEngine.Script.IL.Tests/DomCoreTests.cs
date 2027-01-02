@@ -6,14 +6,14 @@ namespace ManagedWebEngine.Script.IL.Tests;
 /// <summary>The DOM core bindings of the own engine (#1474) over a document built in the test: tree, attributes, lists, reflection, dataset.</summary>
 public sealed class DomCoreTests
 {
-    private static string Run(string script, Action<Document>? setUp = null)
+    private static string Run(string script, Action<Document>? setUp = null, TestHost? testHost = null, string contentType = "text/html")
     {
-        var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
+        var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException(), contentType);
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
         html.AppendChild(document.CreateElement("body"));
         setUp?.Invoke(document);
-        var host = new TestHost();
+        var host = testHost ?? new TestHost();
         var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document });
         var result = realm.Evaluate(new ScriptSource(script, "dom.js"));
         Assert.True(result.Error is null, result.Error?.Message);
@@ -142,6 +142,40 @@ public sealed class DomCoreTests
             try { document.createProcessingInstruction('x', 'a?>b'); } catch (e) { console.log(e.name); }
             try { document.createProcessingInstruction('a b', 'a'); } catch (e) { console.log(e.name); }
             """));
+
+    [Fact]
+    public void ElementFromPoint_answers_with_the_element_the_host_s_hit_test_finds()
+    {
+        // As Jint's (CSSOM View 5.1, #1652): the host's hit test at the point of the viewport, null where it finds none.
+        Document? page = null;
+        var host = new TestHost { HitTest = (x, y) => x == 10 && y == 20 ? page?.Body : null };
+        Assert.Equal("BODY|null|TypeError", Run("""
+            console.log(document.elementFromPoint(10, '20').tagName);
+            console.log(document.elementFromPoint(500, 500));
+            try { document.elementFromPoint(1); } catch (e) { console.log(e.name); }
+            """, setUp: document => page = document, testHost: host));
+    }
+
+    [Fact]
+    public void Open_empties_the_document_and_returns_it_or_opens_a_window_with_three_arguments() =>
+        // HTML 8.4.1 (#1652): the children go and the document is in no-quirks mode; with three arguments it is window.open.
+        Assert.Equal("null|true|0|CSS1Compat|true|1", Run("""
+            console.log(document.open('https://example.test/popup.html', 'popup', ''));
+            console.log(document.body !== null);
+            const opened = document.open();
+            console.log(document.childNodes.length);
+            console.log(document.compatMode);
+            console.log(opened === document);
+            document.append(document.createElement('html'));
+            console.log(document.open('text/html', 'replace').childNodes.length === 0 ? 1 : 0);
+            """, setUp: document => document.Mode = DocumentMode.Quirks));
+
+    [Fact]
+    public void Open_throws_on_an_xml_document() =>
+        Assert.Equal("InvalidStateError|1", Run("""
+            try { document.open(); } catch (e) { console.log(e.name); }
+            console.log(document.childNodes.length);
+            """, contentType: "application/xhtml+xml"));
 
     [Fact]
     public void The_global_says_whether_the_realm_is_cross_origin_isolated() =>
