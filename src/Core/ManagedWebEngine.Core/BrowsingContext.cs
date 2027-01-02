@@ -478,11 +478,18 @@ internal sealed partial class BrowsingContext : IDisposable
     /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off (a
     /// sandbox without allow-scripts, or a document parsed with scripting disabled).
     /// </summary>
-    internal ScriptRunner? EnsureScripts()
+    internal ScriptRunner? EnsureScripts(bool fromScript = false)
     {
         if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled
             && Document?.ScriptingEnabled != false)
         {
+            if (fromScript)
+            {
+                // A running script that reaches this document's realm (#1648): the creation is a part of that script's time.
+                create();
+                return _scripts;
+            }
+
             // The realm's creation is script work of the task (#1648): the engine builds the document's global and bindings.
             // The scripts it runs (the engine's own set-up jobs, the init scripts) count themselves already.
             var start = Stopwatch.GetTimestamp();
@@ -1625,10 +1632,13 @@ internal sealed partial class BrowsingContext : IDisposable
 
         // The computed styles name the background images; the first rendering update runs while the images load.
         var styleStart = Stopwatch.GetTimestamp();
+        var counted = _page.Performance.CountedWorkTicks;
         UpdateStyleSheets(document);
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
         _page.Performance.AddStyleUpdate(_styleEngine.LastUpdate);
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
+        // The style sheets parsed in it are style time (#1648).
+        _page.Performance.AddNested(_page.Performance.CountedWorkTicks - counted);
         _page.Autofocus(this, document);
         _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
@@ -2979,10 +2989,10 @@ internal sealed partial class BrowsingContext : IDisposable
 
     private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode, int firstLine = 1)
     {
-        // Parsing a style sheet counts as parse of the task (#1648).
+        // Parsing a style sheet counts as parse of the task (#1648); in a style update (UpdateStyleSheets) it is a part of that.
         var start = Stopwatch.GetTimestamp();
         var sheet = _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode, FirstLine = firstLine });
-        _page.Performance.AddParse(Stopwatch.GetElapsedTime(start));
+        _page.Performance.AddSheetParse(Stopwatch.GetTimestamp() - start);
         return sheet;
     }
 

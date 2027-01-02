@@ -94,7 +94,10 @@ public readonly record struct LongTask(long Id, long StartMs, float DurationMs, 
     /// <summary>The reasons of the task's full style recalculations, all of them together; None without one.</summary>
     public StyleRecalcReasons FullStyleRecalcReasons { get; init; }
 
-    /// <summary>Parsing the task's documents (HTML) and style sheets, in milliseconds (#1648).</summary>
+    /// <summary>
+    /// Parsing the task's documents (HTML) and style sheets, in milliseconds (#1648); a sheet parsed in a style update is a part
+    /// of <see cref="StyleMs"/> too.
+    /// </summary>
     public float ParseMs { get; init; }
 
     /// <summary>The paint phase (display lists) of the task's frames, in milliseconds (#1648).</summary>
@@ -108,22 +111,25 @@ public readonly record struct LongTask(long Id, long StartMs, float DurationMs, 
 
     /// <summary>
     /// Text shaping and fonts (matching, fallback, loading web fonts), in milliseconds (#1648), wherever they ran: in layout
-    /// and the box tree (then a part of <see cref="LayoutMs"/>), in paint or on their own.
+    /// and the box tree (then a part of <see cref="LayoutMs"/>), in paint or on their own. A canvas's text is script time.
     /// </summary>
     public float TextMs { get; init; }
 
-    /// <summary>Decoding images and rasterising SVG images on the engine thread, in milliseconds (#1648), in paint and raster or on their own.</summary>
+    /// <summary>
+    /// Decoding images and rasterising SVG images on the engine thread, in milliseconds (#1648), in paint and raster or on their
+    /// own; an image a canvas draws is script time.
+    /// </summary>
     public float ImageDecodeMs { get; init; }
 
     /// <summary>
-    /// How long the engine thread waited in the task (#1648): for a module script, a worker's script or a synchronous
-    /// request a script asked for (then a part of <see cref="ScriptMs"/>), in milliseconds.
+    /// How long the engine thread waited in the task for a module script a script imports (#1648), a part of
+    /// <see cref="ScriptMs"/>, in milliseconds.
     /// </summary>
     public float WaitMs { get; init; }
 
     /// <summary>
-    /// What no counter holds (#1648): the task's duration without script, style, layout, parse, paint, raster and the text and
-    /// image work outside them, in milliseconds; at least 0.
+    /// What no counter holds (#1648): the task's duration without script, style, layout, parse, paint, raster and the text,
+    /// image and style sheet work outside them, in milliseconds; at least 0.
     /// </summary>
     public float OtherMs { get; init; }
 }

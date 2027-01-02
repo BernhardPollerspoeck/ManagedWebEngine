@@ -56,6 +56,59 @@ public sealed class PerformanceMetricsTests
         Assert.True(after.Counters.TaskMs >= after.Counters.ScriptMs);
     }
 
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_real_page_s_long_tasks_split_the_module_wait_the_style_sheet_the_box_tree_the_text_and_the_raster(string engine)
+    {
+        // #1648: the counters where the engine runs them. The module script waits for the module it imports; the click asks for
+        // an animation frame whose callback inserts a style sheet and new text, so the same rendering update parses the sheet in
+        // its style update, shapes the text in its layout, paints and rasters. Both tasks spin 120 ms in script to be long.
+        await using var server = LocalHttpServer.Respond(request => request.Target switch
+        {
+            "/dep.js" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "export function busy(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }",
+                ("Content-Type", "text/javascript")),
+            "/main.js" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "import { busy } from '/dep.js'; busy(120); document.getElementById('box').addEventListener('click', () => "
+                + "requestAnimationFrame(() => { const style = document.createElement('style'); "
+                + "style.textContent = '#box { color: red; font-size: 20px }'; document.head.append(style); "
+                + "document.getElementById('box').textContent = 'clicked, new text'; busy(120); }));",
+                ("Content-Type", "text/javascript")),
+            _ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!DOCTYPE html><body style=margin:0><div id=box style=width:100px;height:100px>box</div><script type=module src=/main.js></script>",
+                ("Content-Type", "text/html")),
+        });
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/page"),
+            engine == "il" ? new ILScriptEngine() : new JintScriptEngine());
+        var before = await MetricsAsync(session, 1);
+
+        // The module script's task: the wait for the import is a part of its script time, as the realm's creation.
+        var load = Assert.Single(before.LongTasks, t => t.WaitMs > 0);
+        Assert.InRange(load.ScriptMs, 115, load.DurationMs);
+        Assert.InRange(load.WaitMs, 0, load.ScriptMs);
+
+        // The animation frame's task ends with the frame it draws: the frames until the metrics hold it.
+        await session.ClickAsync(20, 20, 1000);
+        var after = before;
+        for (var request = 2; request < 20 && !after.LongTasks.Any(t => t.Id > load.Id && t.ScriptMs >= 115); request++)
+        {
+            await session.ReadUntilAsync<FrameReady>();
+            after = await MetricsAsync(session, request);
+        }
+
+        var click = Assert.Single(after.LongTasks, t => t.Id > load.Id && t.ScriptMs >= 115);
+        Assert.InRange(click.ScriptMs, 115, click.DurationMs);
+        Assert.True(click.ParseMs > 0, "the inserted style sheet");
+        Assert.True(click.StyleMs > 0 && click.LayoutMs > 0);
+        Assert.InRange(click.BoxTreeMs, float.Epsilon, click.LayoutMs);
+        Assert.True(click.TextMs > 0, "the new text");
+        Assert.True(click.RasterMs > 0);
+        // The sheet is parsed in the style update and the text shaped in the layout: the phases and the rest make up the
+        // whole task, nothing is taken off twice.
+        Assert.Equal(click.DurationMs, click.ScriptMs + click.StyleMs + click.LayoutMs + click.PaintMs + click.RasterMs + click.OtherMs, 0.05f);
+    }
+
     [Fact]
     public async Task A_running_animation_frame_loop_gives_about_the_engine_frame_rate()
     {
@@ -211,26 +264,31 @@ public sealed class PerformanceMetricsTests
         var performance = new PagePerformance();
         var ticksPerMs = Stopwatch.Frequency / 1000;
         performance.AddParse(TimeSpan.FromMilliseconds(10));
-        // Text and images on their own (a web font, an image), then 8 ms of text inside the layout, whose box tree took 12 ms.
+        // Text and images on their own (a web font, an image) and a style sheet parsed on its own (3 ms), then 8 ms of text
+        // inside the layout, whose box tree took 12 ms, and a style sheet of 2 ms inside the style update of 5 ms.
         performance.AddText(20 * ticksPerMs);
         performance.AddImageDecode(15 * ticksPerMs);
-        var before = performance.TextAndImageTicks;
+        performance.AddSheetParse(3 * ticksPerMs);
+        var before = performance.CountedWorkTicks;
+        performance.AddSheetParse(2 * ticksPerMs);
         performance.AddText(8 * ticksPerMs);
-        performance.AddLayout(TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(30), laidOut: true, TimeSpan.FromMilliseconds(12),
-            performance.TextAndImageTicks - before);
+        performance.AddLayout(TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(30), laidOut: true, TimeSpan.FromMilliseconds(12));
+        performance.AddNested(performance.CountedWorkTicks - before);
         // 4 ms of SVG raster inside the frame's paint.
-        before = performance.TextAndImageTicks;
+        before = performance.CountedWorkTicks;
         performance.AddImageDecode(4 * ticksPerMs);
-        performance.AddFrame(TimeSpan.FromMilliseconds(6), TimeSpan.FromMilliseconds(9), composited: false, performance.TextAndImageTicks - before);
+        performance.AddFrame(TimeSpan.FromMilliseconds(6), TimeSpan.FromMilliseconds(9), composited: false);
+        performance.AddNested(performance.CountedWorkTicks - before);
         performance.AddScript(25 * ticksPerMs, null);
         performance.AddWait(7 * ticksPerMs);
         performance.EndTask(1000 * ticksPerMs, 1150 * ticksPerMs, 0, touchedInCallback: true);
 
         var task = Assert.Single(performance.LongTasks());
         Assert.Equal(150, task.DurationMs, 0.01f);
-        Assert.Equal((10f, 6f, 9f, 12f, 28f, 19f, 7f), (task.ParseMs, task.PaintMs, task.RasterMs, task.BoxTreeMs, task.TextMs, task.ImageDecodeMs, task.WaitMs));
-        // 150 - script 25 - style 5 - layout 30 - parse 10 - paint 6 - raster 9 - text 20 and images 15 outside layout and paint.
-        Assert.Equal(30, task.OtherMs, 0.01f);
+        Assert.Equal((15f, 6f, 9f, 12f, 28f, 19f, 7f), (task.ParseMs, task.PaintMs, task.RasterMs, task.BoxTreeMs, task.TextMs, task.ImageDecodeMs, task.WaitMs));
+        // 150 - script 25 - style 5 - layout 30 - HTML parse 10 - paint 6 - raster 9 - text 20, images 15 and the sheet of 3 ms
+        // outside the phases; the sheet, text and raster inside them are not taken off again.
+        Assert.Equal(27, task.OtherMs, 0.01f);
         Assert.Equal(LongTaskKind.Other, task.Kind);
 
         // The next task starts with nothing of this one.

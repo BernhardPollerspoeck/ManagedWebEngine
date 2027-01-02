@@ -82,11 +82,13 @@ internal sealed class PagePerformance
     private long _taskParseTicks;
     private string? _taskScriptUrl;
 
-    // The rest of the current task split further (#1648): the box tree (a part of layout), text shaping and fonts, image
-    // decoding, the engine thread's waits, and the text and image work that ran inside a layout or a frame (counted there).
+    // The rest of the current task split further (#1648): the box tree (a part of layout), the work counted wherever it runs
+    // (text shaping and fonts, image decoding, style sheet parsing), the engine thread's waits, and the part of that work that
+    // ran inside a phase that counts its own time (a layout, a style update, a frame), so it is not taken off the rest twice.
     private long _taskBoxTreeTicks;
     private long _taskTextTicks;
     private long _taskImageTicks;
+    private long _taskSheetParseTicks;
     private long _taskWaitTicks;
     private long _taskNestedTicks;
 
@@ -154,30 +156,42 @@ internal sealed class PagePerformance
     }
 
     /// <summary>
-    /// Text shaping or font work (#1648): matching, fallback, loading a web font, shaping a run. Engine thread; inside a layout
-    /// or a frame it is a part of their time, which <see cref="TextAndImageTicks"/> lets the caller tell.
+    /// Text shaping or font work (#1648): matching, fallback, loading a web font, shaping a run. Engine thread; inside a phase
+    /// that counts its own time it is a part of it (<see cref="AddNested"/>).
     /// </summary>
     public void AddText(long ticks) => _taskTextTicks += ticks;
 
-    /// <summary>Decoding an image or rasterising an SVG image on the engine thread (#1648).</summary>
+    /// <summary>Decoding an image or rasterising an SVG image on the engine thread (#1648); in a phase as <see cref="AddText"/>.</summary>
     public void AddImageDecode(long ticks) => _taskImageTicks += ticks;
 
-    /// <summary>The engine thread waited in the task (#1648): for a module script, a worker's script, a synchronous request.</summary>
+    /// <summary>Parsing a style sheet (#1648), page work of the task; in a style update as <see cref="AddText"/>.</summary>
+    public void AddSheetParse(long ticks)
+    {
+        _touched = true;
+        _taskSheetParseTicks += ticks;
+    }
+
+    /// <summary>The engine thread waited in the task for a module script (#1648), inside the script that imports it.</summary>
     public void AddWait(long ticks) => _taskWaitTicks += ticks;
 
     /// <summary>
-    /// The text and image work of the current task so far (#1648): a layout or a frame notes it before and after, and passes
-    /// the difference as their nested part.
+    /// The work of the current task so far that counts wherever it runs (#1648): text and fonts, image decoding, style sheet
+    /// parsing. A phase that counts its own time notes it before and after and passes the difference to <see cref="AddNested"/>.
     /// </summary>
-    public long TextAndImageTicks => _taskTextTicks + _taskImageTicks;
+    public long CountedWorkTicks => _taskTextTicks + _taskImageTicks + _taskSheetParseTicks;
+
+    /// <summary>
+    /// Counted work (<see cref="CountedWorkTicks"/>) that ran inside a phase with a time of its own (a layout, a style update, a
+    /// frame, getComputedStyle's style update): it stays in its class, but the rest does not lose it twice (#1648).
+    /// </summary>
+    public void AddNested(long ticks) => _taskNestedTicks += ticks;
 
     /// <summary>
     /// A document's style and layout pass; <paramref name="laidOut"/> false when its layout was reused. <paramref name="boxTree"/>
-    /// is the layout's box tree part, <paramref name="nestedTicks"/> the text and image work in the pass (#1648).
+    /// is the layout's box tree part (#1648).
     /// </summary>
-    public void AddLayout(TimeSpan style, TimeSpan layout, bool laidOut, TimeSpan boxTree = default, long nestedTicks = 0)
+    public void AddLayout(TimeSpan style, TimeSpan layout, bool laidOut, TimeSpan boxTree = default)
     {
-        _taskNestedTicks += nestedTicks;
         if (!laidOut)
         {
             return;
@@ -197,13 +211,9 @@ internal sealed class PagePerformance
         _taskBoxTreeTicks += ToTicks(boxTree);
     }
 
-    /// <summary>
-    /// A frame went to the host: its paint and raster durations, whether it was composited without the paint phase, and the
-    /// text and image work in them (#1648).
-    /// </summary>
-    public void AddFrame(TimeSpan paint, TimeSpan raster, bool composited, long nestedTicks = 0)
+    /// <summary>A frame went to the host: its paint and raster durations, and whether it was composited without the paint phase.</summary>
+    public void AddFrame(TimeSpan paint, TimeSpan raster, bool composited)
     {
-        _taskNestedTicks += nestedTicks;
         var paintTicks = ToTicks(paint);
         var rasterTicks = ToTicks(raster);
         _touched = true;
@@ -238,7 +248,7 @@ internal sealed class PagePerformance
 
         _touched = false;
         _taskScriptTicks = _taskStyleTicks = _taskLayoutTicks = _taskPaintTicks = _taskRasterTicks = _taskParseTicks = 0;
-        _taskBoxTreeTicks = _taskTextTicks = _taskImageTicks = _taskWaitTicks = _taskNestedTicks = 0;
+        _taskBoxTreeTicks = _taskTextTicks = _taskImageTicks = _taskSheetParseTicks = _taskWaitTicks = _taskNestedTicks = 0;
         _taskRestyled = 0;
         _taskFullRecalcs = 0;
         _taskFullRecalcReasons = StyleRecalcReasons.None;
@@ -280,10 +290,10 @@ internal sealed class PagePerformance
     {
         var styleLayoutTicks = _taskStyleTicks + _taskLayoutTicks;
         var paintTicks = _taskPaintTicks + _taskRasterTicks;
-        // The text and image work outside a layout and a frame has a class of its own (#1648); what no counter holds is the rest.
-        var ownTextAndImage = Math.Max(0, TextAndImageTicks - _taskNestedTicks);
+        // The counted work outside the phases has a class of its own (#1648); what no counter holds is the rest.
+        var ownCountedWork = Math.Max(0, CountedWorkTicks - _taskNestedTicks);
         var other = duration - _taskScriptTicks - styleLayoutTicks - paintTicks - _taskParseTicks;
-        var rest = Math.Max(0, other - ownTextAndImage);
+        var rest = Math.Max(0, other - ownCountedWork);
         var (kind, most) = (LongTaskKind.Script, _taskScriptTicks);
         if (styleLayoutTicks > most)
         {
@@ -318,7 +328,7 @@ internal sealed class PagePerformance
             RestyledElements = _taskRestyled,
             FullStyleRecalcs = _taskFullRecalcs,
             FullStyleRecalcReasons = _taskFullRecalcReasons,
-            ParseMs = Ms(_taskParseTicks),
+            ParseMs = Ms(_taskParseTicks + _taskSheetParseTicks),
             PaintMs = Ms(_taskPaintTicks),
             RasterMs = Ms(_taskRasterTicks),
             BoxTreeMs = Ms(_taskBoxTreeTicks),

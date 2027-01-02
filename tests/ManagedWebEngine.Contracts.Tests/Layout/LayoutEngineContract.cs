@@ -29,6 +29,24 @@ public abstract class LayoutEngineContract
     }
 
     [Fact]
+    public void A_layout_reports_the_time_of_its_box_tree_within_its_own()
+    {
+        // #1648: the box tree's part of a layout, for the long tasks' split.
+        var (document, body) = CreateDocument();
+        for (var i = 0; i < 20; i++)
+        {
+            Append(body, "div", BlockStyle with { Height = new LengthPercentageAuto(10, LengthKind.Length) });
+        }
+
+        var engine = CreateEngine(Services());
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var whole = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+
+        Assert.InRange(engine.LastBoxTreeTime, TimeSpan.FromTicks(1), whole);
+    }
+
+    [Fact]
     public void Document_size_grows_with_content_beyond_the_viewport()
     {
         var (document, body) = CreateDocument();

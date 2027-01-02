@@ -241,7 +241,7 @@ internal sealed partial class ScriptRunner
         // The frame's realm while its document is of the runner's origin (#1325), asked on every access; created now for a
         // document without scripts of its own, as a tool's evaluation does.
         public IScriptRealm? SameOriginRealm =>
-            !Closed && target.Document is { } document && runner.SameOrigin(target, document) ? target.EnsureScripts()?.Realm : null;
+            !Closed && target.Document is { } document && runner.SameOrigin(target, document) ? target.EnsureScripts(fromScript: true)?.Realm : null;
 
         public void Close()
         {
@@ -288,7 +288,7 @@ internal sealed partial class ScriptRunner
 
         // The top-level document's realm, for a frame of the same page and origin (#1325); created now if it has none yet.
         public IScriptRealm? SameOriginRealm =>
-            SamePage && handle.Page!.Top is { Document: { } document } top && runner.SameOrigin(top, document) ? top.EnsureScripts()?.Realm : null;
+            SamePage && handle.Page!.Top is { Document: { } document } top && runner.SameOrigin(top, document) ? top.EnsureScripts(fromScript: true)?.Realm : null;
 
         public void Close() => handle.Close();
 

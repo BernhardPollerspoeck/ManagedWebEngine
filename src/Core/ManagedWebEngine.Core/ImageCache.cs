@@ -70,6 +70,9 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     // The encoded data of the images loaded by URL, to decode them again once their pixels were dropped (#1466).
     private readonly Dictionary<ImageId, EncodedImage> _encoded = [];
 
+    // A script's canvas asks for an image's pixels (#1648): its decoding counts as the script's.
+    private bool _forScript;
+
     // The pixels under the limit, most recently drawn first: decoded images with their encoded data, and vector rasters.
     private readonly LinkedList<ImageId> _recent = new();
     private readonly Dictionary<ImageId, LinkedListNode<ImageId>> _recentNodes = [];
@@ -314,12 +317,21 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
             return null;
         }
 
-        if (_vectors.ContainsKey(image))
+        // A canvas draws the image in a script: its decoding is script time, not counted as image decoding (#1648).
+        _forScript = true;
+        try
         {
-            return Raster(image, new Rect(0, 0, naturalSize.Width, naturalSize.Height), 1) is { } raster ? Decoded(raster) : null;
-        }
+            if (_vectors.ContainsKey(image))
+            {
+                return Raster(image, new Rect(0, 0, naturalSize.Width, naturalSize.Height), 1) is { } raster ? Decoded(raster) : null;
+            }
 
-        return Decoded(image);
+            return Decoded(image);
+        }
+        finally
+        {
+            _forScript = false;
+        }
     }
 
     public float? GetNaturalRatio(ImageId image) =>
@@ -510,10 +522,10 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         return decoded;
     }
 
-    // A decode or an SVG raster of the engine thread, counted for the page's task split (#1648).
+    // A decode or an SVG raster of the engine thread, counted for the page's task split (#1648); not for a script's canvas.
     private T Timed<T>(Func<T> work)
     {
-        if (performance is null)
+        if (performance is null || _forScript)
         {
             return work();
         }

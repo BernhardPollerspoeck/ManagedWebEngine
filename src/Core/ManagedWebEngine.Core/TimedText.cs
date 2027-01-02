@@ -76,9 +76,11 @@ internal sealed class TimedPageFonts(IPageFontSystem fonts, PagePerformance perf
 
 /// <summary>
 /// The page's text shaper, counting the time of shaping a run into the page's task split (#1648), the font work of the page's
-/// <paramref name="fonts"/> in it included.
+/// <paramref name="fonts"/> in it included. With <paramref name="count"/> false it counts nothing, neither its own nor its
+/// font work: the canvases' shaper, whose text is drawn in scripts and so is script time.
 /// </summary>
-internal sealed class TimedTextShaper(ITextShaper shaper, TimedPageFonts fonts, PagePerformance performance) : ITextShaper, IDisposable
+internal sealed class TimedTextShaper(ITextShaper shaper, TimedPageFonts fonts, PagePerformance performance, bool count = true)
+    : ITextShaper, IDisposable
 {
     public ShapedText Shape(ReadOnlySpan<char> text, in ShapeOptions options)
     {
@@ -94,7 +96,10 @@ internal sealed class TimedTextShaper(ITextShaper shaper, TimedPageFonts fonts, 
             if (outer)
             {
                 fonts.Shaping = false;
-                performance.AddText(Stopwatch.GetTimestamp() - start);
+                if (count)
+                {
+                    performance.AddText(Stopwatch.GetTimestamp() - start);
+                }
             }
         }
     }

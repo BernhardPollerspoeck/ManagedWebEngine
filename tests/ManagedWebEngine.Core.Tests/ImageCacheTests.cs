@@ -42,7 +42,9 @@ public sealed class ImageCacheTests
     [Fact]
     public void Vector_images_are_rasterised_at_the_drawn_size_times_the_device_scale()
     {
-        var cache = new ImageCache(null!);
+        // The rasters count as image decoding of the page's task (#1648).
+        var performance = new PagePerformance();
+        var cache = new ImageCache(null!, performance: performance);
         var vector = new FakeVector(new NaturalDimensions(null, null, 2));
         cache.Add(Fakes.Url("https://example.test/logo.svg"), vector);
         cache.TryGetImage(Fakes.Url("https://example.test/logo.svg"), out _, out var id);
@@ -56,6 +58,7 @@ public sealed class ImageCacheTests
 
         var once = cache.RasterizeVectorImages(list, 1);
         var twice = cache.RasterizeVectorImages(list, 2);
+        var rastered = performance.CountedWorkTicks;
         var again = cache.RasterizeVectorImages(list, 2);
 
         Assert.Equal([(100, 50), (16, 8), (200, 100), (32, 16)], vector.Requests);
@@ -68,6 +71,9 @@ public sealed class ImageCacheTests
         Assert.Equal(twice.Items, again.Items);
         Assert.NotEqual(((DrawImage)once.Items[1]).Image, drawn.Image);
         Assert.Throws<KeyNotFoundException>(() => cache.GetImage(id));
+        Assert.True(rastered > 0);
+        // The kept rasters are not rasterised again, so they add nothing.
+        Assert.Equal(rastered, performance.CountedWorkTicks);
     }
 
     [Fact]

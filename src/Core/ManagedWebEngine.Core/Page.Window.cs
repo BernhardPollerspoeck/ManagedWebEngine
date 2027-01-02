@@ -55,7 +55,10 @@ internal sealed partial class Page
             return;
         }
 
+        var counted = Performance.CountedWorkTicks;
         _styleTime += context.Pipeline.UpdateStyle(document, viewport, DeviceScale, context.Animations);
+        // A script's getComputedStyle: the style sheets parsed in its style update are a part of the script's time (#1648).
+        Performance.AddNested(Performance.CountedWorkTicks - counted);
         _needsFrame = true;
         if (context.Pipeline.HasQueryContainers(document))
         {
