@@ -76,7 +76,7 @@ public readonly record struct FramePhaseTimings(float StyleMs, float LayoutMs, f
 /// </summary>
 public readonly record struct LongTask(long Id, long StartMs, float DurationMs, LongTaskKind Kind, string Source)
 {
-    /// <summary>The page's scripts, callbacks and microtasks in the task, in milliseconds.</summary>
+    /// <summary>The page's scripts, callbacks and microtasks in the task, and creating a document's realm (#1648), in milliseconds.</summary>
     public float ScriptMs { get; init; }
 
     /// <summary>The style updates in the task (forced ones included), in milliseconds.</summary>
@@ -94,7 +94,7 @@ public readonly record struct LongTask(long Id, long StartMs, float DurationMs, 
     /// <summary>The reasons of the task's full style recalculations, all of them together; None without one.</summary>
     public StyleRecalcReasons FullStyleRecalcReasons { get; init; }
 
-    /// <summary>HTML parsing for the task's documents, in milliseconds (#1648).</summary>
+    /// <summary>Parsing the task's documents (HTML) and style sheets, in milliseconds (#1648).</summary>
     public float ParseMs { get; init; }
 
     /// <summary>The paint phase (display lists) of the task's frames, in milliseconds (#1648).</summary>

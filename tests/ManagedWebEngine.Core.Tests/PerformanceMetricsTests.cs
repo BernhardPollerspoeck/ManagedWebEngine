@@ -206,6 +206,42 @@ public sealed class PerformanceMetricsTests
     }
 
     [Fact]
+    public void A_long_task_splits_its_rest_into_box_tree_text_images_parse_paint_raster_and_waits()
+    {
+        var performance = new PagePerformance();
+        var ticksPerMs = Stopwatch.Frequency / 1000;
+        performance.AddParse(TimeSpan.FromMilliseconds(10));
+        // Text and images on their own (a web font, an image), then 8 ms of text inside the layout, whose box tree took 12 ms.
+        performance.AddText(20 * ticksPerMs);
+        performance.AddImageDecode(15 * ticksPerMs);
+        var before = performance.TextAndImageTicks;
+        performance.AddText(8 * ticksPerMs);
+        performance.AddLayout(TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(30), laidOut: true, TimeSpan.FromMilliseconds(12),
+            performance.TextAndImageTicks - before);
+        // 4 ms of SVG raster inside the frame's paint.
+        before = performance.TextAndImageTicks;
+        performance.AddImageDecode(4 * ticksPerMs);
+        performance.AddFrame(TimeSpan.FromMilliseconds(6), TimeSpan.FromMilliseconds(9), composited: false, performance.TextAndImageTicks - before);
+        performance.AddScript(25 * ticksPerMs, null);
+        performance.AddWait(7 * ticksPerMs);
+        performance.EndTask(1000 * ticksPerMs, 1150 * ticksPerMs, 0, touchedInCallback: true);
+
+        var task = Assert.Single(performance.LongTasks());
+        Assert.Equal(150, task.DurationMs, 0.01f);
+        Assert.Equal((10f, 6f, 9f, 12f, 28f, 19f, 7f), (task.ParseMs, task.PaintMs, task.RasterMs, task.BoxTreeMs, task.TextMs, task.ImageDecodeMs, task.WaitMs));
+        // 150 - script 25 - style 5 - layout 30 - parse 10 - paint 6 - raster 9 - text 20 and images 15 outside layout and paint.
+        Assert.Equal(30, task.OtherMs, 0.01f);
+        Assert.Equal(LongTaskKind.Other, task.Kind);
+
+        // The next task starts with nothing of this one.
+        performance.AddScript(60 * ticksPerMs, null);
+        performance.EndTask(2000 * ticksPerMs, 2060 * ticksPerMs, 0, touchedInCallback: true);
+        var next = performance.LongTasks()[^1];
+        Assert.Equal((0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+            (next.ParseMs, next.PaintMs, next.RasterMs, next.BoxTreeMs, next.TextMs, next.ImageDecodeMs, next.WaitMs, next.OtherMs));
+    }
+
+    [Fact]
     public void The_dom_s_causes_and_the_contract_s_reasons_of_a_full_style_recalculation_have_the_same_bits()
     {
         // PagePerformance casts one into the other (#1613).

@@ -483,7 +483,10 @@ internal sealed partial class BrowsingContext : IDisposable
         if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled
             && Document?.ScriptingEnabled != false)
         {
+            // The realm's creation is script work of the task (#1648): the engine builds the document's global and bindings.
+            var start = Stopwatch.GetTimestamp();
             create();
+            _page.Performance.AddScript(Stopwatch.GetTimestamp() - start, null);
         }
 
         return _scripts;
@@ -2971,8 +2974,14 @@ internal sealed partial class BrowsingContext : IDisposable
         return result;
     }
 
-    private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode, int firstLine = 1) =>
-        _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode, FirstLine = firstLine });
+    private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode, int firstLine = 1)
+    {
+        // Parsing a style sheet counts as parse of the task (#1648).
+        var start = Stopwatch.GetTimestamp();
+        var sheet = _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode, FirstLine = firstLine });
+        _page.Performance.AddParse(Stopwatch.GetElapsedTime(start));
+        return sheet;
+    }
 
     // The loaded sheets of the document's style and link elements (#1452): a style element's by its text, a link's by its
     // href, each with its imported sheets before its own; the document's sheets are collected from them in tree order.
