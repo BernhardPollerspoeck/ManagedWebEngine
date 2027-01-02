@@ -132,6 +132,9 @@ internal sealed partial class DomBindings
                     Operations.Set(location, "href", value, true);
                 }
             }),
+        // The window of the realm's own document; a frame's document answers from its own realm's bindings, a document without
+        // a browsing context (createHTMLDocument, DOMParser) with null (HTML 7.3.1), as Jint's.
+        new AttributeMember("defaultView", self => This<Document>(self) == Document ? Realm.GlobalObject : null!),
         new AttributeMember("contentType", self => This<Document>(self).ContentType),
         new AttributeMember("characterSet", self => This<Document>(self).CharacterSet),
         new AttributeMember("charset", self => This<Document>(self).CharacterSet),

@@ -190,24 +190,24 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("HTMLElement", "Element", 0, null,
         [
             .. HtmlInterfaces.HtmlElementAttributes.Select(Reflected),
-            new AttributeMember("style", self => Wrap(_styles.GetValue(This<Element>(self), key => new StyleData(key,
-                    new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
-                (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
-            new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
-            // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4) through the engine's focus hooks, as
-            // Jint's (#1571; Blazor focuses the heading after each navigation).
-            new AttributeMember("tabIndex", self => (double)FocusOperations.TabIndex(This<Element>(self)),
-                (self, value) => FocusOperations.SetTabIndex(This<Element>(self), Operations.ToInt32(value))),
-            new OperationMember("focus", 0, (self, _) =>
+            .. HtmlOrSvgMembers(),
+            // contentEditable and isContentEditable (HTML 6.8.1) and draggable (HTML 6.11.6), as Jint's (#1385, #1424).
+            new AttributeMember("contentEditable", self => ContentEditable.Get(This<Element>(self)), (self, value) =>
             {
-                FocusOperations.Focus(This<Element>(self));
-                return Undefined.Value;
+                var text = WebIdl.DomString(value);
+                if (!ContentEditable.TrySet(This<Element>(self), text))
+                {
+                    throw DomError("SyntaxError", "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('" + text
+                        + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.");
+                }
             }),
-            new OperationMember("blur", 0, (self, _) =>
-            {
-                FocusOperations.Blur(This<Element>(self));
-                return Undefined.Value;
-            }),
+            new AttributeMember("isContentEditable", self => ContentEditable.IsContentEditable(This<Element>(self))),
+            new AttributeMember("draggable", self => Draggable.Of(This<Element>(self)),
+                (self, value) => This<Element>(self).SetAttribute(AttributeNames.Draggable, WebIdl.Boolean(value) ? "true" : "false")),
+            // translate (HTML 3.2.6.8): the translation mode, "yes" or "" enabled and "no" disabled, inherited from the parent
+            // element otherwise, enabled at the root; the setter writes "yes" or "no".
+            new AttributeMember("translate", self => TranslateEnabled(This<Element>(self)),
+                (self, value) => This<Element>(self).SetAttribute("translate", WebIdl.Boolean(value) ? "yes" : "no")),
             // click() (HTML 6.4.6) through the shared ClickOperations, as Jint's (#1614).
             new OperationMember("click", 0, (self, _) =>
             {
@@ -227,6 +227,20 @@ internal sealed partial class DomBindings
             }),
         ], HtmlConstructor: true);
         yield return new InterfaceDefinition("HTMLUnknownElement", "HTMLElement", 0, null, []);
+
+        // The SVG element interfaces, as Jint's (#1258, #1448): style, dataset and focus as on HTMLElement, and createSVGRect (a
+        // zero DOMRect, SVGRect being DOMRect's legacy alias).
+        yield return new InterfaceDefinition("SVGElement", "Element", 0, null, [.. HtmlOrSvgMembers()]);
+        yield return new InterfaceDefinition("SVGGraphicsElement", "SVGElement", 0, null, []);
+        yield return new InterfaceDefinition("SVGSVGElement", "SVGGraphicsElement", 0, null,
+        [
+            new OperationMember("createSVGRect", 0, (self, _) =>
+            {
+                This<Element>(self);
+                return Wrap(new RectData(0, 0, 0, 0, readOnly: false));
+            }),
+        ]);
+        yield return new InterfaceDefinition("SVGAElement", "SVGGraphicsElement", 0, null, []);
         foreach (var definition in HtmlInterfaces.All)
         {
             foreach (var localName in definition.LocalNames)
@@ -264,6 +278,61 @@ internal sealed partial class DomBindings
                         element.GetOrCreateFormState(element.GetAttribute("value") ?? string.Empty).Checked = WebIdl.Boolean(value);
                     }));
                 }
+            }
+
+            if (definition.Name == "HTMLFormElement")
+            {
+                // form.elements, length and reset() (HTML 4.10.3), as Jint's: the listed elements whose form owner is the form, in
+                // tree order, without image buttons; reset() fires reset and, unless it is cancelled, resets the controls.
+                members.Add(new AttributeMember("elements", self =>
+                {
+                    var form = This<Element>(self);
+                    return Wrap(new HtmlCollectionData(form.GetRootNode(), childrenOnly: false, element => IsFormControl(form, element)));
+                }));
+                members.Add(new AttributeMember("length", self =>
+                {
+                    var form = This<Element>(self);
+                    return (double)FormValidation.Descendants(form.GetRootNode()).Count(element => IsFormControl(form, element));
+                }));
+                members.Add(new OperationMember("reset", 0, (self, _) =>
+                {
+                    var form = This<Element>(self);
+                    if (_lockedForReset.Add(form))
+                    {
+                        try
+                        {
+                            if (form.DispatchEvent(new Event("reset") { Bubbles = true, Cancelable = true, IsTrusted = true }))
+                            {
+                                Realm.Host.ResetForm(form);
+                            }
+                        }
+                        finally
+                        {
+                            _lockedForReset.Remove(form);
+                        }
+                    }
+
+                    return Undefined.Value;
+                }));
+            }
+
+            if (definition.Name == "HTMLFieldSetElement")
+            {
+                // fieldset.elements (HTML 4.10.15): the listed elements below the fieldset, as Jint's.
+                members.Add(new AttributeMember("elements", self =>
+                    Wrap(new HtmlCollectionData(This<Element>(self), childrenOnly: false, IsListedElement))));
+            }
+
+            if (definition.Name == "HTMLLabelElement")
+            {
+                // label.control, form and htmlFor (HTML 4.10.4), as Jint's.
+                members.Add(new AttributeMember("control", self => Wrap(FormValidation.LabeledControl(This<Element>(self)))));
+                members.Add(new AttributeMember("form", self =>
+                    Wrap(FormValidation.LabeledControl(This<Element>(self)) is { } control && FormValidation.IsListed(control)
+                        ? FormValidation.FormOwner(control)
+                        : null)));
+                members.Add(new AttributeMember("htmlFor", self => This<Element>(self).GetAttribute("for") ?? string.Empty,
+                    (self, value) => This<Element>(self).SetAttribute("for", WebIdl.DomString(value))));
             }
 
             if (definition.Name == "HTMLSelectElement")
@@ -349,6 +418,56 @@ internal sealed partial class DomBindings
             .. ArrayIteration(withForEach: false),
         ]);
         yield return new InterfaceDefinition("DOMStringMap", null, 0, null, []);
+    }
+
+    /// <summary>The members of HTMLOrSVGElement and ElementCSSInlineStyle that HTMLElement and SVGElement share.</summary>
+    private IEnumerable<InterfaceMember> HtmlOrSvgMembers() =>
+    [
+        new AttributeMember("style", self => Wrap(_styles.GetValue(This<Element>(self), key => new StyleData(key,
+                new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
+            (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
+        new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
+        // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4) through the engine's focus hooks, as
+        // Jint's (#1571; Blazor focuses the heading after each navigation).
+        new AttributeMember("tabIndex", self => (double)FocusOperations.TabIndex(This<Element>(self)),
+            (self, value) => FocusOperations.SetTabIndex(This<Element>(self), Operations.ToInt32(value))),
+        new OperationMember("focus", 0, (self, _) =>
+        {
+            FocusOperations.Focus(This<Element>(self));
+            return Undefined.Value;
+        }),
+        new OperationMember("blur", 0, (self, _) =>
+        {
+            FocusOperations.Blur(This<Element>(self));
+            return Undefined.Value;
+        }),
+    ];
+
+    // The forms whose reset() runs now (HTML: locked for reset).
+    private readonly HashSet<Element> _lockedForReset = [];
+
+    /// <summary>A listed element of the form: a form control or a form-associated custom element once it is custom.</summary>
+    private static bool IsListedElement(Element element) =>
+        element.IsHtml && element.LocalName is "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea"
+        || FormValidation.IsFormAssociatedCustomElement(element) && element.CustomElementState == CustomElementState.Custom;
+
+    private static bool IsFormControl(Element form, Element element) => IsListedElement(element) && FormValidation.FormOwner(element) == form
+        && !(element.LocalName == "input" && FormValidation.InputType(element) == "image");
+
+    private static bool TranslateEnabled(Element element)
+    {
+        for (Element? current = element; current is not null; current = current.ParentElement)
+        {
+            switch (current.GetAttribute("translate")?.ToLowerInvariant())
+            {
+                case "yes" or "":
+                    return true;
+                case "no":
+                    return false;
+            }
+        }
+
+        return true;
     }
 
     private AttributeMember Reflected(ReflectedAttribute attribute) => new(attribute.Name,
