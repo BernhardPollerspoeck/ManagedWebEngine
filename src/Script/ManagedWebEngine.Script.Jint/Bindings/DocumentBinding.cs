@@ -125,6 +125,15 @@ internal sealed partial class DomBindings
             _ = This<Document>(t);
             return CreateEvent(Text(args, 0, "createEvent"));
         });
+        // DOM 4.5 (#1654): a copy of the node in this document (TodoMVC-WebComponents of Speedometer imports its templates).
+        Method(document, "importNode", 1, (t, args) =>
+        {
+            var own = This<Document>(t);
+            var clone = own.ImportNode(ToNode(args, 0, "importNode"), args.Length > 1 && TypeConverter.ToBoolean(args[1]));
+            // As cloneNode: the copies are created without the synchronous custom elements flag, a defined one is upgraded afterwards.
+            EnqueueUpgrades(clone);
+            return Wrap(clone);
+        });
         Method(document, "createDocumentFragment", 0, (t, _) => Wrap(This<Document>(t).CreateDocumentFragment()));
         Method(document, "createProcessingInstruction", 2, (t, args) =>
             Wrap(This<Document>(t).CreateProcessingInstruction(Text(args, 0, "createProcessingInstruction"),

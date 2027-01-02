@@ -47,6 +47,55 @@ public sealed class DomBindingTests
     }
 
     [Fact]
+    public void ImportNode_copies_a_node_of_another_document_into_this_one_and_leaves_the_node_where_it_is()
+    {
+        // DOM standard 4.5 (#1654): TodoMVC-WebComponents of Speedometer imports its templates' content with importNode.
+        var log = Run("""
+            const template = document.createElement('template');
+            document.body.append(template);
+            const content = template.content;
+            const one = content.ownerDocument.createElement('li');
+            one.className = 'a';
+            one.append('one');
+            const two = content.ownerDocument.createElement('li');
+            two.append('two');
+            content.append(one, two);
+            const copy = document.importNode(content, true);
+            log(content.ownerDocument !== document, copy !== content && copy.ownerDocument === document, copy.nodeName);
+            log(copy.firstChild.ownerDocument === document && copy.firstChild.className === 'a', [...copy.childNodes].map(n => n.textContent).join(','));
+            log(content.childNodes.length);
+            const shallow = document.importNode(content.firstChild);
+            log(shallow.ownerDocument === document && shallow.getAttribute('class') === 'a', shallow.childNodes.length);
+            try { document.importNode(document, true); } catch (e) { log(e.name); }
+            try { document.importNode(); } catch (e) { log(e.name); }
+            """).Log;
+
+        Assert.Equal(["true true #document-fragment", "true one,two", "2", "true 0", "NotSupportedError", "TypeError"], log);
+    }
+
+    [Fact]
+    public void InitCustomEvent_sets_type_flags_and_detail_of_an_event_createEvent_made_and_changes_nothing_while_it_is_dispatched()
+    {
+        // DOM standard 2.4 (#1654): Svelte's custom events are made with createEvent('CustomEvent') and initCustomEvent.
+        var log = Run("""
+            const e = document.createEvent('CustomEvent');
+            log(e.detail === null, e.type === '');
+            e.initCustomEvent('hello', true, true, { n: 1 });
+            log(e.type, e.bubbles, e.cancelable, e.detail.n);
+            document.body.addEventListener('hello', ev => {
+              ev.initCustomEvent('changed', false, false, 2);
+              log(ev.type, ev.bubbles, ev.detail.n);
+            });
+            log(document.body.dispatchEvent(e));
+            e.initCustomEvent('again');
+            log(e.type, e.bubbles, e.cancelable, e.detail);
+            try { e.initCustomEvent(); } catch (x) { log(x.name); }
+            """).Log;
+
+        Assert.Equal(["true true", "hello true true 1", "hello true 1", "true", "again false false null", "TypeError"], log);
+    }
+
+    [Fact]
     public void Console_assert_logs_an_error_only_for_a_false_condition()
     {
         // Speedometer's runner asserts before it reads its result (#1614).

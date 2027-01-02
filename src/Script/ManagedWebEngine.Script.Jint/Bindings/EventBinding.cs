@@ -203,6 +203,19 @@ internal sealed partial class DomBindings
             Detail = Member(args, "detail") is { } detail && !detail.IsUndefined() ? detail : JsValue.Null,
         }));
         Accessor(custom, "detail", t => ThisEvent<CustomEvent>(t).Detail as JsValue ?? JsValue.Null);
+        // The legacy initCustomEvent (DOM 2.4, #1654; Svelte's custom events use it): nothing changes while the event is dispatched.
+        Method(custom, "initCustomEvent", 1, (t, args) =>
+        {
+            var @event = ThisEvent<CustomEvent>(t);
+            var type = Text(args, 0, "initCustomEvent");
+            if (!@event.Dispatching)
+            {
+                @event.InitEvent(type, args.Length > 1 && TypeConverter.ToBoolean(args[1]), args.Length > 2 && TypeConverter.ToBoolean(args[2]));
+                @event.Detail = args.Length > 3 && !args[3].IsUndefined() ? args[3] : JsValue.Null;
+            }
+
+            return JsValue.Undefined;
+        });
 
         var popState = Interface("PopStateEvent", "Event", (prototype, args) => NewEvent(prototype, new PopStateEvent(Text(args, 0, "PopStateEvent"))
         {
