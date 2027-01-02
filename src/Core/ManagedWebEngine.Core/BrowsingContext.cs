@@ -2840,7 +2840,10 @@ internal sealed partial class BrowsingContext : IDisposable
                 }
 
                 // The rules' lines count in the document: the style element's text starts on the line of its start tag.
+                // The parse counts as the task's parse time (#1649): a large inline sheet makes a long task of kind Parse.
+                var parseStart = Stopwatch.GetTimestamp();
                 var sheet = ParseSheet(text, baseUrl, document.Mode, element.SourceLine);
+                _page.Performance.AddParse(Stopwatch.GetElapsedTime(parseStart));
                 pending.Add((element, text, WithImportsAsync(sheet, document, 0, cancellationToken)));
             }
             else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)

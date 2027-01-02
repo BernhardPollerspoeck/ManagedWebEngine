@@ -43,8 +43,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private bool _navigating;
     private bool _frameTickPending;
 
-    // The top-level document whose first layout got a task of its own (#1649).
+    // The first layout of a new top-level document (#1649): the document whose own task is queued, and the document whose
+    // own task ran, set by that task, so only the rendering update after it lays out.
     private Document? _firstLayoutTaskFor;
+    private Document? _firstLayoutTaskRan;
 
     private IRenderSurface? _surface;
     private long _frameId;
@@ -1265,15 +1267,20 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        // The first layout of a new top-level document runs in a task of its own (#1649): the task that showed it parsed its
-        // sheets and styled it (BrowsingContext.InstallDocument) and ran its scripts; laying a large page out in the same task
-        // made one long task of style and layout (wikipedia: 10.8 s). The engine thread handles what is queued in between
-        // (input, network, timers) and then renders. Only on the engine thread: without its context there is no later task.
-        if (_top.Document is { } shown && shown != _firstLayoutTaskFor && RenderingPipeline.NeedsUpdate(shown)
+        // The first layout of a new top-level document runs in a task of its own (#1649): the task that showed it styled it
+        // (BrowsingContext.InstallDocument) and ran its scripts; laying a large page out in the same task made one long task
+        // of style and layout (wikipedia: 10.8 s). An empty task is queued; the rendering updates after the tasks queued
+        // before it (input, network, timers) skip the layout, the one after it lays out. Only on the engine thread: without
+        // its context there is no later task.
+        if (_top.Document is { } shown && shown != _firstLayoutTaskRan && RenderingPipeline.NeedsUpdate(shown)
             && SynchronizationContext.Current is { } engineThread)
         {
-            _firstLayoutTaskFor = shown;
-            engineThread.Post(static _ => { }, null);
+            if (shown != _firstLayoutTaskFor)
+            {
+                _firstLayoutTaskFor = shown;
+                engineThread.Post(_ => _firstLayoutTaskRan = shown, null);
+            }
+
             return;
         }
 

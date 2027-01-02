@@ -81,6 +81,25 @@ public sealed class PerformanceMetricsTests
     }
 
     [Fact]
+    public async Task The_first_style_of_a_document_is_a_task_of_its_own_not_the_one_that_parsed_its_sheets()
+    {
+        // #1649: the task that parses the document's inline sheets ends before its first style (the Initial recalculation).
+        // The sheet of 10000 rules makes that parse a long task far over 50 ms (about 1.1 s in a Debug build on the agent container); its few elements keep the style short.
+        var sheet = string.Concat(Enumerable.Range(0, 10000).Select(i => $".r{i} > p + span:hover {{ color: rgb({i % 256}, 0, 0); margin: {i % 7}px 2px }}\n"));
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            $"<!DOCTYPE html><style>{sheet}</style><body style=margin:0><div style=width:100px;height:100px>box</div>",
+            ("Content-Type", "text/html")));
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/page"));
+
+        var metrics = await MetricsAsync(session, 1);
+
+        var parse = Assert.Single(metrics.LongTasks, t => t.Kind == LongTaskKind.Parse);
+        Assert.Equal(0, parse.StyleMs);
+        Assert.Equal(StyleRecalcReasons.None, parse.FullStyleRecalcReasons);
+        Assert.Contains(metrics.FullStyleRecalcs, r => r.Reason == StyleRecalcReasons.Initial);
+    }
+
+    [Fact]
     public async Task A_running_animation_frame_loop_gives_about_the_engine_frame_rate()
     {
         await using var session = await Session.OpenAsync("""
