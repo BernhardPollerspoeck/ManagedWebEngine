@@ -172,7 +172,8 @@ internal static class SExpressionReader
             }
             else if (c == ';' && position + 1 < text.Length && text[position + 1] == ';')
             {
-                while (position < text.Length && text[position] != '\n')
+                // A line comment ends at a newline: LF, CR or CR LF.
+                while (position < text.Length && text[position] is not ('\n' or '\r'))
                 {
                     position++;
                 }

@@ -272,26 +272,13 @@ internal sealed partial class FunctionCompiler
     /// <summary>A memory argument of an access of <paramref name="size"/> bytes: checks the alignment, returns the offset.</summary>
     private long MemArg(int size)
     {
-        var alignOffset = _reader.Position;
-        var align = _reader.U32();
-        var offset = _reader.U64();
-        if (align >= 32)
-        {
-            throw WasmReader.Malformed("malformed memop flags", alignOffset);
-        }
-
-        RequireMemory();
-        if (offset > uint.MaxValue)
-        {
-            throw Invalid("offset out of range");
-        }
-
-        if ((1L << (int)align) > size)
+        var (align, offset) = MemArgument();
+        if (1UL << align > (ulong)size)
         {
             throw Invalid("alignment must not be larger than natural");
         }
 
-        return (long)offset;
+        return offset;
     }
 
     private int Lane(int lanes)
