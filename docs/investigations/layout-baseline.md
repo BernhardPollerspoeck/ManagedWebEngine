@@ -700,3 +700,295 @@ after on the ticket branch. The counts do not depend on the machine.
   `:host-context()`, every changed element restyle their subtree; sheet changes restyle everything (their own ticket).
   Details in `docs/architecture/contracts.md` 9.154.
 - The benchmark times were not measured again for this ticket.
+
+## Abschluss (#1624)
+
+The closing measurement of the epic "Performance: Alltagsseiten ohne lange Tasks, Speedometer mit Wert" against the targets the
+CEO set on 2027-01-01, measured in the agent container with 2 cores:
+
+- on the 14 sites of `tests/real-sites.txt` and the sign-in pages of `tests/bot-checks.txt` no task over 1 s, and every page
+  loads in under 10 s;
+- Speedometer 3.1 on Script.IL gives a value for at least 10 of the 20 workloads.
+
+Measured on 2027-01-02 on `main` at `cc2962e30` (all of #1613 to #1623 merged; #1498 is not merged yet, so Script.IL runs with
+`--engine il`), Linux, .NET 11, Release. The sign-in pages are the three sign-in lines of `tests/bot-checks.txt`
+(`google-signin`, `microsoft-signin`, `github-signin`), each with the own identity and with the Firefox mask, as in
+`docs/investigations/bot-checks.md`; the bot checks themselves are another epic. Three rounds, one after the other, each
+round the real sites and the sign-in pages on Script.IL, then on Jint; then Speedometer per engine:
+
+```
+grep -E '^(google|microsoft|github)-signin' tests/bot-checks.txt > artifacts/signin.txt
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/rs-il-1 --layout-metrics --engine il
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/signin.txt artifacts/si-il-1 --firefox-mask --settle-seconds 8 --layout-metrics --engine il
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/rs-jint-1 --layout-metrics --engine jint
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/signin.txt artifacts/si-jint-1 --firefox-mask --settle-seconds 8 --layout-metrics --engine jint
+# the same with -2 and -3
+dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer artifacts/sp-il --total-minutes 14 --workload-seconds 60 --steps --engine il
+dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer artifacts/sp-jint --total-minutes 14 --workload-seconds 60 --steps --engine jint
+dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- --compare-engines artifacts/sp-jint artifacts/sp-il artifacts/sp-engines.md
+```
+
+The host was shared (load average 3 to 6 on the 2 cores from other containers during the runs). The builds of the two fixes
+below ran beside Jint's first round and Script.IL's second round of the real sites (and Jint's first round of the sign-in
+pages): those three runs were up to twice as slow and were repeated after the queue with nothing of ours beside them; the
+tables hold the repeats. The real-site and sign-in runs ran on the build before the two fixes (they touch only
+`document.importNode` and `performance.measure`).
+
+How to read the tables: status per run (L loaded, T no load event within the 30 s); load s from the navigation to the load
+event; the longest task of the page's lifetime with its split (#1613) in the run with the median longest task, "other" being
+the part none of the counters claims (the task minus script, style and layout; parse and paint are in it too, the split has
+no column for them); tasks over 1 s counted among the page's five longest tasks (the runner keeps five; "≥5" when all five are
+over 1 s); target: loaded in under 10 s with no task over 1 s, per run: "yes" in all three runs, "no" in none,
+"varies" when the runs disagree.
+
+### Result
+
+- **Real sites and sign-in pages: target missed**, on both engines. Every page but Reddit has at least one task over 1 s in
+  every run, with Script.IL and with Jint; the document's first task alone takes 1.6 to 11 s. Reddit meets the target with
+  Script.IL in all three runs (with Jint in none: its first task is 1.3 to 1.7 s), but the engine gets Reddit's block page
+  (HTTP 403, a bot check), not the subreddit, so it does not count as reached. Under 10 s
+  load with Script.IL (median): 10 of the 14 real sites (not wikipedia, github, heise, orf), Google's and Microsoft's sign-in
+  pages with the own identity and Microsoft's with the Firefox mask; GitHub's sign-in page (10.6 to 10.9 s) and Google's with
+  the mask (10.0 to 10.2 s) are just over.
+- **Speedometer: target reached.** Script.IL gives a value for 14 of 20 workloads in the full run, and for 16 of 20 with the
+  `document.importNode` fix of this ticket (the two workloads it unblocks run once more with the fix; score 0.36 in the full
+  run, 0.38 over the 16). Jint, for comparison: 11 of 20 (score 0.24); Chromium 8.7 to 9.8.
+- The spread between the clean runs is moderate (wikipedia's longest task 9.8 to 11.1 s, heise's load 12.8 to 17.0 s with
+  Script.IL; the disturbed runs, repeated, were up to twice as slow), and no target is reached in one run and missed in
+  another: each page misses it in every run. Script.IL against Jint: Script.IL's first tasks are 0.3 to 0.8 s shorter on the
+  small sites, but Jint loads the heavy sites faster (median wikipedia 15.9 against 17.0 s, github 24.6 against 28.8 s, heise
+  9.5 against 14.2 s, orf 10.7 against 16.7 s), where Script.IL spends longer in single scripts (github's longest task 10.9 s,
+  9.5 s of it script).
+
+### Real sites and sign-in pages, three runs per engine
+
+#### Real sites, Script.IL
+
+| Site | Engine | Status | Load s: median (min–max) | Longest task ms: median (min–max) | Split of the median run: script / style / layout / other ms | Tasks over 1 s | Target |
+|---|---|---|---:|---:|---|---:|---|
+| wikipedia | Script.IL | LLL | 17.0 (15.4–17.4) | 10835 (9793–11105) | 34 / 1815 / 2524 / 6461 | 5 (5–5) (≥5: all five longest) | no |
+| github | Script.IL | LLT | 28.8 (28.4–29.3) | 10924 (7295–11718) | 9510 / 0 / 0 / 1414 | 4 (4–5) (≥5: all five longest) | no |
+| microsoft-learn | Script.IL | LLL | 8.1 (7.3–8.8) | 2766 (2465–2907) | 68 / 502 / 425 / 1770 | 3 (2–3) | no |
+| heise | Script.IL | LLL | 14.2 (12.8–17.0) | 6098 (5610–6580) | 132 / 3258 / 1010 / 1697 | 5 (5–5) (≥5: all five longest) | no |
+| orf | Script.IL | LLL | 16.7 (15.7–16.9) | 4776 (4636–5334) | 3900 / 0 / 0 / 876 | 5 (5–5) (≥5: all five longest) | no |
+| wordpress-news | Script.IL | LLL | 8.6 (8.4–9.3) | 3046 (2998–3274) | 320 / 757 / 352 / 1616 | 2 (2–2) | no |
+| hacker-news | Script.IL | LLL | 3.0 (3.0–3.1) | 1629 (1624–1745) | 27 / 191 / 306 / 1106 | 1 (1–1) | no |
+| reddit | Script.IL | LLL | 1.3 (1.2–1.4) | 832 (749–838) | 56 / 0 / 0 / 777 | 0 (0–0) | yes |
+| timelane | Script.IL | LLL | 5.1 (4.8–5.3) | 2436 (2091–2465) | 65 / 374 / 598 / 1398 | 2 (1–2) | no |
+| proxypass | Script.IL | LLL | 5.6 (4.9–5.9) | 2348 (2137–2494) | 78 / 326 / 555 / 1389 | 3 (3–3) | no |
+| nodus | Script.IL | LLL | 6.5 (6.3–6.9) | 1715 (1636–1745) | 27 / 268 / 393 / 1027 | 1 (1–2) | no |
+| qsp | Script.IL | LLL | 3.6 (3.4–3.7) | 2469 (2354–2523) | 132 / 282 / 490 / 1565 | 1 (1–1) | no |
+| vandle | Script.IL | LLL | 5.2 (4.6–5.3) | 2768 (2534–2839) | 26 / 399 / 674 / 1669 | 1 (1–1) | no |
+| anvil | Script.IL | LLL | 4.0 (3.6–4.2) | 2768 (2483–2945) | 31 / 293 / 469 / 1975 | 1 (1–1) | no |
+
+#### Real sites, Jint
+
+| Site | Engine | Status | Load s: median (min–max) | Longest task ms: median (min–max) | Split of the median run: script / style / layout / other ms | Tasks over 1 s | Target |
+|---|---|---|---:|---:|---|---:|---|
+| wikipedia | Jint | LLL | 15.9 (15.8–16.4) | 10040 (9704–10122) | 44 / 1556 / 2544 / 5896 | 4 (3–4) | no |
+| github | Jint | LLL | 24.6 (23.1–25.8) | 7087 (5736–9272) | 6422 / 0 / 0 / 666 | 5 (4–5) (≥5: all five longest) | no |
+| microsoft-learn | Jint | LLL | 10.5 (9.6–10.8) | 3422 (3231–3649) | 54 / 530 / 483 / 2355 | 3 (3–3) | no |
+| heise | Jint | LLL | 9.5 (9.4–11.0) | 5455 (5440–6403) | 89 / 2531 / 860 / 1975 | 2 (1–2) | no |
+| orf | Jint | LLL | 10.7 (10.2–11.5) | 7355 (6494–7452) | 7348 / 0 / 0 / 7 | 5 (4–5) (≥5: all five longest) | no |
+| wordpress-news | Jint | LLL | 8.3 (8.1–8.6) | 3546 (3521–3794) | 358 / 621 / 380 / 2188 | 3 (3–3) | no |
+| hacker-news | Jint | LLL | 3.6 (3.5–4.2) | 2294 (2181–2852) | 25 / 196 / 381 / 1691 | 1 (1–1) | no |
+| reddit | Jint | LLL | 1.3 (1.3–1.3) | 1492 (1344–1654) | 32 / 0 / 0 / 1460 | 1 (1–1) | no |
+| timelane | Jint | LLL | 5.3 (5.1–5.5) | 2808 (2805–2920) | 37 / 295 / 602 / 1874 | 2 (2–2) | no |
+| proxypass | Jint | LLL | 5.0 (4.9–5.3) | 2807 (2711–2913) | 20 / 288 / 577 / 1922 | 2 (2–2) | no |
+| nodus | Jint | LLL | 6.2 (6.0–6.2) | 2346 (2333–2425) | 23 / 272 / 440 / 1612 | 2 (1–2) | no |
+| qsp | Jint | LLL | 4.2 (4.0–5.0) | 3105 (2904–3543) | 159 / 263 / 526 / 2157 | 1 (1–1) | no |
+| vandle | Jint | LLL | 5.5 (5.3–5.8) | 3346 (3146–3541) | 20 / 379 / 712 / 2236 | 1 (1–1) | no |
+| anvil | Jint | LLL | 4.3 (4.2–4.4) | 3151 (3141–3215) | 29 / 297 / 494 / 2331 | 1 (1–1) | no |
+
+#### Sign-in pages, Script.IL, own identity
+
+| Site | Engine | Status | Load s: median (min–max) | Longest task ms: median (min–max) | Split of the median run: script / style / layout / other ms | Tasks over 1 s | Target |
+|---|---|---|---:|---:|---|---:|---|
+| google-signin | Script.IL | LLL | 6.7 (5.8–6.7) | 2759 (2758–3036) | 522 / 201 / 235 / 1801 | 2 (2–2) | no |
+| microsoft-signin | Script.IL | LLL | 9.6 (9.3–9.7) | 4105 (4051–4486) | 4025 / 0 / 0 / 80 | 3 (3–4) | no |
+| github-signin | Script.IL | LLL | 10.8 (10.6–10.9) | 2874 (2806–3090) | 2815 / 37 / 13 / 10 | 3 (3–3) | no |
+
+#### Sign-in pages, Script.IL, Firefox mask
+
+| Site | Engine | Status | Load s: median (min–max) | Longest task ms: median (min–max) | Split of the median run: script / style / layout / other ms | Tasks over 1 s | Target |
+|---|---|---|---:|---:|---|---:|---|
+| google-signin | Script.IL, Firefox mask | LLL | 10.1 (10.0–10.2) | 3546 (3442–3676) | 3021 / 0 / 0 / 525 | 2 (2–2) | no |
+| microsoft-signin | Script.IL, Firefox mask | LLL | 9.7 (9.6–9.8) | 4374 (4238–4435) | 4292 / 0 / 0 / 82 | 4 (4–4) | no |
+| github-signin | Script.IL, Firefox mask | LLL | 10.6 (10.6–10.7) | 2988 (2981–3374) | 2930 / 40 / 8 / 10 | 3 (3–3) | no |
+
+#### Sign-in pages, Jint, own identity
+
+| Site | Engine | Status | Load s: median (min–max) | Longest task ms: median (min–max) | Split of the median run: script / style / layout / other ms | Tasks over 1 s | Target |
+|---|---|---|---:|---:|---|---:|---|
+| google-signin | Jint | LLL | 6.3 (6.2–7.6) | 3153 (3061–3505) | 195 / 201 / 275 / 2483 | 2 (2–2) | no |
+| microsoft-signin | Jint | LLL | 7.1 (6.9–7.6) | 2165 (2141–2658) | 2152 / 0 / 0 / 13 | 3 (3–3) | no |
+| github-signin | Jint | LLL | 11.5 (11.3–11.9) | 4507 (3463–4580) | 4299 / 0 / 0 / 208 | 3 (3–3) | no |
+
+#### Sign-in pages, Jint, Firefox mask
+
+| Site | Engine | Status | Load s: median (min–max) | Longest task ms: median (min–max) | Split of the median run: script / style / layout / other ms | Tasks over 1 s | Target |
+|---|---|---|---:|---:|---|---:|---|
+| google-signin | Jint, Firefox mask | LLL | 14.7 (14.5–15.7) | 4555 (3927–4621) | 4550 / 821 / 740 / 0 | 3 (3–3) | no |
+| microsoft-signin | Jint, Firefox mask | LLL | 7.3 (6.8–9.5) | 2299 (2088–3934) | 2284 / 0 / 0 / 14 | 3 (3–3) | no |
+| github-signin | Jint, Firefox mask | LLL | 11.7 (11.7–12.2) | 3977 (3872–4506) | 3805 / 0 / 0 / 171 | 3 (3–3) | no |
+
+### Before (#1613) and after
+
+The before values are the single runs of #1613 (Jint and Script.IL on `142a06513`; only Google's sign-in page was measured
+then), the after values the medians above.
+
+| Site | Engine | Before (#1613): load s | Before: longest task ms | After: load s (median) | After: longest task ms (median) | After: tasks over 1 s (median) | Target |
+|---|---|---:|---:|---:|---:|---:|---|
+| wikipedia | Script.IL | 20.5 | 12494 | 17.0 | 10835 | 5 | no |
+| github | Script.IL | T | 8472 | 28.8 | 10924 | 4 | no |
+| microsoft-learn | Script.IL | 9.3 | 3332 | 8.1 | 2766 | 3 | no |
+| heise | Script.IL | 21.9 | 7049 | 14.2 | 6098 | 5 | no |
+| orf | Script.IL | 20.0 | 4177 | 16.7 | 4776 | 5 | no |
+| wordpress-news | Script.IL | 12.3 | 4486 | 8.6 | 3046 | 2 | no |
+| hacker-news | Script.IL | 3.2 | 1777 | 3.0 | 1629 | 1 | no |
+| reddit | Script.IL | 1.4 | 838 | 1.3 | 832 | 0 | yes |
+| timelane | Script.IL | 5.5 | 2446 | 5.1 | 2436 | 2 | no |
+| proxypass | Script.IL | 5.8 | 2378 | 5.6 | 2348 | 3 | no |
+| nodus | Script.IL | 7.8 | 1964 | 6.5 | 1715 | 1 | no |
+| qsp | Script.IL | 3.7 | 2487 | 3.6 | 2469 | 1 | no |
+| vandle | Script.IL | 5.5 | 2918 | 5.2 | 2768 | 1 | no |
+| anvil | Script.IL | 4.0 | 2732 | 4.0 | 2768 | 1 | no |
+| google-signin | Script.IL | 8.0 | 3194 | 6.7 | 2759 | 2 | no |
+| microsoft-signin | Script.IL | - | - | 9.6 | 4105 | 3 | no |
+| github-signin | Script.IL | - | - | 10.8 | 2874 | 3 | no |
+| google-signin | Script.IL, Firefox mask | 10.2 | 4318 | 10.1 | 3546 | 2 | no |
+| microsoft-signin | Script.IL, Firefox mask | - | - | 9.7 | 4374 | 4 | no |
+| github-signin | Script.IL, Firefox mask | - | - | 10.6 | 2988 | 3 | no |
+| wikipedia | Jint | 28.9 | 17576 | 15.9 | 10040 | 4 | no |
+| github | Jint | T | - | 24.6 | 7087 | 5 | no |
+| microsoft-learn | Jint | 10.8 | 4014 | 10.5 | 3422 | 3 | no |
+| heise | Jint | 13.6 | 8023 | 9.5 | 5455 | 2 | no |
+| orf | Jint | 24.3 | 5628 | 10.7 | 7355 | 5 | no |
+| wordpress-news | Jint | 12.6 | 5162 | 8.3 | 3546 | 3 | no |
+| hacker-news | Jint | 4.4 | 2766 | 3.6 | 2294 | 1 | no |
+| reddit | Jint | 1.4 | 1536 | 1.3 | 1492 | 1 | no |
+| timelane | Jint | 6.0 | 3126 | 5.3 | 2808 | 2 | no |
+| proxypass | Jint | 5.9 | 3028 | 5.0 | 2807 | 2 | no |
+| nodus | Jint | 6.8 | 2456 | 6.2 | 2346 | 2 | no |
+| qsp | Jint | 4.6 | 3290 | 4.2 | 3105 | 1 | no |
+| vandle | Jint | 6.4 | 3755 | 5.5 | 3346 | 1 | no |
+| anvil | Jint | 5.0 | 3709 | 4.3 | 3151 | 1 | no |
+| google-signin | Jint | 6.8 | 3618 | 6.3 | 3153 | 2 | no |
+| microsoft-signin | Jint | - | - | 7.1 | 2165 | 3 | no |
+| github-signin | Jint | - | - | 11.5 | 4507 | 3 | no |
+| google-signin | Jint, Firefox mask | 20.8 | 7104 | 14.7 | 4555 | 3 | no |
+| microsoft-signin | Jint, Firefox mask | - | - | 7.3 | 2299 | 3 | no |
+| github-signin | Jint, Firefox mask | - | - | 11.7 | 3977 | 3 | no |
+
+### Why the targets are missed, per page
+
+The class of each page's tasks over 1 s and of its load time over 10 s, with the evidence from the runs on Script.IL (the
+target engine; the task kinds are the engine's own `LongTaskKind`, the split that of #1613; the figures are of the first
+round, the other clean rounds give the same kinds in the same order, see `results.json` of each run under
+`evidence.longestTasks` and `evidence.layout.longestTasks`). "Not attributed" is a class of its own: the time of the
+document's first task that none of the engine's counters (script, style, layout, paint, parse) claims; the kind `Other` of
+`PagePerformance.AddLongTask` means exactly that this remainder is larger than every counted part.
+
+| Page | Longest task, class | Evidence (first round, Script.IL) | Other tasks over 1 s | Load over 10 s |
+|---|---|---|---|---|
+| wikipedia | style and layout, not attributed | 11105 ms `StyleLayout` in the document's first task: script 37, style 2055, layout 2661, the rest 6353 ms; 13677 elements restyled, full recalc `Initial` | `StyleLayout` tasks of 2.1 and 1.9 s that restyle the whole page again (13677 elements, no full recalc), a 1.4 s task with a full recalc for a style sheet (13683 elements) and a 1.6 s script task | yes (17 s): the style and layout tasks |
+| github | script | 7295 ms `Script` of `core-*.js` (script 5193 ms; 10.9 s in the median run, 9.5 s of it script) | 5491 ms `StyleLayout` (style 2031, layout 1787, full recalc `Initial`), 5403 ms and 4906 ms script | yes (29 s): script |
+| microsoft-learn | not attributed | 2907 ms `Other`: script 73, style 481, layout 468, the rest 1885 ms | 2009 and 1218 ms script of `index-docs.js` | no |
+| heise | style and layout | 6098 ms `StyleLayout`: style 3258, layout 1010; 9186 elements restyled, full recalcs `Initial` and `Insertion` | script 2630 ms (`akwa.js`), 1624 ms (the consent manager), 1274 and 1175 ms | yes (median 14.2 s): style and script |
+| orf | script | 4636 ms `Script` of `app.js` (the product navigation, script 3753 ms) | 1983 ms `Other`, 1919 ms script again | yes (17 s): script; 7 failed requests (network, not on the load path) |
+| wordpress-news | not attributed | 2998 ms `Other`: script 387, style 687, layout 346, the rest 1578 ms | 1875 ms script of Google Tag Manager | no |
+| hacker-news | not attributed | 1745 ms `Other`: script 29, style 205, layout 339, the rest 1172 ms | none | no |
+| reddit | - (target met) | the engine gets Reddit's block page (HTTP 403, 1.3 s); the real page is not measured | none | no |
+| timelane | not attributed; paint | 2436 ms `Other`: script 65, style 374, layout 598, the rest 1399 ms | 1256 ms `Paint` | no |
+| proxypass | not attributed; script; paint | 2348 ms `Other`: script 78, style 326, layout 555, the rest 1389 ms | 1277 ms script (`blazor.web.js`), 1122 ms `Paint` | no |
+| nodus | not attributed | 1715 ms `Other`: script 27, style 268, layout 393, the rest 1027 ms | none (993 ms `Paint` just under) | no |
+| qsp | not attributed | 2469 ms `Other`: script 132, style 282, layout 490, the rest 1565 ms | none | no |
+| vandle | not attributed | 2839 ms `Other`: script 28, style 403, layout 683, the rest 1725 ms | none | no |
+| anvil | not attributed | 2945 ms `Other`: script 35, style 340, layout 564, the rest 2006 ms | none | no |
+| google-signin | not attributed; script | 2758 ms `Other` and 2728 ms `Script`; with the Firefox mask 3442 ms `Other` and 3410 ms `Script` | - | no; with the mask yes (median 10.1 s): script |
+| microsoft-signin | script | 4105 and 2765 ms `Script`, 1815 ms `Other`; the same with the mask (4435, 2340, 1674 ms) | - | no (9.6 and 9.8 s, at the limit) |
+| github-signin | script | 2874 and 2839 ms `Script`, 2237 ms `Other`; the same with the mask | - | yes (median 10.8 and 10.6 s): script |
+
+What the pages have in common:
+
+- **The document's first task is over 1 s on every page.** On 10 of the 14 real sites and on Google's sign-in page it is the
+  longest task, and most of it is not attributed: 1.0 to 2.0 s on the small QSP and Blazor pages, whose style and layout
+  together take only 0.6 to 1.1 s of it. The counters of #1613 do not say where that time goes; parse and paint are counted
+  (`Parse`, `Paint`) and lose against it. Candidates, none measured yet: the box tree, text shaping and fonts of the first
+  layout, image decoding, the wait for blocking style sheets and scripts inside the task (network), the first frame's raster
+  outside the paint counter.
+- **Style and layout of large pages:** wikipedia and heise (and github's second task) spend 3 to 5 s in style and layout of
+  the first render, and wikipedia restyles its whole page (about 13680 elements) three more times after it: twice without a
+  full recalculation (#1615 made the DOM changes fine-grained, so these come from elsewhere, for example web fonts), once in
+  full for a style sheet (`StyleSheets`).
+- **Script:** github, orf, microsoft-learn, proxypass and the three sign-in pages run single scripts of 1.2 to 5.2 s
+  (`core-*.js`, `app.js`, `index-docs.js`, `blazor.web.js`, the sign-in apps). Script.IL compiles every function to IL before
+  it runs; whether the time is compilation or execution is not split yet.
+- **Paint:** timelane and proxypass have a paint task of 1.1 to 1.3 s (nodus 1.0 s).
+- **Missing features** do not decide any page's target; **network**: orf's 7 failed requests and Reddit's block page
+  (bot check, its own epic).
+
+### Speedometer
+
+Each of the 20 workloads in a fresh page with 60 s per workload (as #1614; the nightly's 120 s take 45 minutes per engine),
+Script.IL first, then Jint; Chromium (Playwright's) in the same runs. "Script.IL after the fixes": the workloads the fixes of
+this ticket unblock, run once more with `--workload` after the fix (`document.importNode`: TodoMVC-WebComponents and
+TodoMVC-Lit-Complex-DOM now finish; `performance.measure` with the `navigationStart` mark: NewsSite-Next gets past it and
+stops at the next missing feature). "=": unchanged.
+
+| Workload | Script.IL (run) | Script.IL after the fixes | Jint | Chromium | First obstacle on Script.IL (after the fixes) | First obstacle on Jint |
+|---|---|---|---|---|---|---|
+| TodoMVC-JavaScript-ES5 | passed, 2093 ms | = | passed, 2307 ms | passed, 104 ms |  |  |
+| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | passed, 3237 ms | = | passed, 4502 ms | passed, 101 ms |  |  |
+| TodoMVC-WebComponents | timed out | passed, 1643 ms | timed out | passed, 47 ms | (first console error: Uncaught TypeError: document.importNode is not a function) | first console error: Uncaught TypeError: Property 'importNode' of object is not a function |
+| TodoMVC-React-Complex-DOM | passed, 4219 ms | = | passed, 5246 ms | passed, 130 ms |  |  |
+| TodoMVC-React-Redux | passed, 3079 ms | = | passed, 4251 ms | passed, 177 ms |  |  |
+| TodoMVC-Backbone | passed, 1918 ms | = | passed, 3180 ms | passed, 84 ms |  |  |
+| TodoMVC-Angular-Complex-DOM | passed, 5003 ms | = | passed, 6329 ms | passed, 104 ms |  |  |
+| TodoMVC-Vue | passed, 1677 ms | = | passed, 6846 ms | passed, 125 ms |  |  |
+| TodoMVC-jQuery | timed out | = | timed out | passed, 286 ms | first console error: Uncaught TypeError: c.open is not a function | first console error: Uncaught TypeError: Property 'open' of object is not a function |
+| TodoMVC-Preact-Complex-DOM | passed, 1667 ms | = | timed out | passed, 48 ms |  | first console error: The script ran longer than the time limit and was stopped. (http://127.0.0.1:24918/index.html?startAutomatically&iterationCount=1&suite=TodoMVC-Preact-Complex-DOM:0) |
+| TodoMVC-Svelte-Complex-DOM | passed, 1460 ms | = | timed out | passed, 42 ms |  | first console error: Uncaught TypeError: Property 'initCustomEvent' of object is not a function |
+| TodoMVC-Lit-Complex-DOM | timed out | passed, 1375 ms | timed out | passed, 49 ms | (first console error: Uncaught (in promise) TypeError: expression.importNode is not a function) | first console error: Uncaught TypeError: Cannot read properties of null (reading 'shadowRoot') |
+| NewsSite-Next | timed out | timed out | timed out | passed, 161 ms | first console error: Uncaught TypeError: document.elementFromPoint is not a function | first console error: at o (http://127.0.0.1:24918/resources/newssite/news-next/dist/_next/static/chunks/framework-2c79e2a64abdb08b.js:9:57390) |
+| NewsSite-Nuxt | timed out | = | timed out | passed, 172 ms | first console error: The microtasks ran longer than the time limit; 3 queued microtasks were dropped. (:0) | first console error: The script ran longer than the time limit and was stopped. (http://127.0.0.1:24918/resources/newssite/news-nuxt/dist/_nuxt/entry.30f4d106.js:0) |
+| Editor-CodeMirror | passed, 1052 ms | = | passed, 1074 ms | passed, 114 ms |  |  |
+| Editor-TipTap | passed, 1131 ms | = | passed, 3406 ms | passed, 148 ms |  |  |
+| Charts-observable-plot | passed, 8729 ms | = | passed, 7529 ms | passed, 148 ms |  |  |
+| Charts-chartjs | passed, 6753 ms | = | failed | passed, 222 ms |  | Engine fault: The rendering update failed: Unable to cast object of type 'Jint.Native.JsNull' to type 'Jint.Native.Object.ObjectInstance'. |
+| React-Stockcharts-SVG | passed, 8088 ms | = | passed, 6384 ms | passed, 206 ms |  |  |
+| Perf-Dashboard | timed out | = | timed out | passed, 161 ms | no result within 60 s | no result within 60 s |
+
+- Script.IL: **14 of 20** in the full run (score 0.36), **16 of 20** with the fixes (score 0.38 over the 16, the two
+  workloads of the second run taken in); Chromium 8.67 in the same run. Jint: **11 of 20** (score 0.24; Chromium 9.76 in its
+  run), 4 more than the baseline of #1614 (React-Stockcharts-SVG, TodoMVC-Angular-Complex-DOM, TodoMVC-React-Complex-DOM and
+  TodoMVC-Vue); `baseline.txt`, the gate's list of the default engine (Jint; Script.IL has none until #1498), now holds these
+  11. The steps both engines finished (`--compare-engines`): 64 step parts, Script.IL / Jint **0.80** of the time.
+- Per workload without a value on Script.IL, the first obstacle: TodoMVC-jQuery `document.open` (missing feature),
+  NewsSite-Next `document.elementFromPoint` after the `navigationStart` fix (missing feature), NewsSite-Nuxt its microtasks
+  run into the script time limit and are dropped (script), Perf-Dashboard finishes no step within 60 s and logs no error
+  (script, not yet found where). On Jint: `importNode` (TodoMVC-WebComponents; TodoMVC-Lit-Complex-DOM then reads the
+  `shadowRoot` of null in the runner), `document.open` (TodoMVC-jQuery), `initCustomEvent` (TodoMVC-Svelte-Complex-DOM), the
+  5 s script limit (TodoMVC-Preact-Complex-DOM, NewsSite-Nuxt), an error in React's framework chunk (NewsSite-Next), a cast
+  of `null` in Jint's bindings in the rendering update (Charts-chartjs), no step within 60 s (Perf-Dashboard).
+
+
+### Follow-up tickets, by priority
+
+1. **P1 – Attribute the rest of the document's first task** (not attributed, 10 of 14 real sites and Google's sign-in page):
+   counters or a trace for the box tree, text shaping and fonts, image decoding, raster and waits inside the task, so the
+   largest part of the first task gets a class; the precondition for the next fix on the small pages. Measure with
+   `--layout-metrics` and `--engine il` on the QSP sites.
+2. **P1 – Split the first render of large pages into tasks under 1 s** (style and layout: wikipedia 11.1 s, heise 6.1 s,
+   github 5.5 s): yield between parsing, style and layout of the first render, or style and lay out the first screen first;
+   and find why wikipedia restyles its whole page three more times after the first render.
+3. **P2 – Script.IL on large bundles** (script: github's `core-*.js` 5.2 s, orf's `app.js` 3.8 s, microsoft-learn's
+   `index-docs.js` 2.0 s, the Microsoft and GitHub sign-in apps 2.8 to 4.1 s): split compile and run time per script, then
+   compile lazily (a function on its first call) or cache the compiled code per script.
+4. **P2 – Paint tasks over 1 s** (timelane 1.3 s, proxypass 1.1 s, nodus 1.0 s): which display items and rasters make them.
+5. **P2 – Speedometer on Script.IL: `document.elementFromPoint`** (NewsSite-Next's obstacle after the `navigationStart` fix) and
+   `document.open` (TodoMVC-jQuery); both exist in Jint.
+6. **P3 – Speedometer: NewsSite-Nuxt and Perf-Dashboard on Script.IL** (script: Nuxt's microtasks run into the time limit and
+   are dropped; Perf-Dashboard finishes no step within 60 s and logs no error).
+7. **P3 – Jint: `document.importNode`** (TodoMVC-WebComponents; Script.IL has it since #1624) and `initCustomEvent`
+   (TodoMVC-Svelte-Complex-DOM), for the comparison runs while Jint is still the default.
