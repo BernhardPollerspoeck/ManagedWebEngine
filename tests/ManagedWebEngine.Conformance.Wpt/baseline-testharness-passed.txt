@@ -67,22 +67,40 @@ dom/events/Event-dispatch-bubbles-true.html	In DOMImplementation.createHTMLDocum
 dom/events/Event-dispatch-bubbles-true.html	In window.document with click event
 dom/events/Event-dispatch-bubbles-true.html	In window.document with load event
 dom/events/Event-dispatch-bubbles-true.html	In window.document.cloneNode(true)
+dom/events/Event-dispatch-click.html	basic with click()
 dom/events/Event-dispatch-click.html	basic with wrong event class
 dom/events/Event-dispatch-click.html	disabled checkbox should fire onclick
 dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled checkbox still has activation behavior
+dom/events/Event-dispatch-click.html	disabled checkbox still has activation behavior, part 2
 dom/events/Event-dispatch-click.html	disabled radio should fire onclick
 dom/events/Event-dispatch-click.html	disabled radio should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled radio still has activation behavior
 dom/events/Event-dispatch-click.html	disabled submit button should not activate
+dom/events/Event-dispatch-click.html	disabling checkbox in onclick listener shouldn't suppress onchange
+dom/events/Event-dispatch-click.html	disabling checkbox in onclick listener shouldn't suppress oninput
+dom/events/Event-dispatch-click.html	disabling radio in onclick listener shouldn't suppress onchange
+dom/events/Event-dispatch-click.html	disabling radio in onclick listener shouldn't suppress oninput
+dom/events/Event-dispatch-click.html	disconnected checkbox should be checked
+dom/events/Event-dispatch-click.html	disconnected radio should be checked
 dom/events/Event-dispatch-click.html	submit button should not activate if the event listener disables it
+dom/events/Event-dispatch-click.html	submit button that morphed from checkbox should not activate
 dom/events/Event-dispatch-detached-click.html	Click event can be dispatched to an element that is not in the document.
 dom/events/Event-dispatch-detached-click.html	Click event on an element not in the document
+dom/events/Event-dispatch-detached-input-and-change.html	attached checkbox should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	attached radio should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	attached to shadow dom checkbox should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	attached to shadow dom radio should emit input and change events on click().
+dom/events/Event-dispatch-detached-input-and-change.html	detached checkbox should not emit input or change events on click().
 dom/events/Event-dispatch-detached-input-and-change.html	detached checkbox should not emit input or change events on dispatchEvent(new MouseEvent('click')).
+dom/events/Event-dispatch-detached-input-and-change.html	detached radio should not emit input or change events on click().
 dom/events/Event-dispatch-detached-input-and-change.html	detached radio should not emit input or change events on dispatchEvent(new MouseEvent('click')).
 dom/events/Event-dispatch-handlers-changed.html	 Dispatch additional events inside an event listener 
 dom/events/Event-dispatch-listener-order.window.html	Event-dispatch-listener-order
 dom/events/Event-dispatch-multiple-cancelBubble.html	Multiple dispatchEvent() and cancelBubble
 dom/events/Event-dispatch-multiple-stopPropagation.html	 Multiple dispatchEvent() and stopPropagation() 
 dom/events/Event-dispatch-omitted-capture.html	EventTarget.addEventListener with the capture argument omitted
+dom/events/Event-dispatch-on-disabled-elements.html	Calling click() on disabled elements must not dispatch events.
 dom/events/Event-dispatch-on-disabled-elements.html	Can dispatch CustomEvents at disabled HTML elements.
 dom/events/Event-dispatch-on-disabled-elements.html	Can dispatch untrusted 'click' Events at disabled HTML elements.
 dom/events/Event-dispatch-on-disabled-elements.html	Can dispatch untrusted Events at disabled HTML elements.
@@ -93,6 +111,17 @@ dom/events/Event-dispatch-propagation-stopped.html	 Calling stopPropagation() pr
 dom/events/Event-dispatch-redispatch.html	Redispatching DOMContentLoaded event after being dispatched
 dom/events/Event-dispatch-redispatch.html	Synthesizing click on button...
 dom/events/Event-dispatch-reenter.html	 Dispatch additional events inside an event listener 
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <A></A>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <AREA></AREA>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <DETAILS><SUMMARY></SUMMARY></DETAILS>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <INPUT type=checkbox></INPUT>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <INPUT type=radio></INPUT>, only child should be activated.
+dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <LABEL><INPUT type=checkbox></INPUT><SPAN></SPAN></LABEL>, only child should be activated.
 dom/events/Event-dispatch-target-moved.html	Event propagation path when an element in it is moved within the DOM
 dom/events/Event-dispatch-target-removed.html	Event propagation path when an element in it is removed from the DOM
 dom/events/Event-init-while-dispatching.html	Calling initEvent while dispatching.
@@ -177,6 +206,7 @@ dom/events/EventListener-handleEvent.html	rethrows errors when getting `handleEv
 dom/events/EventListenerOptions-capture.html	Capture boolean should be honored correctly
 dom/events/EventListenerOptions-capture.html	Capture option should be honored correctly
 dom/events/EventListenerOptions-capture.html	Equivalence of option values
+dom/events/EventTarget-add-listener-platform-object.html	addEventListener with a platform object
 dom/events/EventTarget-add-remove-listener.any.html	Removing an event listener without explicit capture arg should succeed
 dom/events/EventTarget-addEventListener.any.html	Adding a null event listener should succeed
 dom/events/EventTarget-constructible.any.html	A constructed EventTarget can be used as expected
@@ -214,6 +244,10 @@ dom/events/EventTarget-window-constructor.html	Modifying window.constructor does
 dom/events/KeyEvent-initKeyEvent.html	KeyboardEvent.initKeyEvent shouldn't be defined (created by constructor)
 dom/events/KeyEvent-initKeyEvent.html	KeyboardEvent.initKeyEvent shouldn't be defined (created by createEvent("KeyboardEvent")
 dom/events/KeyEvent-initKeyEvent.html	KeyboardEvent.prototype.initKeyEvent shouldn't be defined
+dom/events/element-click.html	dynamic querySelectorAll, toggle async
+dom/events/element-click.html	dynamic querySelectorAll, toggle sync
+dom/events/element-click.html	static querySelectorAll
+dom/events/event-disabled-dynamic.html	disabled is honored properly in presence of dynamic changes
 dom/events/event-global-replaceable.html	Dispatching does not affect window.event after it's been replaced
 dom/events/event-global-replaceable.html	Setting window.event replaces it
 dom/events/event-handler-attribute-replace-preserves-passive.html	Replacing a wheel event handler attribute on body via setAttribute preserves its passive flag
@@ -224,6 +258,7 @@ dom/events/event-listener-not-fully-active-callback.html	Event handler attribute
 dom/events/event-listener-not-fully-active-target.html	It is the target's global that matters, not the event's
 dom/events/event-listener-not-fully-active-target.html	dispatchEvent() on an EventTarget in a removed iframe returns true
 dom/events/event-src-element-nullable.html	Event srcElement should be nullable
+dom/events/label-default-action.html	Label default action should not trigger when clicked button removes itself
 dom/events/legacy-pre-activation-behavior.window.html	Use NONE phase during legacy-pre-activation behavior
 dom/events/non-cancelable-when-passive/generic-events-stay-cancelable.html	A generic event with only passive listeners remains cancelable
 dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface Event is not cancelable
@@ -304,6 +339,7 @@ dom/events/passive-by-default.html	wheel listener is passive with {passive:true}
 dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLDocument
 dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLHtmlElement
 dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for Window
+dom/events/preventDefault-during-activation-behavior.html	behavior of preventDefault during activation behavior
 dom/events/relatedTarget.window.html	Reset if target pointed to a shadow tree
 dom/events/relatedTarget.window.html	Retarget a shadow-tree relatedTarget, part 2
 dom/events/remove-all-listeners.html	Nested usage of once listeners should work.
@@ -313,6 +349,17 @@ dom/events/scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft
 dom/events/scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft should fire scroll event.
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY being set with invalid scroll Scroll.
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY being set with the same value.
+dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	Setting and removing 'overflow' on an ancestor fires no scroll event.
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scroll event fires when scrolling, toggling display: none, and scrolling again in the same frame
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scrollend event fires when scrolling, toggling display: none, and scrolling again in the same frame
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollBy-auto	Tests scrollend event for calling scrollBy with behavior 'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollBy-smooth	Tests scrollend event for calling scrollBy with behavior 'smooth' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollTo-auto	Tests scrollend event for calling scrollTo with behavior 'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollTo-smooth	Tests scrollend event for calling scrollTo with behavior 'smooth' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollLeft-auto	Tests scrollend event for [scrollLeft] behavior:'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollLeft-smooth	Tests scrollend event for [scrollLeft] behavior:'smooth' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollTop-auto	Tests scrollend event for [scrollTop] behavior:'auto' on subframe.
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollTop-smooth	Tests scrollend event for [scrollTop] behavior:'smooth' on subframe.
+dom/events/shadow-relatedTarget.html	relatedTarget should not leak at capturing phase, at window object.
+dom/events/shadow-relatedTarget.html	relatedTarget should not leak at target.
 dom/events/window-composed-path.html	window target has an empty path after dispatch
