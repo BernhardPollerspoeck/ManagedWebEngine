@@ -5,14 +5,18 @@ namespace ManagedWebEngine.Dom.Tests;
 public sealed class ChangeNotificationTests
 {
     [Fact]
-    public void Inserting_a_child_marks_parent_subtree_dirty_ancestors_and_layout()
+    public void Inserting_a_child_marks_the_child_subtree_dirty_the_parent_child_list_dirty_ancestors_and_layout()
     {
         var (document, html, _, body) = TestDocuments.CreateHtml();
         ClearAll(document);
 
-        body.AppendChild(document.CreateElement("p"));
+        var p = body.AppendChild(document.CreateElement("p"));
 
-        Assert.True(body.Flags.HasFlag(NodeFlags.SubtreeStyleDirty));
+        // Only the new node is restyled; the style engine adds the parent and its other children for structural rules (#1615).
+        Assert.True(p.Flags.HasFlag(NodeFlags.SubtreeStyleDirty));
+        Assert.False(body.Flags.HasFlag(NodeFlags.SubtreeStyleDirty));
+        Assert.True(body.Flags.HasFlag(NodeFlags.ChildListStyleDirty));
+        Assert.True(body.Flags.HasFlag(NodeFlags.ChildStyleDirty));
         Assert.True(html.Flags.HasFlag(NodeFlags.ChildStyleDirty));
         Assert.True(document.Flags.HasFlag(NodeFlags.ChildStyleDirty));
         Assert.True(document.Flags.HasFlag(NodeFlags.LayoutDirty));
@@ -26,17 +30,52 @@ public sealed class ChangeNotificationTests
         body.AppendChild(p);
         ClearAll(document);
 
+        // The element records what changed; the style engine decides what to restyle (#1615).
         p.SetAttribute("title", "x");
-        Assert.Equal(NodeFlags.StyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
+        Assert.Equal(NodeFlags.AttributeStyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
+        Assert.Equal(["title"], p.ChangedAttributes!);
         Assert.True(body.Flags.HasFlag(NodeFlags.ChildStyleDirty));
         Assert.True(document.Flags.HasFlag(NodeFlags.LayoutDirty));
 
         foreach (var name in new[] { "id", "class", "style" })
         {
             ClearAll(document);
+            p.ClearChangedAttributes();
             p.SetAttribute(name, "v");
-            Assert.Equal(NodeFlags.SubtreeStyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
+            Assert.Equal(NodeFlags.AttributeStyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
+            Assert.Equal([name], p.ChangedAttributes!);
+            if (name == "id")
+            {
+                Assert.Equal(["v"], p.ChangedIds!);
+            }
+            else if (name == "class")
+            {
+                Assert.Equal(["v"], p.ChangedClasses!);
+            }
         }
+    }
+
+    [Fact]
+    public void A_class_change_records_the_added_and_removed_classes()
+    {
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        var p = document.CreateElement("p");
+        p.SetAttribute("class", "a b");
+        p.SetAttribute("id", "one");
+        body.AppendChild(p);
+        p.ClearChangedAttributes();
+
+        p.SetAttribute("class", "b c");
+        p.SetAttribute("id", "two");
+
+        Assert.Equal(["a", "c"], p.ChangedClasses!);
+        Assert.Equal(["one", "two"], p.ChangedIds!);
+
+        // The same classes in another order change no class, only the attribute's value.
+        p.ClearChangedAttributes();
+        p.SetAttribute("class", "c b");
+        Assert.Null(p.ChangedClasses);
+        Assert.Equal(["class"], p.ChangedAttributes!);
     }
 
     [Fact]

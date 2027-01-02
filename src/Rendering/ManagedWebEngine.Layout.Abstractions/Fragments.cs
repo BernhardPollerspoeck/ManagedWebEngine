@@ -39,6 +39,92 @@ public abstract class Fragment
 
     /// <summary>For hit testing and later DevTools; never read by paint.</summary>
     public Node? Node { get; }
+
+    // What the fragment and its descendants hold (#1620), found on the first question: fragments are immutable and a layout
+    // reuses the fragments of unchanged subtrees, so after a small change only the new fragments are looked at.
+    private Contents _contents;
+
+    /// <summary>Whether this fragment or one below it is the fragment of an absolutely positioned or fixed box.</summary>
+    public bool ContainsOutOfFlow => (Find() & Contents.OutOfFlow) != 0;
+
+    /// <summary>Whether this fragment or one below it is a scroll container.</summary>
+    public bool ContainsScrollContainer => (Find() & Contents.ScrollContainer) != 0;
+
+    /// <summary>Whether this fragment or one below it is the fragment of a query container (container-type other than normal).</summary>
+    public bool ContainsQueryContainer => (Find() & Contents.QueryContainer) != 0;
+
+    /// <summary>Whether this fragment or one below it is the fragment of a transformed box (not an inline box).</summary>
+    public bool ContainsTransform => (Find() & Contents.Transform) != 0;
+
+    /// <summary>
+    /// The layout's cache of the fragment's extent (#1620): the right and bottom edges of the fragment and its descendants that
+    /// count for the document's scrollable size, relative to the fragment's border box. Valid where <see cref="HasExtent"/>.
+    /// </summary>
+    internal Point Extent { get; set; }
+
+    internal bool HasExtent { get; set; }
+
+    /// <summary>The layout's cache of an out-of-flow box placed for this placeholder fragment (#1620).</summary>
+    internal object? Placed { get; set; }
+
+    private Contents Find()
+    {
+        if (_contents != Contents.None)
+        {
+            return _contents;
+        }
+
+        var found = Contents.Known;
+        IReadOnlyList<Fragment> children = [];
+        switch (this)
+        {
+            case BoxFragment box:
+                if (box.Style.Position is Position.Absolute or Position.Fixed)
+                {
+                    found |= Contents.OutOfFlow;
+                }
+
+                if (box.IsScrollContainer)
+                {
+                    found |= Contents.ScrollContainer;
+                }
+
+                if (box.Style.ContainerType != ContainerType.Normal)
+                {
+                    found |= Contents.QueryContainer;
+                }
+
+                if (box.Style.HasTransform && box.Box is not InlineBox)
+                {
+                    found |= Contents.Transform;
+                }
+
+                children = box.Children;
+                break;
+            case LineFragment line:
+                children = line.Children;
+                break;
+        }
+
+        foreach (var child in children)
+        {
+            found |= child.Find();
+        }
+
+        _contents = found;
+        return found;
+    }
+
+    [Flags]
+    private enum Contents : byte
+    {
+        None = 0,
+        Known = 1,
+        OutOfFlow = 2,
+        ScrollContainer = 4,
+        QueryContainer = 8,
+        Transform = 16,
+    }
 }
 
 public sealed class BoxFragment : Fragment

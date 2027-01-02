@@ -6,12 +6,14 @@ namespace ManagedWebEngine.Conformance.Wpt.Tests;
 /// A real testharness.js page through the runner's own path (#1287): the page runs in the headless engine from the static
 /// file server with the vendored testharness.js and our testharnessreport.js, and its result line is parsed as the runner
 /// does. It fails when the result lines stop reaching the runner (as when window.parent was missing and testharness.js
-/// threw on every dispatch, so every page counted as one failed subtest).
+/// threw on every dispatch, so every page counted as one failed subtest). testharnessreport.js turns the harness's
+/// output off (#1639): with it, testharness.js records every assert and appends a results table to the page, which took
+/// longer than the runner's 10 s per page on pages with many asserts.
 /// </summary>
 public sealed class TestharnessPageTests
 {
     [Fact]
-    public async Task A_page_with_one_passing_and_one_failing_subtest_reports_one_of_two()
+    public async Task A_page_with_two_passing_and_one_failing_subtest_reports_two_of_three_and_gets_no_harness_output()
     {
         var wpt = Path.Combine(RepositoryRoot(), "tests", "data", "wpt");
         var folder = Directory.CreateTempSubdirectory("wpt-testharness-page");
@@ -25,12 +27,14 @@ public sealed class TestharnessPageTests
 
             File.WriteAllText(Path.Combine(folder.FullName, "page.html"), """
                 <!DOCTYPE html>
-                <title>one passing and one failing subtest</title>
+                <title>two passing and one failing subtest</title>
+                <div id="log"></div>
                 <script src="/resources/testharness.js"></script>
                 <script src="/resources/testharnessreport.js"></script>
                 <script>
                 test(() => assert_equals(window.parent, window), "passes: a top-level page is its own parent");
                 test(() => assert_equals(1 + 1, 3), "fails: a wrong sum");
+                test(() => assert_equals(document.getElementById("log").textContent, ""), "passes: the harness writes nothing into the log");
                 </script>
                 """);
             using var server = new StaticFileServer(folder.FullName);
@@ -41,8 +45,9 @@ public sealed class TestharnessPageTests
             var result = TestharnessResult.Parse(line[3..]);
             Assert.NotNull(result);
             Assert.Equal(HarnessStatus.Ok, result.Status);
-            Assert.Equal(2, result.Total);
-            Assert.Equal(1, result.Passed);
+            Assert.Equal(3, result.Total);
+            Assert.Equal(2, result.Passed);
+            Assert.Equal(SubtestStatus.Pass, result.Subtests.Single(subtest => subtest.Name.Contains("log", StringComparison.Ordinal)).Status);
             Assert.Equal(SubtestStatus.Fail, result.Subtests.Single(subtest => subtest.Name.StartsWith("fails", StringComparison.Ordinal)).Status);
         }
         finally
@@ -50,6 +55,13 @@ public sealed class TestharnessPageTests
             folder.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("The script ran longer than the time limit and was stopped.", true)]
+    [InlineData("The script ran longer than 5 s and was stopped.", true)]
+    [InlineData("Uncaught TypeError: x is not a function", false)]
+    public void The_time_limit_stop_of_either_engine_is_recognised(string text, bool expected) =>
+        Assert.Equal(expected, RenderWorker.IsScriptTimeLimitStop(text));
 
     private static string RepositoryRoot()
     {

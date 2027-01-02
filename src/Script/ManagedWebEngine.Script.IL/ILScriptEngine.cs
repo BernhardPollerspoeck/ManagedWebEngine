@@ -17,6 +17,12 @@ public sealed class ILScriptEngine : IScriptEngine
     private readonly ConcurrentDictionary<string, Parser.Program> _parsed = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Parser.Program, Lazy<FunctionCode>> _compiled = new();
 
+    /// <summary>
+    /// The global names, with their attributes, that each binding group installed on first access adds (#1623), learned from
+    /// the first realm of this engine that installed the group: by group and kind of realm.
+    /// </summary>
+    internal ConcurrentDictionary<string, (string Name, PropertyFlags Flags)[]> LazyGroups { get; } = new(StringComparer.Ordinal);
+
     public IScriptRealm CreateRealm(ScriptRealmOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);

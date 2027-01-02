@@ -191,6 +191,43 @@ public sealed class CustomElementTests
         ], log);
     }
 
+    [Fact]
+    public void Markup_inserts_its_nodes_with_their_effects_in_tree_order()
+    {
+        // The parser builds each subtree detached and inserts it once (#1621): the connected callbacks, the ids and the
+        // mutation records come in tree order, as inserting node by node did.
+        var log = Run("""
+            class XOrder extends HTMLElement {
+              connectedCallback() { log('connected', this.id); }
+            }
+            customElements.define('x-order', XOrder);
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            new MutationObserver(records => {
+              for (const r of records) { log('record', r.target === host, [...r.addedNodes].map(n => n.id).join(',')); }
+            }).observe(host, { childList: true, subtree: true });
+            host.innerHTML = '<x-order id="a"><x-order id="k"><x-order id="c"></x-order></x-order></x-order><x-order id="d"><div id="k"></div></x-order>';
+            log('byId', document.getElementById('k').localName);
+            const parsed = new DOMParser().parseFromString('<div id="p"><span id="q"></span></div><span id="q" class="second"></span>', 'text/html');
+            log('parsed', parsed.getElementById('q').className === '', parsed.querySelectorAll('[id]').length);
+            host.insertAdjacentHTML('beforeend', '<x-order id="e"><x-order id="f"></x-order></x-order>');
+            """);
+
+        Assert.Equal(
+        [
+            "connected a",
+            "connected k",
+            "connected c",
+            "connected d",
+            "byId x-order",
+            "parsed true 3",
+            "connected e",
+            "connected f",
+            "record true a,d",
+            "record true e",
+        ], log);
+    }
+
     private static List<string> Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

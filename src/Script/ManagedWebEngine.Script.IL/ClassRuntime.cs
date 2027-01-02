@@ -372,7 +372,7 @@ internal static class ClassRuntime
         return element.Kind switch
         {
             PrivateElementKind.Field or PrivateElementKind.Method => element.Value,
-            _ => element.Getter is JsFunction getter ? getter.Call(target, []) : throw Operations.TypeError($"'{name.Description}' was defined without a getter"),
+            _ => element.Getter is JsFunction getter ? getter.CallGetter(target) : throw Operations.TypeError($"'{name.Description}' was defined without a getter"),
         };
     }
 
@@ -394,7 +394,7 @@ internal static class ClassRuntime
                     throw Operations.TypeError($"'{name.Description}' was defined without a setter");
                 }
 
-                setter.Call(target, [value]);
+                setter.CallSetter(target, value);
                 break;
         }
 

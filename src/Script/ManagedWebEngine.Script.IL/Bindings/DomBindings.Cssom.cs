@@ -113,11 +113,16 @@ internal sealed partial class DomBindings
                 {
                     var sheet = ConstructedSheet(self, "replace");
                     WebIdl.Require(args, 1, "CSSStyleSheet", "replace");
-                    Guard(() => sheet.Text = WebIdl.DomString(args[0]));
+                    sheet.Text = WebIdl.DomString(args[0]);
                 }
                 catch (JsThrow exception)
                 {
                     return Operations.Call(Operations.Get(promise, "reject"), promise, [exception.Value], "Promise.reject");
+                }
+                catch (Exception exception) when (exception is DomException or BindingError)
+                {
+                    // Rejected with the error the member's own error handling would throw (#1622: no second Guard).
+                    return Operations.Call(Operations.Get(promise, "reject"), promise, [ToJsThrow(exception).Value], "Promise.reject");
                 }
 
                 return Operations.Call(Operations.Get(promise, "resolve"), promise, [self], "Promise.resolve");

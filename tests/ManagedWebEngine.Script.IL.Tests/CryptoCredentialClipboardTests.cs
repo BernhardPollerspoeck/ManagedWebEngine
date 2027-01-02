@@ -78,6 +78,30 @@ public sealed class CryptoCredentialClipboardTests
     }
 
     [Fact]
+    public void Integer_members_out_of_their_webidl_range_are_a_type_error()
+    {
+        // [EnforceRange] (#1639): an HMAC length of 2^32 + 128 once made a key of half a gigabyte and took the page's time.
+        var realm = Realm("https://example.test/", secure: true);
+        Assert.Equal("TypeError|TypeError|TypeError|TypeError|TypeError|DataError", Run(realm, """
+            const s = crypto.subtle, out = [];
+            (async () => {
+              for (const alg of [
+                { name: 'HMAC', hash: 'SHA-256', length: 128 + 2 ** 32 },
+                { name: 'HMAC', hash: 'SHA-256', length: 128 - 2 ** 32 },
+                { name: 'AES-CTR', length: 128 + 2 ** 32 },
+                { name: 'AES-GCM', length: 65536 },
+                { name: 'RSA-PSS', hash: 'SHA-256', modulusLength: 1024 + 2 ** 32, publicExponent: new Uint8Array([1, 0, 1]) },
+              ]) {
+                try { await s.generateKey(alg, false, ['sign', 'encrypt']); out.push('resolved'); } catch (e) { out.push(e.name); }
+              }
+              // The largest unsigned long is in range: the length is then checked against the key, a DataError.
+              try { await s.importKey('raw', new Uint8Array(1), { name: 'HMAC', hash: 'SHA-256', length: 2 ** 32 - 1 }, false, ['sign']); } catch (e) { out.push(e.name); }
+              console.log(out.join('|'));
+            })();
+            """));
+    }
+
+    [Fact]
     public async Task A_crypto_key_survives_the_structured_clone()
     {
         var realm = Realm("https://example.test/", secure: true);

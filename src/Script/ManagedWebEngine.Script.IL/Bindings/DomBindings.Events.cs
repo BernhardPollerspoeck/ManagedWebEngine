@@ -15,7 +15,7 @@ internal sealed partial class DomBindings
 
     private InterfaceDefinition EventTargetInterface() => new("EventTarget", null, 0, _ => new EventTarget(),
     [
-        new OperationMember("addEventListener", 2, (self, args) => Guard(() =>
+        new OperationMember("addEventListener", 2, (self, args) =>
         {
             var target = This<EventTarget>(self);
             WebIdl.Require(args, 2, "EventTarget", "addEventListener");
@@ -31,8 +31,8 @@ internal sealed partial class DomBindings
                 : new EventListenerOptions(WebIdl.Boolean(options));
             target.AddEventListener(type, callback is null ? null : ListenerOf(callback), listenerOptions);
             return Undefined.Value;
-        })),
-        new OperationMember("removeEventListener", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("removeEventListener", 2, (self, args) =>
         {
             var target = This<EventTarget>(self);
             WebIdl.Require(args, 2, "EventTarget", "removeEventListener");
@@ -46,8 +46,8 @@ internal sealed partial class DomBindings
             }
 
             return Undefined.Value;
-        })),
-        new OperationMember("dispatchEvent", 1, (self, args) => Guard(() =>
+        }),
+        new OperationMember("dispatchEvent", 1, (self, args) =>
         {
             var target = This<EventTarget>(self);
             WebIdl.Require(args, 1, "EventTarget", "dispatchEvent");
@@ -64,7 +64,7 @@ internal sealed partial class DomBindings
             }
 
             return target.DispatchEvent(@event);
-        })),
+        }),
     ]);
 
     /// <summary>The signal member of AddEventListenerOptions: an AbortSignal of this realm, or none when undefined.</summary>

@@ -23,6 +23,48 @@ public sealed class CustomElementsTests
     }
 
     [Fact]
+    public void Reflecting_members_enqueue_reactions_and_documents_and_svg_have_their_interfaces()
+    {
+        // #1637: translate, contentEditable and htmlFor write their content attributes (attributeChanged), defaultView is the
+        // window of the realm's own document, SVG elements are SVGElements, form.elements lists the form's controls.
+        Assert.Equal(
+            "translate null no|contenteditable null true|for null x|false true x|true true|true true true|2 1 true|article true",
+            Run("""
+            class Watch extends HTMLElement {
+              static observedAttributes = ['translate', 'contenteditable', 'for'];
+              attributeChangedCallback(name, oldValue, newValue) { console.log(`${name} ${oldValue} ${newValue}`); }
+            }
+            customElements.define('watch-el', Watch);
+            class WatchLabel extends HTMLLabelElement {
+              static observedAttributes = ['for'];
+              attributeChangedCallback(name, oldValue, newValue) { console.log(`${name} ${oldValue} ${newValue}`); }
+            }
+            customElements.define('watch-label', WatchLabel, { extends: 'label' });
+            const element = document.createElement('watch-el');
+            element.translate = false;
+            element.contentEditable = 'true';
+            const label = document.createElement('label', { is: 'watch-label' });
+            label.htmlFor = 'x';
+            console.log(`${element.translate} ${element.isContentEditable} ${label.htmlFor}`);
+            console.log(`${document.defaultView === window} ${document.defaultView.document === document}`);
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            console.log(`${svg instanceof SVGSVGElement} ${circle instanceof SVGElement} ${!(circle instanceof HTMLElement)}`);
+            const form = document.createElement('form');
+            form.append(document.createElement('input'), document.createElement('div'), document.createElement('select'));
+            document.body.append(form);
+            const fieldset = document.createElement('fieldset');
+            fieldset.append(document.createElement('textarea'));
+            document.body.append(fieldset);
+            console.log(`${form.elements.length} ${fieldset.elements.length} ${form.elements[1].localName === 'select'}`);
+            class MyArticle extends HTMLElement {}
+            customElements.define('my-article', MyArticle, { extends: 'article' });
+            const article = new MyArticle();
+            console.log(`${article.localName} ${article instanceof MyArticle}`);
+            """));
+    }
+
+    [Fact]
     public void Define_upgrades_and_runs_the_lifecycle_callbacks()
     {
         Assert.Equal(

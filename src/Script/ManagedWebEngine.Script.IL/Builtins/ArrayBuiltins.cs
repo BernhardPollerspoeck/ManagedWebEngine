@@ -934,10 +934,16 @@ internal sealed partial class Realm
 
     private string Join(JsObject o, string separator)
     {
-        if (!_joining.Add(o))
+        // The cycle check: the arrays being joined form a short stack, so a scan beats hashing each new array (#1636).
+        foreach (var joining in _joining)
         {
-            return string.Empty;
+            if (ReferenceEquals(joining, o))
+            {
+                return string.Empty;
+            }
         }
+
+        _joining.Add(o);
 
         try
         {
@@ -968,11 +974,11 @@ internal sealed partial class Realm
         }
         finally
         {
-            _joining.Remove(o);
+            _joining.RemoveAt(_joining.Count - 1);
         }
     }
 
-    private readonly HashSet<JsObject> _joining = new(ReferenceEqualityComparer.Instance);
+    private readonly List<JsObject> _joining = [];
 
     private JsArray NewArray(object[] args, JsObject prototype)
     {

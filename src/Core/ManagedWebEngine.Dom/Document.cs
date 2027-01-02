@@ -534,11 +534,29 @@ public sealed class Document : Node
         }
     }
 
+    private readonly HashSet<Element> _styleSheetElements = [];
+
+    /// <summary>
+    /// The HTML style and link elements of the document tree (not of shadow trees) in tree order (#1616): kept as they are
+    /// inserted and removed, so the document's sheets are collected without walking the document.
+    /// </summary>
+    public List<Element> StyleSheetElements()
+    {
+        var elements = _styleSheetElements.ToList();
+        elements.Sort(Range.CompareTreeOrder);
+        return elements;
+    }
+
     internal void RegisterIds(Node root)
     {
         if (root is Element element && element.Id is { } id)
         {
             AddId(id, element);
+        }
+
+        if (root is Element { IsStyleSheetElement: true } sheetElement)
+        {
+            _styleSheetElements.Add(sheetElement);
         }
 
         for (var child = root.FirstChild; child is not null; child = child.NextSibling)
@@ -552,6 +570,11 @@ public sealed class Document : Node
         if (root is Element element && element.Id is { } id)
         {
             RemoveId(id, element);
+        }
+
+        if (root is Element { IsStyleSheetElement: true } sheetElement)
+        {
+            _styleSheetElements.Remove(sheetElement);
         }
 
         for (var child = root.FirstChild; child is not null; child = child.NextSibling)
@@ -591,6 +614,12 @@ public sealed class Document : Node
 
     /// <summary>True once an element of this document got a shadow root: only then do mutations look at slots (fine seam).</summary>
     public bool HasShadowRoots { get; internal set; }
+
+    /// <summary>
+    /// True once an HTML element of this document got a form attribute: only then can a control outside a form belong to it,
+    /// so only then does the style engine's :default search more than the form itself (#1619).
+    /// </summary>
+    public bool HasFormAttributes { get; internal set; }
 
     internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
 

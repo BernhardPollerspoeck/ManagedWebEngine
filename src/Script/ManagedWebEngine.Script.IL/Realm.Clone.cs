@@ -306,11 +306,11 @@ internal sealed partial class Realm
         switch (value)
         {
             case ClonedWasmModule wasmModule:
-                return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
+                return memo[value] = WasmApi?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
             case ClonedWasmMemory wasmMemory:
                 return memo[value] = !_options.CrossOriginIsolated
                     ? throw CloneError("A shared WebAssembly.Memory cannot be received without self.crossOriginIsolated.")
-                    : _wasm?.WrapMemory(wasmMemory.Memory) ?? throw CloneError("A WebAssembly.Memory could not be recreated.");
+                    : WasmApi?.WrapMemory(wasmMemory.Memory) ?? throw CloneError("A WebAssembly.Memory could not be recreated.");
             case ClonedArrayBuffer { Shared: true } shared:
                 if (!_options.CrossOriginIsolated)
                 {

@@ -31,6 +31,8 @@ public sealed class LanguageTests
     [InlineData("true ? 'yes' : 'no'", "yes")]
     [InlineData("['x' in {x: 1}, 'y' in {x: 1}, [] instanceof Array, {} instanceof Array]", "true,false,true,false")]
     [InlineData("`a${1 + 1}b${'c'}`", "a2bc")]
+    [InlineData("(function () { var a = [1, [2, 3]]; a.push(a); a[1].push(a); return a.join('-') + '/' + [a, a].join(); })()", "1-2,3,-/1,2,3,,,1,2,3,,")]
+    [InlineData("(function () { var p = { a: 1, b: 2 }; var o = Object.create(p); Object.defineProperty(o, 'a', { value: 0, enumerable: false }); o.c = 3; Object.prototype.z = 1; var keys = []; for (var k in o) keys.push(k); for (var k in { toString: 1 }) keys.push(k); for (var k in { b: 1, 2: 1, a: 1, 1: 1 }) keys.push(k); delete Object.prototype.z; return keys.join(''); })()", "cbztoStringz12baz")]
     public void Expressions(string expression, string expected) => Assert.Equal(expected, Run($"console.log(String({expression}));"));
 
     [Fact]

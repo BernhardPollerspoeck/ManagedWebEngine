@@ -113,11 +113,30 @@ public sealed class LayoutEngine : ILayoutEngine
     // content of the nearest positioned (or transformed) ancestor is. Transformed fragments count with their transformed
     // bounds; toDocument maps untransformed to document coordinates. Inside a transformed box a fixed box behaves like an
     // absolute one (the transformed box is its containing block, CSS Transforms 1, §6).
+    // insideTransform is whether a transformed ancestor fragment holds the fragment. A subtree without out-of-flow and
+    // transformed boxes counts with its cached extent (#1620, LocalExtent), so after a small change only the new fragments
+    // and the paths to the out-of-flow and transformed boxes are walked.
     private static Size Extend(Size extent, Fragment fragment, float originX, float originY, Matrix3D toDocument, bool clipped = false,
-        bool containingBlockClipped = false)
+        bool containingBlockClipped = false, bool insideTransform = false)
     {
+        if (!fragment.ContainsOutOfFlow)
+        {
+            if (clipped)
+            {
+                // Nothing below escapes the clip.
+                return extent;
+            }
+
+            if (toDocument.IsIdentity && !fragment.ContainsTransform)
+            {
+                var local = LocalExtent(fragment);
+                return new Size(Math.Max(extent.Width, originX + fragment.Offset.X + local.X),
+                    Math.Max(extent.Height, originY + fragment.Offset.Y + local.Y));
+            }
+        }
+
         var position = fragment is BoxFragment box ? box.Style.Position : Position.Static;
-        if (position == Position.Fixed && !InsideTransform(fragment))
+        if (position == Position.Fixed && !insideTransform)
         {
             return extent;
         }
@@ -168,25 +187,42 @@ public sealed class LayoutEngine : ILayoutEngine
             LineFragment line => line.Children,
             _ => [],
         };
+        var childInsideTransform = insideTransform || fragment is BoxFragment { Style.HasTransform: true } and not { Box: InlineBox };
         foreach (var child in children)
         {
-            extent = Extend(extent, child, x, y, toDocument, childClipped, childContainingBlockClipped);
+            extent = Extend(extent, child, x, y, toDocument, childClipped, childContainingBlockClipped, childInsideTransform);
         }
 
         return extent;
     }
 
-    // Whether a transformed box contains the fragment's box: it is then the containing block of a fixed box.
-    private static bool InsideTransform(Fragment fragment)
+    // The right and bottom edges of a fragment without out-of-flow and transformed boxes below it, and of its descendants
+    // outside clips, relative to its parent's border box less its offset; cached on the fragment, which is immutable.
+    private static Point LocalExtent(Fragment fragment)
     {
-        for (var parent = (fragment as BoxFragment)?.Box.Parent; parent is not null; parent = parent.Parent)
+        if (fragment.HasExtent)
         {
-            if (parent.Style.HasTransform && parent is not InlineBox)
-            {
-                return true;
-            }
+            return fragment.Extent;
         }
 
-        return false;
+        var right = fragment.Size.Width;
+        var bottom = fragment.Size.Height;
+        var children = fragment switch
+        {
+            BoxFragment { ClipsOverflow: true } => [],
+            BoxFragment parent => parent.Children,
+            LineFragment line => line.Children,
+            _ => [],
+        };
+        foreach (var child in children)
+        {
+            var local = LocalExtent(child);
+            right = Math.Max(right, child.Offset.X + local.X);
+            bottom = Math.Max(bottom, child.Offset.Y + local.Y);
+        }
+
+        fragment.Extent = new Point(right, bottom);
+        fragment.HasExtent = true;
+        return fragment.Extent;
     }
 }
