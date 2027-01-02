@@ -273,12 +273,35 @@ internal sealed partial class DomBindings
             end = Endpoint(WebIdl.Arg(args, 2));
         }
 
-        var (startTime, endTime) = UserTiming.Measure(options is not null, start, end, duration, performance.Now(),
-            mark => performance.Entries.LastOrDefault(entry => entry.EntryType == "mark" && entry.Name == mark)?.StartTime);
+        var (startTime, endTime) = UserTiming.Measure(options is not null, start, end, duration, performance.Now(), MarkTime);
         var entry = new PerformanceEntryData(name, "measure", startTime, endTime - startTime, detail);
         AddEntry(performance, entry);
         return Wrap(entry);
+
+        // User Timing 3, "convert a mark to a timestamp", as Jint's: in a window a name of PerformanceTiming is its time,
+        // navigationStart 0 (NewsSite-Next of Speedometer measures from it, #1624), the others are not kept (InvalidAccessError);
+        // otherwise the latest mark of the name, null for none.
+        double? MarkTime(string mark)
+        {
+            if (!_worker && Array.IndexOf(TimingNames, mark) >= 0)
+            {
+                return mark == "navigationStart"
+                    ? 0
+                    : throw new DomException("InvalidAccessError", $"Failed to execute 'measure' on 'Performance': '{mark}' is empty: either the event hasn't happened yet, or it would provide cross-origin timing information.");
+            }
+
+            return performance.Entries.LastOrDefault(entry => entry.EntryType == "mark" && entry.Name == mark)?.StartTime;
+        }
     }
+
+    /// <summary>The read-only attributes of PerformanceTiming (Navigation Timing 1), which measure() takes as marks in a window.</summary>
+    private static readonly string[] TimingNames =
+    [
+        "navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart",
+        "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart", "requestStart", "responseStart", "responseEnd",
+        "domLoading", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete", "loadEventStart",
+        "loadEventEnd",
+    ];
 
     /// <summary>A start or end of measure(): a mark's name (a string) or a time; null when absent.</summary>
     private static UserTiming.Endpoint? Endpoint(object value) => value switch

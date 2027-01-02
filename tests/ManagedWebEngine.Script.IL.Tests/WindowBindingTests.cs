@@ -177,11 +177,15 @@ public sealed class WindowBindingTests
             console.log(m.startTime, m.duration, m instanceof PerformanceMeasure, performance.getEntriesByType('mark').length,
               performance.getEntriesByName('a')[0].detail.x, typeof performance.now(), performance.timeOrigin > 0);
             try { performance.measure('x', 'missing'); } catch (e) { console.log(e.name); }
+            // A name of PerformanceTiming, as Jint's (#1624): navigationStart is 0, the others are not kept.
+            const n = performance.measure('n', 'navigationStart', 'b');
+            console.log(n.startTime, n.duration);
+            try { performance.measure('y', 'domComplete'); } catch (e) { console.log(e.name); }
             performance.clearMarks('a');
             console.log(performance.getEntries().map(e => e.name).join());
             """);
         _host.RunEventLoop(realm);
-        Assert.Equal(["10 15 true 2 1 number true", "SyntaxError", "a-b,b", "observed mark:a,measure:a-b,mark:b"], _host.Lines);
+        Assert.Equal(["10 15 true 2 1 number true", "SyntaxError", "0 25", "InvalidAccessError", "n,a-b,b", "observed measure:n,mark:a,measure:a-b,mark:b"], _host.Lines);
     }
 
     [Fact]

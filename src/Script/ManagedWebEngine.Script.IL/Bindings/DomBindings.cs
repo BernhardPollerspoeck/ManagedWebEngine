@@ -18,8 +18,12 @@ internal sealed partial class DomBindings
     /// <summary>The network bindings, whose DataTransfer a ClipboardEvent's clipboardData is (#1494); set once they exist.</summary>
     public NetworkBindings? DataTransfers { get; set; }
 
+    /// <summary>Whether this is a dedicated worker's global scope (no window; #1493).</summary>
+    private readonly bool _worker;
+
     public DomBindings(Realm realm, Document document, bool worker = false)
     {
+        _worker = worker;
         _wrappers = new WrapperCache(this);
         Realm = realm;
         Document = document;
