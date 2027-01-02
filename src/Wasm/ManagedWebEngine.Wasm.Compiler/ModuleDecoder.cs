@@ -519,8 +519,9 @@ internal static class ModuleDecoder
             throw WasmReader.Malformed("integer too large", offset);
         }
 
-        var minimum = reader.U32();
-        return flags == 1 ? new WasmLimits(minimum, reader.U32()) : new WasmLimits(minimum);
+        // Limits are u64 in the binary format of 3.0 for both address types; the validator bounds them (memory size, table size).
+        var minimum = reader.U64();
+        return flags == 1 ? new WasmLimits(minimum, reader.U64()) : new WasmLimits(minimum);
     }
 
     private static WasmGlobalType ReadGlobalType(WasmReader reader)
@@ -561,6 +562,9 @@ internal static class ModuleDecoder
                 0x7C or 0x7D or 0x7E => new ConstInstr(opcode, 0, 0, 0, 0, WasmValueType.I64, at),
                 0xFB => ReadGcConstInstr(reader, at),
                 0xFD => ReadV128Const(reader, at),
+                // A byte that is no instruction at all makes the module malformed; an instruction that is not constant, invalid.
+                0x16 or 0x17 or 0x1D or 0x1E or 0x27 or (>= 0xC5 and <= 0xCF) or (>= 0xD7 and <= 0xFA) or 0xFF
+                    => throw WasmReader.Malformed("illegal opcode", at),
                 _ => throw WasmReader.Invalid("constant expression required", at),
             });
         }

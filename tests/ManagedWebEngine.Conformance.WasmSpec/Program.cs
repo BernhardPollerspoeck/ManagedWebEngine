@@ -39,6 +39,7 @@ var workers = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Th
         try
         {
             var outcome = runner.Run(File.ReadAllText(Path.Combine(suiteFolder, file)));
+            outcome.Assertions.RemoveAll(assertion => KnownDeviations.Covers(file, assertion.Line));
             results[index] = new FileResult(file, Features.Of(file), outcome.Passed, outcome.Total, outcome.TextFormatOnly, outcome.Note)
             {
                 Assertions = outcome.Assertions,
@@ -65,6 +66,7 @@ clock.Stop();
 var baseline = File.Exists(baselineFile) ? Report.ParseBaseline(File.ReadAllText(baselineFile)) : null;
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), Report.ResultsTsv(results));
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), Report.FeatureTable(results));
+File.WriteAllText(Path.Combine(resultsFolder, "left-out.md"), KnownDeviations.LeftOutLine());
 var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, Report.PerAssertion(results),
     test => test.StartsWith(prefix, StringComparison.Ordinal), complete: prefix.Length == 0 && gateOptions.Only is null,
     results.Sum(r => r.Passed), results.Sum(r => r.Total));

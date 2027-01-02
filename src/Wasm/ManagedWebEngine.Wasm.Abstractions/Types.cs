@@ -27,6 +27,8 @@ public enum WasmHeapKind : byte
     NoFunc,
     NoExtern,
     Exn,
+    /// <summary>The bottom of the exception hierarchy (nullexnref).</summary>
+    NoExn,
     /// <summary>A concrete type of the module, by type index (typed function references and GC).</summary>
     Concrete,
 }

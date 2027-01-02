@@ -55,4 +55,14 @@ public sealed class ReportTests
 
         Assert.Equal(new Dictionary<string, string> { ["core/i32.wast\t10"] = "pass", ["core/i32.wast\t12"] = "fail" }, Report.PerAssertion([file]));
     }
+
+    [Fact]
+    public void The_threads_assertions_that_contradict_core_3_0_are_left_out_and_named()
+    {
+        Assert.True(KnownDeviations.Covers("proposals/threads/imports.wast", 309));
+        Assert.True(KnownDeviations.Covers("proposals/threads/imports.wast", 317));
+        Assert.False(KnownDeviations.Covers("proposals/threads/imports.wast", 305));
+        Assert.False(KnownDeviations.Covers("core/imports.wast", 309));
+        Assert.Contains("`proposals/threads/imports.wast` lines 309, 313, 317", KnownDeviations.LeftOutLine());
+    }
 }

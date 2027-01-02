@@ -208,7 +208,9 @@ public static class WasmEncoder
                 WriteElement(s, segment);
             }
         });
-        if (module.Data.Count > 0 && UsesDataIndices(module))
+        // Code that names a data segment needs the data count section, also without segments: then the validator reports
+        // the unknown data segment, as the text module's own validation does.
+        if (UsesDataIndices(module))
         {
             Section(w, 12, 1, s => s.U32((uint)module.Data.Count), withCount: false);
         }

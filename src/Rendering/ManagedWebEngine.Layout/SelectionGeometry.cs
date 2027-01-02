@@ -176,7 +176,8 @@ internal static class SelectionGeometry
         var children = fragment switch
         {
             BoxFragment box => box.Children,
-            LineFragment line => line.Children,
+            // A line cut by text-overflow: ellipsis places the caret in its whole text (#1607).
+            LineFragment line => (line.Unellipsized ?? line).Children,
             _ => [],
         };
         foreach (var child in children)

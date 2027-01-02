@@ -13,8 +13,16 @@ namespace ManagedWebEngine.Core;
 /// Frame delivery and input are the page's (<see cref="Page"/>); the pipeline paints the viewport at the scroll position.
 /// </summary>
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
-    ICompositor compositor, IPaintResources resources, ImageCache? images = null, Action<Document>? beforeStyle = null)
+    ICompositor compositor, IPaintResources resources, ImageCache? images = null, Action<Document>? beforeStyle = null,
+    Action<StyleUpdateStats>? afterStyle = null)
 {
+    // Every style update of the pipeline, with what it did handed to afterStyle (the page's counters, #1613).
+    private void UpdateStyles(Document document, in StyleEnvironment environment)
+    {
+        styleEngine.UpdateStyles(document, environment);
+        afterStyle?.Invoke(styleEngine.LastUpdate);
+    }
+
     // The compositor layers (#1201): the elements whose transform or opacity alone changed since the last frame get a layer
     // of their own in the next paint, so the following frames that change only these values composite the last display list
     // with new layer properties instead of painting again. What the layouts since the last frame changed is collected over
@@ -86,7 +94,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var environment = new StyleEnvironment(viewport, devicePixelRatio);
         animations?.RestoreBaseStyles();
         beforeStyle?.Invoke(document);
-        styleEngine.UpdateStyles(document, environment);
+        UpdateStyles(document, environment);
         var animated = TimelineUpdate.None;
         if (animations is not null)
         {
@@ -94,7 +102,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             if (animated.NeedsRestyle)
             {
                 // An animated inherited value: the children inherit it in a second style pass.
-                styleEngine.UpdateStyles(document, environment);
+                UpdateStyles(document, environment);
                 var second = animations.Update(document, restylePass: true);
                 animated = animated with { NeedsLayout = true, Changed = animated.Changed || second.Changed };
             }
@@ -183,7 +191,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     {
         var environment = PrintEnvironment(content);
         beforeStyle?.Invoke(document);
-        styleEngine.UpdateStyles(document, environment);
+        UpdateStyles(document, environment);
         var fragments = layoutEngine.Layout(document, new LayoutEnvironment(content, 1));
         fragments = ApplyContainerQueries(document, environment, 1, fragments);
         _lastFragments = null;
@@ -229,7 +237,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     public void EndPrint(Document document, Size viewport, float devicePixelRatio)
     {
         beforeStyle?.Invoke(document);
-        styleEngine.UpdateStyles(document, new StyleEnvironment(viewport, devicePixelRatio));
+        UpdateStyles(document, new StyleEnvironment(viewport, devicePixelRatio));
         document.MarkLayoutDirty();
         _lastFragments = null;
     }
@@ -260,7 +268,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
                 break;
             }
 
-            styleEngine.UpdateStyles(document, environment);
+            UpdateStyles(document, environment);
             fragments = layoutEngine.Layout(document, new LayoutEnvironment(environment.ViewportCssPx, devicePixelRatio));
         }
 

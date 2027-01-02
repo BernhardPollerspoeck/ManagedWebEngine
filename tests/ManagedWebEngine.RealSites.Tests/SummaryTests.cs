@@ -30,7 +30,10 @@ public class SummaryTests
     [Fact]
     public void With_layout_metrics_the_summary_has_the_style_and_layout_figures_per_site()
     {
-        var figures = new LayoutFigures(12, 340.4, 9, 1234.56, 2, 6120.2, 6000.1);
+        var figures = new LayoutFigures(12, 340.4, 9, 1234.56, 2, 6120.2, 6000.1, 45_000, "Insertion 17, Initial 1")
+        {
+            LongestTasks = [new LongTaskSplit(6000.1, 120.4, 2400.6, 3300, 44_000, 2, "Insertion, StyleSheets"), new LongTaskSplit(80, 75, 0, 0, 0, 0, "")],
+        };
         var engine = Loaded("engine", 4, 0, 0) with
         {
             Evidence = new PageEvidence(null, null, null, null, 1, 10, 20, 3, 6200, []) { Layout = figures },
@@ -42,10 +45,13 @@ public class SummaryTests
 
         var summary = Summary.Build(results, "140.0", null, RunOptions.Default with { LayoutMetrics = true }, "2026-12-22", TimeSpan.FromMinutes(1));
 
-        Assert.Contains("### Style and layout\n\n| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | Long tasks StyleLayout | their ms | longest ms |\n",
+        Assert.Contains("### Style and layout\n\n| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | Long tasks StyleLayout | their ms | longest ms | Restyled elements | Full style recalcs |\n",
             summary, StringComparison.Ordinal);
-        Assert.Contains("| wikipedia | ManagedWebEngine | 12 | 340 | 9 | 1235 | 2 | 6120 | 6000 |\n", summary, StringComparison.Ordinal);
-        Assert.Contains("| wikipedia | Firefox mask | - | - | - | - | - | - | - |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("| wikipedia | ManagedWebEngine | 12 | 340 | 9 | 1235 | 2 | 6120 | 6000 | 45000 | Insertion 17, Initial 1 |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("| wikipedia | Firefox mask | - | - | - | - | - | - | - | - | - |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("#### Longest tasks\n\n| Site | Run | Task ms | Script ms | Style ms | Layout ms | Restyled | Full recalcs |\n|---|---|---:|---:|---:|---:|---:|---|\n"
+            + "| wikipedia | ManagedWebEngine | 6000 | 120 | 2401 | 3300 | 44000 | 2 (Insertion, StyleSheets) |\n"
+            + "| wikipedia | ManagedWebEngine | 80 | 75 | 0 | 0 | 0 | - |\n", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("### Style and layout", Build(results), StringComparison.Ordinal);
     }
 
