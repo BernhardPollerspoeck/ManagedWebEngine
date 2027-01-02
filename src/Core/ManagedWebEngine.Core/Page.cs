@@ -43,6 +43,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private bool _navigating;
     private bool _frameTickPending;
 
+    // The top-level document whose first layout got a task of its own (#1649).
+    private Document? _firstLayoutTaskFor;
+
     private IRenderSurface? _surface;
     private long _frameId;
     private FrameBufferHandle? _unackedFrame;
@@ -1259,6 +1262,18 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         {
             // The inputs since the last frame changed nothing on screen: no latency for them (#1460).
             Performance.DropInputs();
+            return;
+        }
+
+        // The first layout of a new top-level document runs in a task of its own (#1649): the task that showed it parsed its
+        // sheets and styled it (BrowsingContext.InstallDocument) and ran its scripts; laying a large page out in the same task
+        // made one long task of style and layout (wikipedia: 10.8 s). The engine thread handles what is queued in between
+        // (input, network, timers) and then renders. Only on the engine thread: without its context there is no later task.
+        if (_top.Document is { } shown && shown != _firstLayoutTaskFor && RenderingPipeline.NeedsUpdate(shown)
+            && SynchronizationContext.Current is { } engineThread)
+        {
+            _firstLayoutTaskFor = shown;
+            engineThread.Post(static _ => { }, null);
             return;
         }
 

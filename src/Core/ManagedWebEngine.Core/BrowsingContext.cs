@@ -1429,6 +1429,14 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         var baseUrl = AdoptPolicies(document, fallbackBase, enginePage);
         var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
+        // The first style of the document (InstallDocument) runs in a task of its own (#1649), not in the one that parsed its
+        // inline sheets (and, with every sheet inline or cached, got the parsed document): the engine thread handles what is
+        // queued in between. Only on the engine thread, whose context Task.Yield posts to.
+        if (SynchronizationContext.Current is not null)
+        {
+            await Task.Yield();
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         _styleEngine.SetStyleSheets(document, sheets);
         document.TakeDocumentStyleSheetsDirty();
