@@ -5,3 +5,5 @@ TodoMVC-Backbone
 TodoMVC-JavaScript-ES5
 TodoMVC-JavaScript-ES6-Webpack-Complex-DOM
 TodoMVC-React-Redux
+TodoMVC-Svelte-Complex-DOM
+TodoMVC-WebComponents
