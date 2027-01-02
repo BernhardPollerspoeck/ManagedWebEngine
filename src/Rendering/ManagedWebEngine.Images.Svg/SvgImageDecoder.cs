@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using SkiaSharp;
 using Svg;
 using Svg.Skia;
+using Svg.Skia.TypefaceProviders;
 
 namespace ManagedWebEngine.Images.Svg;
 
@@ -9,11 +11,14 @@ namespace ManagedWebEngine.Images.Svg;
 /// no DTDs, external entities, images or elements.
 /// </summary>
 /// <remarks>
-/// The first SVG of a process pays for Svg.Skia's start: its parser's tables, the JIT of its drawing code and the first
-/// &lt;text&gt;. On the real sites of #1651 that was one raster of 0.9 to 1 s inside the paint task (a small badge with text),
-/// where the same badge drawn again takes about 10 ms. So the first decoder of a process warms Svg.Skia up on a thread pool
-/// thread while the page loads, and every decode waits for that warm-up to end first: Svg.Skia is never used from two
-/// threads at once, and an image exists only after a decode, so its rasters come after the warm-up too.
+/// On the real sites of #1651 one raster of a small badge with text took 0.9 to 1 s inside the paint task
+/// (docs/investigations/paint-tasks.md), for two reasons. Svg.Skia's own typeface providers answer a family list with
+/// families the system lacks (-apple-system, Segoe UI, ...) with nothing, 25 to 40 ms a call, and its fallback after that
+/// is slow; so the typefaces come from <see cref="FamilyListTypefaces"/>, which resolves the list itself, once per list and
+/// style. And the first SVG of a process pays for Svg.Skia's start (its parser's tables, the JIT of its drawing and text
+/// code); so the first decoder of a process warms Svg.Skia up on a thread pool thread while the page loads, and every
+/// decode waits for that warm-up to end first: Svg.Skia is never used from two threads at once, and an image exists only
+/// after a decode, so its rasters come after the warm-up too.
 /// </remarks>
 public sealed class SvgImageDecoder : IVectorImageDecoder
 {
@@ -83,6 +88,35 @@ public sealed class SvgImageDecoder : IVectorImageDecoder
         }
     }
 
+    /// <summary>
+    /// The typeface of a font-family list: its first family the system's font manager has (generic families such as
+    /// sans-serif and monospace through the system's aliases), else the default typeface in the same style; never null.
+    /// One lookup per list and style for the whole process; the typefaces live as long as the process, as the font
+    /// manager's own do.
+    /// </summary>
+    private sealed class FamilyListTypefaces : ITypefaceProvider
+    {
+        private static readonly ConcurrentDictionary<(string Families, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant), SKTypeface> Typefaces = new();
+
+        public static readonly IList<ITypefaceProvider> Providers = [new FamilyListTypefaces()];
+
+        public SKTypeface FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle) =>
+            Typefaces.GetOrAdd((fontFamily ?? "", fontWeight, fontWidth, fontStyle), static key =>
+            {
+                using var style = new SKFontStyle(key.Weight, key.Width, key.Slant);
+                foreach (var name in key.Families.Split(','))
+                {
+                    var family = name.Trim().Trim('"', '\'').Trim();
+                    if (family.Length > 0 && SKFontManager.Default.MatchFamily(family, style) is { } typeface)
+                    {
+                        return typeface;
+                    }
+                }
+
+                return SKTypeface.FromFamilyName(null, style) ?? SKTypeface.Default;
+            });
+    }
+
     private sealed class SvgImage : IVectorImage
     {
         private readonly SvgDocument _document;
@@ -118,6 +152,7 @@ public sealed class SvgImageDecoder : IVectorImageDecoder
             try
             {
                 using var svg = new SKSvg();
+                svg.Settings.TypefaceProviders = FamilyListTypefaces.Providers;
                 var picture = svg.FromSvgDocument(_document);
                 using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
                 using (var canvas = new SKCanvas(bitmap))

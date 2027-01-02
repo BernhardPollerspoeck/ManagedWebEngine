@@ -79,6 +79,35 @@ public abstract class VectorImageDecoderContract
     }
 
     [Fact]
+    public void Text_in_families_the_system_lacks_is_drawn_in_the_default_typeface()
+    {
+        // Black text on white: each of the listed families is missing, so the text falls back (#1651), drawn twice to see
+        // that the second raster of the same list and style draws it too.
+        var svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"><rect width="80" height="30" fill="#fff"/>
+            <text x="4" y="24" font-family="No Such Family,'Also Missing'" font-size="24" font-weight="700" fill="#000">WWW</text></svg>
+            """;
+        var image = CreateDecoder().Decode(System.Text.Encoding.UTF8.GetBytes(svg), "image/svg+xml");
+
+        foreach (var width in (int[])[80, 160])
+        {
+            var bitmap = image!.Rasterize(width, width * 30 / 80);
+
+            Assert.NotNull(bitmap);
+            var dark = 0;
+            for (var y = 0; y < bitmap.Height; y++)
+            {
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    dark += Pixel(bitmap, x, y)[1] < 64 ? 1 : 0;
+                }
+            }
+
+            Assert.True(dark > bitmap.Width * bitmap.Height / 50, $"{dark} dark pixels at {width}");
+        }
+    }
+
+    [Fact]
     public void Rasterize_of_an_empty_size_is_null()
     {
         var image = CreateDecoder().Decode(Fixture("red-blue-20x10.svg"), "image/svg+xml");
