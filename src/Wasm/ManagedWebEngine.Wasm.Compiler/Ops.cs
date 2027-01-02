@@ -817,4 +817,12 @@ internal static unsafe partial class Ops
     public static long I64ReinterpretF64(double x) => BitConverter.DoubleToInt64Bits(x);
     public static float F32ReinterpretI32(int x) => BitConverter.Int32BitsToSingle(x);
     public static double F64ReinterpretI64(long x) => BitConverter.Int64BitsToDouble(x);
+
+    // Signaling NaN constants of f32.const and f64.const (FunctionCompiler, opcodes 0x43 and 0x44): the JIT keeps a float
+    // constant as a double, which quiets a signaling NaN. Not inlined, so the constant stays out of the JIT's sight.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static float F32Constant(int bits) => BitConverter.Int32BitsToSingle(bits);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static double F64Constant(long bits) => BitConverter.Int64BitsToDouble(bits);
 }

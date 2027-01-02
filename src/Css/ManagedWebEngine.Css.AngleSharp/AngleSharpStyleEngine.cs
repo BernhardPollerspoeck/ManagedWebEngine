@@ -20,6 +20,17 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     // Per element, which of the rule set's :has() compounds it matched when it was last checked (#1234).
     private readonly ConditionalWeakTable<Element, HasMatches> _hasMatches = [];
 
+    // The parse caches of the restyle (#1617, contracts.md 9.151): style attributes, presentational hints and var()
+    // substitutions (as "property: substituted text"), each by its text, base URL and mode. Fixed budgets of entries and of
+    // characters, least recently used entries go; a text longer than MaxCachedText is parsed without the cache.
+    internal const int MaxCachedText = 4096;
+    private readonly LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> _styleAttributes = new(2048, 128 * 1024, MaxCachedText);
+    private readonly LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> _hints = new(512, 32 * 1024, MaxCachedText);
+    private readonly LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> _substitutions = new(4096, 256 * 1024, MaxCachedText);
+
+    /// <summary>How many times the parser was asked for the declarations of a style attribute, a hint or a var() substitution (for the cache tests).</summary>
+    internal int DeclarationParses { get; private set; }
+
     public AngleSharpStyleEngine(ICssParser parser)
     {
         ArgumentNullException.ThrowIfNull(parser);
@@ -34,7 +45,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var state = _documents.GetOrCreateValue(document);
         state.Sheets = [_userAgentSheet, .. sheets];
         state.Rules = null;
-        document.MarkSubtreeStyleDirty();
+        document.MarkSubtreeStyleDirty(FullStyleCause.StyleSheets);
     }
 
     public void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets)
@@ -44,7 +55,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var state = _shadowRoots.GetOrCreateValue(root);
         state.Sheets = [.. sheets];
         state.Rules = null;
-        root.Host.MarkSubtreeStyleDirty();
+        root.Host.MarkSubtreeStyleDirty(FullStyleCause.StyleSheets);
     }
 
     public void SetStyleAttributeFilter(Document document, Func<Element, string, bool>? allow)
@@ -65,7 +76,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var matched = MatchRules(element, ScopeOf(element, rules, state.Environment), new StyleContext(state.Environment, null))
             .Where(m => m.Selector.PseudoElement == PseudoElement.None).ToList();
         var styleAttribute = StyleAttributeOf(element);
-        var hints = PresentationalHints.Of(element, _parser, state.Environment);
+        var hints = HintsOf(element, state.Environment);
         var entries = CascadeEntries(matched, PseudoElement.None, hints, styleAttribute);
         var winners = new Dictionary<PropertyId, (int Source, int Index)>();
         foreach (var entry in entries)
@@ -125,14 +136,33 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     private DeclarationBlock? StyleAttributeOf(Element element) =>
         element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
-            ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
+            ? ParseCached(_styleAttributes, text, element.NodeDocument.Url, element.NodeDocument.Mode)
             : null;
+
+    private DeclarationBlock? HintsOf(Element element, StyleEnvironment environment) =>
+        PresentationalHints.Text(element, _parser, environment) is { } css ? ParseCached(_hints, css, element.NodeDocument.Url, element.NodeDocument.Mode) : null;
+
+    // The declarations of one var() substitution: the unresolved value's property with the substituted text.
+    private DeclarationBlock ParseSubstitution(CssUnresolved value, string text, DocumentMode mode) =>
+        ParseCached(_substitutions, value.Property + ": " + text, value.BaseUrl, mode);
+
+    // The parsed blocks are immutable records, so elements with the same text share one.
+    private DeclarationBlock ParseCached(LruCache<(string Text, Url BaseUrl, DocumentMode Mode), DeclarationBlock> cache, string text, Url baseUrl, DocumentMode mode) =>
+        cache.GetOrAdd((text, baseUrl, mode), text.Length, this, static (key, engine) => engine.Parse(key.Text, key.BaseUrl, key.Mode));
+
+    private DeclarationBlock Parse(string text, Url baseUrl, DocumentMode mode)
+    {
+        DeclarationParses++;
+        return _parser.ParseDeclarations(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode });
+    }
 
     private bool StyleAttributeAllowed(Element element, string text) =>
         !_documents.TryGetValue(element.NodeDocument, out var state) || state.StyleAttributeFilter is not { } allow || allow(element, text);
 
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
+
+    public StyleUpdateStats LastUpdate { get; private set; }
 
     public bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => MediaEvaluator.Matches(media, environment);
 
@@ -294,8 +324,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         RestyledElements = 0;
         var state = _documents.GetOrCreateValue(document);
         state.Sheets ??= [_userAgentSheet];
-        var full = !state.Updated || state.Environment != environment;
-        if (state.Rules is null || state.Environment != environment)
+        var environmentChanged = state.Environment != environment;
+        var full = !state.Updated || environmentChanged;
+        // Why the whole document is styled again (#1613): the causes the DOM noted, the first style, a new environment.
+        var causes = document.TakeFullStyleCauses();
+        causes = !state.Updated ? FullStyleCause.Initial : causes | (environmentChanged ? FullStyleCause.Viewport : FullStyleCause.None);
+        if (state.Rules is null || environmentChanged)
         {
             state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = state.ContainerSizes };
             state.UsesContainerUnits = false;
@@ -319,6 +353,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
+        LastUpdate = new StyleUpdateStats(RestyledElements, causes | context.FullStyleCauses);
     }
 
     public IReadOnlyCollection<Element> GetQueryContainers(Document document)
@@ -672,9 +707,20 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return;
         }
 
-        UpdateChildList(parentNode.ChildNodes.GetEnumerator(), parentStyle, forced || ForcesChildren(parentNode, scope, context),
+        var forceChildren = !forced && ForcesChildren(parentNode, scope, context);
+        if (forceChildren && IsPageRoot(parentNode))
+        {
+            // All children of the document, its root element or the body: the whole page (#1613).
+            context.FullStyleCauses |= (parentNode.Flags & NodeFlags.ChildListStyleDirty) != 0 ? FullStyleCause.Insertion : FullStyleCause.Attribute;
+        }
+
+        UpdateChildList(parentNode.ChildNodes.GetEnumerator(), parentStyle, forced || forceChildren,
             scope.Rules.HasLooksAtSiblings && (parentNode.Flags & NodeFlags.ChildStyleDirty) != 0, scope, context);
     }
+
+    // The document, its root element or the body: their subtree is the whole page (as Node.MarkSubtreeStyleDirty notes it).
+    private static bool IsPageRoot(Node node) =>
+        node is Document || node.ParentNode is Document || (node is Element { IsHtml: true, LocalName: "body" } && node.ParentNode?.ParentNode is Document);
 
     // True if all children of the node are restyled with their subtrees (#1615): a child was inserted or removed and some
     // selector is structural (:nth-*, :first/last/only-*, +, ~, :checked, :default, :indeterminate, the validity
@@ -749,6 +795,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var flags = element.Flags;
         var changedState = element.ChangedState;
         var invalidation = (flags & NodeFlags.AttributeStyleDirty) != 0 ? scope.InvalidationFor(element, context) : Invalidation.None;
+        var attributeSubtree = (invalidation & Invalidation.Subtree) != 0;
         if ((flags & NodeFlags.ChildListStyleDirty) != 0 && scope.DependsOnChildren(element))
         {
             // :empty or the validity of the element may have changed with its children: the element, its subtree and for
@@ -776,6 +823,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             // dir=auto takes the direction from the text of all descendants, and the descendants without a dir take its
             // direction (:dir()).
             invalidation |= Invalidation.Self | Invalidation.Subtree;
+        }
+
+        if (!forced && (invalidation & Invalidation.Subtree) != 0 && IsPageRoot(element))
+        {
+            // The root element's or the body's subtree is the whole page (#1613).
+            context.FullStyleCauses |= attributeSubtree ? FullStyleCause.Attribute : FullStyleCause.Insertion;
         }
 
         var old = ElementStyle.Of(element);
@@ -993,10 +1046,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
         var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
         var matched = MatchRules(element, scope, context);
-        var styleAttribute = element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
-            ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
-            : null;
-        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var styleAttribute = StyleAttributeOf(element);
+        var hints = HintsOf(element, context.Environment);
         var result = new List<ComputedKeyframe>(keyframes.Count);
         foreach (var (offset, declarations) in keyframes)
         {
@@ -1013,7 +1064,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     {
         var matched = MatchRules(element, scope, context);
         var styleAttribute = StyleAttributeOf(element);
-        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var hints = HintsOf(element, context.Environment);
         var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
         return new ElementStyle(
             style,
@@ -1091,7 +1142,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             cascadeOrder[property] = int.MaxValue;
         }
 
-        VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
+        var mode = element.NodeDocument.Mode;
+        VarSubstitution.Substitute(values, customProperties, (value, text) => ParseSubstitution(value, text, mode));
         var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder);
         return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
     }
@@ -1276,6 +1328,9 @@ internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
 
     /// <summary>The rules of one of the document's shadow trees use :host-context() (#1615): a change restyles the subtree.</summary>
     public bool UsesHostContext { get; init; }
+
+    /// <summary>The causes of a full style recalculation the traversal found itself (#1613, #1615): the whole page restyled for a change.</summary>
+    public FullStyleCause FullStyleCauses { get; set; }
 }
 
 /// <summary>

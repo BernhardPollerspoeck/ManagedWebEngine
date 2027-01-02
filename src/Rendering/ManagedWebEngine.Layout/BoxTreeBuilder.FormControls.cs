@@ -68,6 +68,9 @@ public sealed partial class BoxTreeBuilder
             case FormControlKind.TextArea:
                 control = BuildTextArea(element, control, children);
                 break;
+            case FormControlKind.Meter:
+                // The meter's bar has no content: the paint phase draws it in the control's content box.
+                break;
         }
 
         if (element.FormState?.ValidationMessage is { Length: > 0 } message)
@@ -317,7 +320,8 @@ public sealed partial class BoxTreeBuilder
     private ComputedStyle BuildTextArea(Element element, ComputedStyle control, List<Box> children)
     {
         var text = element.FormState?.Value ?? element.TextContent ?? string.Empty;
-        var placeholder = element.GetAttribute(AttributeNames.Placeholder);
+        // The placeholder's line breaks (CR LF, CR or LF) are line breaks (HTML 4.10.11).
+        var placeholder = element.GetAttribute(AttributeNames.Placeholder)?.Replace("\r\n", "\n").Replace('\r', '\n');
         if (text.Length > 0)
         {
             children.Add(new TextBox(null, ComputedStyle.InheritFrom(control), text));

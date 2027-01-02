@@ -502,6 +502,40 @@ internal sealed partial class Page
         return false;
     }
 
+    /// <summary>
+    /// The activation behaviour of <paramref name="target"/>, the activation target of a script's <c>element.click()</c> no
+    /// listener canceled (#1614; the checkbox, radio and label steps are the bindings' own, ClickOperations): a link is followed,
+    /// a submit or reset button, a summary or a popover invoker acts as after a click of the mouse. The engine's own pages get
+    /// nothing (the actions of the warning pages are the user's), and a file input asks for files only with transient
+    /// activation (as in Chrome).
+    /// </summary>
+    internal void ActivateScriptClick(BrowsingContext context, Element target)
+    {
+        if (context.UrlWarning is not null || context.CertificateWarning is not null || context.UserAgentMaskWarning is not null)
+        {
+            return;
+        }
+
+        if (target.LocalName is HtmlNames.A or HtmlNames.Area)
+        {
+            if (context.BaseUrl is { } baseUrl && ResolveLink(target, baseUrl) is { } link)
+            {
+                FollowLink(context, target, link);
+            }
+        }
+        else if (target.LocalName == "input" && Forms.InputType(target) == "file")
+        {
+            if (!Forms.IsDisabled(target) && HasTransientActivation)
+            {
+                RequestFiles(context, target);
+            }
+        }
+        else
+        {
+            Click(context, target, Modifiers.None);
+        }
+    }
+
     /// <summary>The activation behaviour of a clicked control.</summary>
     private void Click(BrowsingContext context, Element control, Modifiers modifiers)
     {

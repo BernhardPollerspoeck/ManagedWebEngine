@@ -14,6 +14,9 @@
   input[type=checkbox][checked] { background: #5b8; }
   .primary { padding: 10px 24px; border: none; border-radius: 20px; background: #2a7; color: #fff; font-weight: bold; }
   .plain { border: 0; padding: 4px; background: #ddd; }
+  /* The meter (#1607) keeps its widget look: this page's appearance: none covers the other controls only. */
+  meter { width: 120px; }
+  .cut { appearance: auto; width: 240px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -26,5 +29,15 @@
      <input type="checkbox"> Not subscribed</p>
   <p><button class="primary">Send</button> <input class="plain" type="reset"></p>
 </form>
+<h2>Meters and cut text</h2>
+<!-- #1607: the meter with appearance auto, none and right to left; a cut line at its start and scrolled to its end. -->
+<p>Disk <meter value="0.5"></meter> Battery <meter value="0.9" low="0.6" high="0.7" style="appearance: none"></meter>
+  <span dir="rtl">Upload <meter value="0.25"></meter></span></p>
+<p><textarea class="cut" rows="1">A long line that ends with an ellipsis until it is scrolled to its end</textarea></p>
+<p><textarea class="cut" rows="1" id="scrolled">A long line that ends with an ellipsis until it is scrolled to its end</textarea></p>
+<script>
+  const scrolled = document.getElementById('scrolled');
+  scrolled.scrollLeft = scrolled.scrollWidth;
+</script>
 </body>
 </html>

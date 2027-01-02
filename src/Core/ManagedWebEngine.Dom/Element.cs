@@ -596,7 +596,7 @@ public class Element : Node
 
         if (affectsSubtree)
         {
-            MarkSubtreeStyleDirty();
+            MarkSubtreeStyleDirty(FullStyleCause.Attribute);
         }
         else
         {
@@ -610,10 +610,10 @@ public class Element : Node
                 // Too many changes since the last style update (an element out of the document, changed in a loop): the
                 // element is restyled as a whole, with its subtree and its siblings.
                 ClearChangedAttributes();
-                MarkSubtreeStyleDirty();
+                MarkSubtreeStyleDirty(FullStyleCause.Attribute);
                 if (ParentNode is { } parent)
                 {
-                    parent.MarkSubtreeStyleDirty();
+                    parent.MarkSubtreeStyleDirty(FullStyleCause.Attribute);
                 }
             }
             else

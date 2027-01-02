@@ -105,6 +105,19 @@ public sealed class BidiTestFileTests
         Assert.True(failures.Count == 0, $"{failures.Count} of {cases} lines differ, e.g.:\n" + string.Join("\n", failures.Take(25)));
     }
 
+    [Fact]
+    public void A_paragraph_separator_ends_a_paragraph_that_is_resolved_on_its_own()
+    {
+        // P1 (#1607): the full stop between two Hebrew letters on either side of a line feed stays left-to-right.
+        var text = "a \u05d0.\n\u05d0 b";
+        var levels = new byte[text.Length];
+
+        var paragraph = new UnicodeBidiResolver().ResolveLevels(text, TextDirection.Ltr, levels);
+
+        Assert.Equal(0, paragraph);
+        Assert.Equal([0, 0, 1, 0, 0, 1, 0, 0], levels);
+    }
+
     // Compares the levels per code point (x: removed by X9, not compared) and the visual order of the kept code points.
     private static string? Check(UnicodeBidiResolver resolver, string text, TextDirection? direction, byte? paragraphLevel,
         string[] expectedLevels, string[] expectedOrder)

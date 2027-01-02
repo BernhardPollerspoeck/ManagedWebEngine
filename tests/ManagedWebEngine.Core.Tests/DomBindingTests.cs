@@ -23,6 +23,87 @@ public sealed class DomBindingTests
         """;
 
     [Fact]
+    public void InnerHTML_and_setHTMLUnsafe_of_elements_and_shadow_roots_make_one_record_each()
+    {
+        // The setters replace all children with the parsed fragment (DOM "replace all", #1614): one childList record each.
+        var log = Run("""
+            const main = document.getElementById('main');
+            main.innerHTML = '<u>0</u>';
+            const observer = new MutationObserver(() => {});
+            observer.observe(main, { childList: true });
+            main.innerHTML = '<b>x</b><i>y</i>';
+            const host = document.createElement('div');
+            main.append(host);
+            const root = host.attachShadow({ mode: 'open' });
+            observer.observe(root, { childList: true });
+            root.innerHTML = '<p>1</p>';
+            root.innerHTML = '<p>2</p><p>3</p>';
+            root.setHTMLUnsafe('');
+            main.setHTMLUnsafe('<s>z</s>');
+            log(observer.takeRecords().map(r => r.target.nodeName + ' +' + r.addedNodes.length + ' -' + r.removedNodes.length).join(', '));
+            """).Log;
+
+        Assert.Equal(["DIV +2 -1, DIV +1 -0, #document-fragment +1 -0, #document-fragment +2 -1, #document-fragment +0 -2, DIV +1 -3"], log);
+    }
+
+    [Fact]
+    public void Console_assert_logs_an_error_only_for_a_false_condition()
+    {
+        // Speedometer's runner asserts before it reads its result (#1614).
+        var log = Run("""
+            console.assert(true, 'no');
+            console.assert(false, 'x', 2);
+            console.assert(0);
+            """).Log;
+
+        Assert.Equal(["Error: Assertion failed: x 2", "Error: Assertion failed"], log);
+    }
+
+    [Fact]
+    public void ReplaceChildren_replaces_all_children_and_checks_the_hierarchy_first()
+    {
+        // ParentNode.replaceChildren (DOM standard, #1614) on an element, a document fragment and a document.
+        var log = Run("""
+            const main = document.getElementById('main');
+            const keep = main.firstElementChild;
+            main.replaceChildren(keep, 'text', document.createElement('i'));
+            log(main.childNodes.length, main.firstChild === keep, main.childNodes[1].data, main.lastChild.tagName);
+            main.replaceChildren();
+            log(main.childNodes.length);
+            const fragment = document.createDocumentFragment();
+            fragment.append('a', 'b');
+            main.replaceChildren(fragment);
+            log(main.childNodes.length, main.textContent, fragment.childNodes.length);
+            const holder = document.createDocumentFragment();
+            holder.append(document.createElement('p'));
+            holder.replaceChildren('only');
+            log(holder.childNodes.length, holder.textContent);
+            try { main.replaceChildren(document.body); } catch (e) { log(e.name, main.childNodes.length); }
+            try { document.replaceChildren(document.createElement('p')); } catch (e) { log(e.name); }
+            document.createElement('div').replaceChildren(document.createTextNode('x'));
+            const doc = document.implementation.createHTMLDocument('t');
+            doc.replaceChildren();
+            log(doc.childNodes.length, doc.documentElement);
+            doc.replaceChildren(doc.createElement('html'));
+            log(doc.childNodes.length, doc.documentElement.tagName, doc.body);
+            log(typeof Document.prototype.replaceChildren, typeof DocumentFragment.prototype.replaceChildren, typeof Element.prototype.replaceChildren);
+            """).Log;
+
+        Assert.Equal(
+        [
+            "3 true text I",
+            "0",
+            "2 ab 0",
+            "1 only",
+            "HierarchyRequestError 2",
+            "HierarchyRequestError",
+            "0 null",
+            "1 HTML null",
+            "function function function",
+        ], log);
+    }
+
+    [Fact]
     public void Document_members_find_the_tree_and_title_reads_and_writes()
     {
         var (log, document) = Run("""
@@ -888,6 +969,85 @@ public sealed class DomBindingTests
             "svg-nonce false",
         ], log);
         Assert.Equal("xyz", Assert.IsType<Element>(document.Body!.LastChild).Nonce);
+    }
+
+    [Fact]
+    public void SetRangeText_replaces_a_range_of_the_value_and_moves_the_selection()
+    {
+        // setRangeText of input and textarea (#1607): the value and the selection modes, and its errors.
+        var (log, _) = Run("""
+            const input = document.createElement('input');
+            input.value = 'Hello';
+            input.setRangeText('abaner', 1, 4);
+            const area = document.createElement('textarea');
+            area.textContent = 'one two';
+            area.setSelectionRange(4, 7);
+            area.setRangeText('2');
+            area.setRangeText('x', 0, 0, 'select');
+            log(area.selectionStart, area.selectionEnd);
+            area.setRangeText('y', 1, 1, 'end');
+            log(area.selectionStart, area.selectionEnd);
+            try { input.setRangeText('z', 3, 1); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 0, 1, 'sideways'); } catch (e) { log(e.name); }
+            try { input.setRangeText('z', 1); } catch (e) { log(e.name); }
+            const mail = document.createElement('input');
+            mail.type = 'email';
+            try { mail.setRangeText('z'); } catch (e) { log(e.name); }
+            log(input.value, area.value);
+            """);
+
+        Assert.Equal(
+        [
+            "0 1",
+            "2 2",
+            "IndexSizeError",
+            "TypeError",
+            "TypeError",
+            "InvalidStateError",
+            "Habanero xyone 2",
+        ], log);
+    }
+
+    [Fact]
+    public void Select_options_lists_the_option_children_and_those_of_its_optgroups_live()
+    {
+        // select.options (#1607): an option in another element of the select is not in the list.
+        var (log, _) = Run("""
+            const select = document.createElement('select');
+            const a = document.createElement('option');
+            a.textContent = 'a';
+            select.appendChild(a);
+            const group = document.createElement('optgroup');
+            select.appendChild(group);
+            const b = document.createElement('option');
+            b.textContent = 'b';
+            group.appendChild(b);
+            select.appendChild(document.createElement('div')).appendChild(document.createElement('option'));
+            const options = select.options;
+            log(options.length, options[0].textContent, options[1].textContent, options === select.options);
+            select.appendChild(document.createElement('option'));
+            log(options.length);
+            """);
+
+        Assert.Equal(["2 a b true", "3"], log);
+    }
+
+    [Fact]
+    public void SetRangeText_on_a_password_the_host_filled_works_on_the_empty_value_scripts_see()
+    {
+        // #1392, #1607: the hidden password is neither extended nor cut; the script's result is its own and readable.
+        var document = new Document(Fakes.Url("https://dom.test/"));
+        var input = document.CreateElement("input");
+        input.SetAttribute("type", "password");
+        var state = input.GetOrCreateFormState(string.Empty);
+        state.SetValue("secret", 6);
+        state.ValueHiddenFromScript = true;
+
+        ManagedWebEngine.Script.Bindings.TextControlOperations.SetRangeText(input, () => string.Empty, 1, "x", null, null, "preserve");
+
+        Assert.Equal("x", state.Value);
+        Assert.False(state.ValueHiddenFromScript);
+        Assert.Equal((0, 0), (state.SelectionStart, state.SelectionEnd));
     }
 
     private static (List<string> Log, Document Document) Run(string script)

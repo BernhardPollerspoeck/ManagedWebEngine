@@ -118,6 +118,27 @@ public sealed class BidiLayoutTests
         Assert.Equal(16, tree.BoxOf(b).Width);
     }
 
+    [Theory]
+    [InlineData(UnicodeBidi.IsolateOverride, "cba", "fed")]
+    [InlineData(UnicodeBidi.Isolate, "גבא", "וה 12")]
+    public void A_forced_break_keeps_the_embedding_of_the_open_inline_box_on_the_next_line(UnicodeBidi unicodeBidi, string first,
+        string second)
+    {
+        // #1607: a br ends the bidi paragraph, and the box's isolate or override opens again after it.
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle);
+        var span = page.Add(p, "span", InlineStyle with { Direction = Direction.Rtl, UnicodeBidi = unicodeBidi });
+        page.AddText(span, unicodeBidi == UnicodeBidi.Isolate ? "אבג" : "abc");
+        page.Add(span, "br", InlineStyle);
+        page.AddText(span, unicodeBidi == UnicodeBidi.Isolate ? "12 הו" : "def");
+
+        var tree = page.Layout();
+
+        var lines = tree.Texts().GroupBy(t => t.Y).OrderBy(g => g.Key)
+            .Select(g => string.Concat(g.OrderBy(t => t.X).Select(FragmentQueries.TextOf))).ToList();
+        Assert.Equal([first, second], lines);
+    }
+
     private static string VisualLine(FragmentTree tree) =>
         string.Concat(tree.Texts().OrderBy(t => t.X).Select(FragmentQueries.TextOf));
 }

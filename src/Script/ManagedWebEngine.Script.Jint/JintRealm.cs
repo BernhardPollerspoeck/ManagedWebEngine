@@ -140,6 +140,8 @@ internal sealed partial class JintRealm : IScriptRealm
             _indexedDb = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host, _bindings);
             _ = new FullscreenBindings(_engine, _host, _bindings);
+            // adoptedStyleSheets as an observable array (#1606), over the CSSOM accessors.
+            _bindings.MakeAdoptedStyleSheetsObservable();
             // Web Audio (#1510): AudioContext, OfflineAudioContext and the standard nodes on the host's graph.
             _ = new WebAudioBindings(_engine, _host, this);
             _ = new AnimationBindings(_engine, _host, _bindings);
@@ -456,6 +458,19 @@ internal sealed partial class JintRealm : IScriptRealm
                 return JsValue.Undefined;
             }));
         }
+
+        // console.assert (Console Standard, #1614; Speedometer's runner asserts before it reads its result): nothing for a true
+        // condition, otherwise an error line "Assertion failed" with the rest of the arguments.
+        console.FastSetProperty("assert", Method("assert", (_, args) =>
+        {
+            if (args.Length == 0 || !TypeConverter.ToBoolean(args[0]))
+            {
+                var (url, line) = CallerPosition();
+                _host.Console(ScriptConsoleLevel.Error, args.Length > 1 ? "Assertion failed: " + Format(args[1..]) : "Assertion failed", url, line);
+            }
+
+            return JsValue.Undefined;
+        }));
 
         _engine.SetValue("console", console);
 

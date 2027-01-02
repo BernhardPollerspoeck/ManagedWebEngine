@@ -35,7 +35,13 @@ internal sealed partial class Page
         var canvases = Canvases.Surfaces();
         var content = new PageContentCounts(documents, nodes, listeners, workers, images.Count, images.Bytes, canvases.Count, canvases.Bytes);
         return new PerformanceMetricsReported(_id, requestId, Performance.Counters(), Performance.LastFrame, Performance.LongTasks(),
-            content, ProcessMemory()) { InputLatencies = Performance.InputLatencies() };
+            content, ProcessMemory())
+        {
+            InputLatencies = Performance.InputLatencies(),
+            LongestTasks = Performance.LongestTasks(),
+            RestyledElements = Performance.RestyledElements,
+            FullStyleRecalcs = Performance.FullStyleRecalcs(),
+        };
     }
 
     /// <summary>The nodes of a document (itself, shadow trees and template contents included) and their event listeners.</summary>
