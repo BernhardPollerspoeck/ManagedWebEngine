@@ -705,80 +705,116 @@ after on the ticket branch. The counts do not depend on the machine.
 
 Before, the task that showed a new document parsed its inline sheets, styled the whole document (`InstallDocument`, the
 `Initial` recalculation), ran its parser-blocking scripts and, at its end, laid it out and painted the first frame: on
-wikipedia one task of 10.8 s (#1624). Now:
+wikipedia one task of 10.8 s (#1624). Now (contracts.md 9.157):
 
-- `BrowsingContext.ShowDocumentAsync` yields to the engine thread (`Task.Yield`) after the sheets are loaded and parsed, so
-  the first style runs in a task of its own, not in the one that got the parsed document and parsed its inline sheets (the
-  HTML parse itself runs off the engine thread already, `Task.Run`).
-- `Page.RenderIfNeeded` gives the first layout of a new top-level document a task of its own: the rendering update after
-  the task that styled the document and ran its scripts posts an empty task and returns; the rendering update after that
-  task lays out and paints. What is queued in between (input, network, timers) runs first. Only on the engine thread.
+- `BrowsingContext.ShowDocumentAsync` yields to the engine thread (`Task.Yield`) after the sheets are loaded and the inline
+  sheets parsed, so the first style runs in a task of its own, not in the one that parsed the sheets (the HTML parse runs off
+  the engine thread already, `Task.Run`). The parse of an inline sheet now counts as the task's parse time.
+- The first rendering update of a new top-level document that needs style or layout queues an empty task and returns, and
+  so does every rendering update until that task ran; the rendering update after it lays out and paints. What was queued
+  before it (input, network, timers) runs first. Only on the engine thread.
 
 The first screen is not styled and laid out first: that would need an incremental style and layout (their own tickets).
 
 ### Measurement
 
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <wikipedia, github and heise of tests/real-sites.txt>
-<folder> --layout-metrics --engine il`, three runs on `main` (`cc2962e30`) and three on the ticket branch, on 2027-01-02 in
-the agent's container (2 CPUs shared with builds and the automated tests of other work, so the absolute figures are higher
-than in #1624 and spread widely; the run `before-2` overlapped a build and is the slowest). Per run: style and layout ms
-over the page's lifetime, restyled elements, full recalcs, and the four longest tasks (ms, with their style and layout ms
-and restyled elements).
+<folder> --layout-metrics --engine il`, three runs on `main` (`cc2962e30`) and three on the ticket branch (`83a14cd23`, with
+the diagnostic output below, a few lines per long task), on 2027-01-02 in the agent's container. Not a quiet machine: 2
+CPUs shared with builds and the automated tests of the same session. `main 2` overlapped a build, `#1649 2` and `#1649 3`
+overlapped the builds of the diagnostic runs (wikipedia timed out in `#1649 3`, heise in `#1649 2`), so the absolute
+figures are higher than in #1624 and spread widely; the split into tasks does not depend on the load. Per run: style and
+layout ms over the page's lifetime, restyled elements, full recalcs, and the four longest tasks (ms, with their style and
+layout ms and restyled elements).
 
 | Site | Run | Status | Style ms | Layout ms | Restyled | Full recalcs | Longest tasks |
 |---|---|---|---:|---:|---:|---|---|
 | wikipedia | main 1 | loaded | 3804.8 | 6353.1 | 68392 | Initial 1, StyleSheets 1 | 11818 (style 1936, layout 2942, 13677); 2558 (style 495, layout 1837, 13677); 1849 (style 0, layout 0, 0); 1734 (style 358, layout 552, 13683) |
-| github | main 1 | timedOut | - | - | - | - |  |
-| heise | main 1 | timedOut | 6300.4 | 4453.6 | 9262 | Initial 2, Insertion 1 | 12470 (style 6188, layout 2021, 9206); 6988 (style 0, layout 0, 0); 5368 (style 0, layout 0, 0); 1538 (style 11, layout 1224, 0) |
 | wikipedia | main 2 | timedOut | 7605.7 | 11469.4 | 41033 | Initial 1 | 21905 (style 5079, layout 4717, 13677); 6076 (style 1132, layout 4663, 13677); 3916 (style 1395, layout 2089, 13679); 848 (style 0, layout 0, 0) |
-| github | main 2 | timedOut | - | - | - | - |  |
-| heise | main 2 | timedOut | 8616.4 | 5830.8 | 9200 | Initial 2, Insertion 1 | 21434 (style 8579, layout 4692, 9200); 4513 (style 0, layout 0, 0); 3180 (style 0, layout 0, 0); 962 (style 8, layout 855, 0) |
 | wikipedia | main 3 | loaded | 3984.5 | 6306.4 | 68392 | Initial 1, StyleSheets 1 | 12838 (style 2117, layout 2850, 13677); 2327 (style 414, layout 1691, 13677); 1851 (style 381, layout 616, 13683); 1747 (style 0, layout 0, 0) |
+| wikipedia | #1649 1 | loaded | 3780.7 | 6342 | 68388 | Initial 1, Insertion 1 | 6509 (style 555, layout 2760, 13679); 4812 (style 1869, layout 0, 13677); 2327 (style 601, layout 1590, 13676); 2090 (style 517, layout 1385, 13677) |
+| wikipedia | #1649 2 | loaded | 3460.3 | 6382.8 | 68388 | Initial 1, Insertion 1 | 6386 (style 643, layout 2721, 13679); 4550 (style 1656, layout 0, 13677); 2396 (style 495, layout 1765, 13676); 2126 (style 484, layout 1438, 13677) |
+| wikipedia | #1649 3 | timedOut | - | - | - | - |  |
+| github | main 1 | timedOut | - | - | - | - |  |
+| github | main 2 | timedOut | - | - | - | - |  |
 | github | main 3 | timedOut | - | - | - | - |  |
+| github | #1649 1 | timedOut | 4264.7 | 2174.2 | 10240 | Initial 1, StyleSheets 1, Attribute 1 | 10914 (style 0, layout 0, 0); 6015 (style 0, layout 0, 0); 4029 (style 1860, layout 1601, 3468); 3056 (style 1951, layout 0, 3383) |
+| github | #1649 2 | timedOut | 2518.4 | 4181 | 6851 | Initial 1, Attribute 1 | 14077 (style 906, layout 3797, 3468); 6289 (style 0, layout 0, 0); 6001 (style 0, layout 0, 0); 2768 (style 1603, layout 0, 3383) |
+| github | #1649 3 | timedOut | 12435 | 2670.7 | 6845 | Initial 1, Attribute 1 | 15558 (style 9076, layout 0, 3383); 6423 (style 0, layout 0, 0); 6222 (style 3344, layout 2391, 3462); 1286 (style 0, layout 0, 0) |
+| heise | main 1 | timedOut | 6300.4 | 4453.6 | 9262 | Initial 2, Insertion 1 | 12470 (style 6188, layout 2021, 9206); 6988 (style 0, layout 0, 0); 5368 (style 0, layout 0, 0); 1538 (style 11, layout 1224, 0) |
+| heise | main 2 | timedOut | 8616.4 | 5830.8 | 9200 | Initial 2, Insertion 1 | 21434 (style 8579, layout 4692, 9200); 4513 (style 0, layout 0, 0); 3180 (style 0, layout 0, 0); 962 (style 8, layout 855, 0) |
 | heise | main 3 | loaded | 5885.8 | 5339.6 | 9222 | Initial 2, Insertion 1 | 11909 (style 5766, layout 2596, 9166); 5518 (style 0, layout 0, 0); 3602 (style 0, layout 0, 0); 1965 (style 48, layout 1725, 56) |
-| wikipedia | #1649 1 | loaded | 3983 | 8216.3 | 82073 | Initial 1, StyleSheets 1 | 7499 (style 167, layout 3898, 0); 6179 (style 1908, layout 0, 13677); 2506 (style 567, layout 1776, 13679); 2203 (style 469, layout 1565, 13677) |
-| github | #1649 1 | timedOut | 4499.8 | 2284.5 | 10240 | Initial 1, StyleSheets 1, Attribute 1 | 11568 (style 0, layout 0, 0); 6066 (style 0, layout 0, 0); 2973 (style 1953, layout 0, 3383); 2429 (style 91, layout 1792, 79) |
-| heise | #1649 1 | loaded | 3972.3 | 2453.7 | 22518 | Initial 2, Insertion 2, Attribute 1 | 3177 (style 1961, layout 0, 4622); 2597 (style 0, layout 0, 0); 2328 (style 920, layout 912, 4562); 1617 (style 0, layout 0, 0) |
-| wikipedia | #1649 2 | loaded | 3566.6 | 5994.7 | 68392 | Initial 1, StyleSheets 1 | 5998 (style 143, layout 2894, 0); 4604 (style 1677, layout 0, 13677); 1856 (style 311, layout 1385, 13677); 1819 (style 560, layout 495, 13683) |
-| github | #1649 2 | timedOut | 3352.1 | 2654.4 | 10240 | Initial 1, Attribute 1 | 10385 (style 0, layout 0, 0); 5208 (style 0, layout 0, 0); 5023 (style 8, layout 138, 0); 3928 (style 816, layout 190, 3389) |
-| heise | #1649 2 | loaded | 4270.2 | 2519.8 | 22518 | Initial 2, Insertion 2, Attribute 1 | 3152 (style 2042, layout 0, 4622); 2647 (style 1188, layout 1002, 4562); 2588 (style 0, layout 0, 0); 1621 (style 0, layout 0, 0) |
-| wikipedia | #1649 3 | loaded | 3361.9 | 5914.8 | 68392 | Initial 1, StyleSheets 1 | 5282 (style 74, layout 2491, 0); 4122 (style 1494, layout 0, 13677); 2083 (style 443, layout 1455, 13677); 1899 (style 510, layout 1271, 13676) |
-| github | #1649 3 | timedOut | 2562.7 | 2479.1 | 10240 | Initial 1, Attribute 1 | 9317 (style 0, layout 0, 0); 5069 (style 28, layout 175, 0); 4797 (style 0, layout 0, 0); 3637 (style 355, layout 192, 3389) |
-| heise | #1649 3 | loaded | 4503.2 | 2775.7 | 22607 | Initial 2, Insertion 2, Attribute 1 | 3461 (style 2273, layout 0, 4629); 3045 (style 0, layout 0, 0); 2621 (style 1122, layout 1002, 4569); 1900 (style 0, layout 0, 0) |
+| heise | #1649 1 | loaded | 4578.6 | 1837.6 | 22522 | Initial 2, Insertion 2, Attribute 1 | 3366 (style 2194, layout 0, 4612); 2605 (style 0, layout 0, 0); 2574 (style 1150, layout 918, 4608); 1746 (style 0, layout 0, 0) |
+| heise | #1649 2 | timedOut | 9511 | 2835.2 | 9248 | Initial 2, Insertion 1 | 10914 (style 6927, layout 0, 4626); 6975 (style 0, layout 0, 0); 5573 (style 2475, layout 1894, 4622); 4806 (style 0, layout 0, 0) |
+| heise | #1649 3 | loaded | 6038.5 | 3801.3 | 17972 | Initial 2, Insertion 1, Attribute 1 | 5304 (style 1159, layout 1097, 4567); 4743 (style 3180, layout 0, 4626); 4047 (style 0, layout 0, 0); 2450 (style 1058, layout 341, 4086) |
 
-- **wikipedia**: the first task of 11.8–21.9 s (style about 2 s, layout about 3 s and 7 s of other work in one task) is now
-  two: the style task (4.1–6.2 s: style 1.7–1.9 s, the rest is the other work of showing the document and its scripts'
-  first realm) and the layout task (5.3–7.5 s: layout 2.5–3.9 s, the rest is the paint and raster of the first frame).
-  The longest task drops from 11.8–21.9 s to 5.3–7.5 s; still over 1 s, the goal of the ticket is not reached.
+github gave no figures within the default 30 s in any run on `main` (its scripts hit the 5 s script limit twice); the same
+line with `--site-seconds 90`, three runs on each side (the longest tasks as ms = script + style + layout + rest):
+
+| Site | Run | Status | Style ms | Layout ms | Restyled | Full recalcs | Longest tasks |
+|---|---|---|---:|---:|---:|---|---|
+| github | main, 90 s 1 | loaded | 7263.5 | 4549.6 | 9999 | Initial 1, Attribute 1 | 17953 (style 0, layout 0, 0); 10245 (style 4042, layout 3283, 3462); 6095 (style 0, layout 0, 0); 3358 (style 2838, layout 315, 3385) |
+| github | main, 90 s 2 | loaded | 2774.2 | 2847.4 | 6851 | Initial 1, Attribute 1 | 8011 (style 0, layout 0, 0); 6698 (style 0, layout 0, 0); 6277 (style 2393, layout 1935, 3462); 6256 (style 311, layout 187, 3389) |
+| github | main, 90 s 3 | loaded | 4615.9 | 2777.2 | 10240 | Initial 1, StyleSheets 1, Attribute 1 | 11896 (style 0, layout 0, 0); 6521 (style 2338, layout 2152, 3462); 5814 (style 0, layout 0, 0); 2174 (style 1841, layout 139, 3389) |
+| github | #1649, 90 s 1 | loaded | 5010.1 | 3034.1 | 6613 | Initial 1 | 13188 (style 776, layout 2184, 3230); 8983 (style 0, layout 0, 0); 5529 (style 0, layout 0, 0); 5367 (style 4095, layout 0, 3383) |
+| github | #1649, 90 s 2 | loaded | 3069.5 | 2396.7 | 6617 | Initial 1 | 8273 (style 535, layout 1704, 3234); 7753 (style 0, layout 0, 0); 6192 (style 0, layout 0, 0); 3904 (style 2453, layout 0, 3383) |
+| github | #1649, 90 s 3 | loaded | 4158.9 | 4100.1 | 13966 | Initial 1, Insertion 1, Attribute 1 | 8493 (style 429, layout 2008, 3468); 7270 (style 0, layout 0, 0); 5709 (style 0, layout 0, 0); 5635 (style 0, layout 0, 0) |
+
+- **wikipedia**: the first task of 11.8–21.9 s (style 1.9–5.1 s and layout 2.9–4.7 s in one task) is now two: the style
+  task (4.6–4.8 s: style 1.7–1.9 s, script 50 ms) and the first layout task (6.4–6.5 s: layout 2.7–2.8 s, style 0.6 s for
+  the root's class, cause 1 below). The longest task drops from 11.8–21.9 s to 6.4–6.5 s; still over 1 s, the goal of the
+  ticket is not reached. What the rest of both tasks is (about 2.9 s and 3.2 s beyond script, style and layout) was not
+  measured: the engine's figures split a task into script, style and layout only. The paint of the first frame of a page of
+  13677 elements in the layout task, and `InstallDocument`'s other work (the image URLs, the iframes) and the realm of the
+  first script in the style task are likely parts, not proven.
 - **heise**: the longest task drops from 11.9–21.4 s (style 5.8–8.6 s with three full recalculations in one task) to
-  3.2–3.5 s (style about 2 s, no layout); its first layout lies in a task of its own. heise gets further and now restyles
-  more (22518 against about 9200 elements, one more `Insertion` and an `Attribute`), as in #1624 with Script.IL.
-- **github**: timed out in all runs (its scripts run into the 5 s script limit, the engine's figures came too late on
-  `main`); on the branch the figures came: its style task (up to 3.9 s) and its layout are separate tasks, the longest
-  tasks (10–11.6 s) are script.
-- Not reached: no task under 1 s. The rest of the style task and the paint of the first frame stay the largest parts;
-  splitting further needs an incremental style and layout of the first screen, and a first paint of the viewport only.
+  3.4–5.3 s in the quieter run and 10.9 s in the disturbed one; its first style (2.2–6.9 s) and its first layout are separate
+  tasks.
+- **github** (90 s): on `main` style and layout of the first rendering are one task of 6.3–10.2 s (style 2.3–4.0 s,
+  layout 1.9–3.3 s); on the branch the style is a task of its own (3.9–5.4 s, style 2.5–4.1 s). The first layout (1.7–2.2 s)
+  now shows in a script task of 8.3–13.2 s (script 5.1–9.4 s): consistent with a script of the page reading layout before
+  the queued task ran (a forced layout counts in the task that asks for it), not proven. github's longest tasks are script
+  on both sides (8.0–18.0 s on `main`, 8.3–13.2 s on the branch).
 
-### The three further recalculations of wikipedia
+### The further recalculations of wikipedia, with their causes
 
-Each restyles the whole page again (13677–13683 elements) and lays it out again (1.4–1.8 s layout each):
+Found with a local diagnostic build (not committed): the branch with output on stderr for every attribute change of an
+element down to depth 4, every subtree mark (`MarkSubtreeStyleDirty`) down to depth 4 with its caller, every sheet change of
+the document with its position, every style update of more than 3000 elements, and, in the style engine, why an element
+down to depth 4 restyled its subtree (flags, invalidation, changed style). One run of the wikipedia line, the log in the
+order of events (times in seconds after the first style):
 
-1. **The root's class, client-nojs to client-js** (13677 elements, no full recalculation, no measurable script time): the
-   first inline script of the head (`document.documentElement.className = "client-js vector-feature-…"`, the markup has
-   `<html class="client-nojs …">`) changes the class of the root. The engine parses the whole document and styles it
-   (`BrowsingContext.InstallDocument`, for the background images) before it runs the parser-blocking scripts (Q13); a browser
-   runs this script before the body exists, so its first style already sees `client-js`. Here the root's class change
-   restyles its subtree, the whole page. Fix: run the parser-blocking scripts of the head before the first style, or style
-   only after them (a follow-up).
-2. **A style sheet inserted in the middle of the order** (13683 elements, the `StyleSheets` full recalculation, in a task
-   with 300–670 ms of script): ResourceLoader (`mw.loader`) inserts the style elements of the modules it loads before
-   `<meta name="ResourceLoaderDynamicStyles">`, which stands in front of the three linked `load.php?…only=styles` sheets.
-   The sheet change of #1616 (`AngleSharpStyleEngine.ApplySheetChange`) extends the rule set only for sheets appended after
-   the others; a sheet before others restyles the whole document. Fix: apply an inserted sheet's rules with their order
-   without a full restyle (a follow-up).
-3. **Most likely another change of the root's class, not proven** (13679 elements, no full recalculation, after the sheet above): the startup
-   modules of the Vector 2022 skin and of the client preferences switch classes of the root (`vector-feature-…-clientpref-…`,
-   `skin-theme-clientpref-…`, `vector-sticky-header-enabled`), each one a restyle of the whole subtree, as in 1. Inferred
-   from the count (the page's element count plus the two elements inserted before it) and the classes of the markup; the
-   engine's figures do not name the changed element, so the change is not proven: that needs the changed element in the
-   task's figures (a follow-up).
+| s | Log | Restyle that follows |
+|---:|---|---|
+| 0.0 | the Initial style, 13691 elements | — |
+| 2.6 | `attr <html> class: client-nojs → client-js`, in the style task (the head's first inline script) | at once: `subtree restyle <html>: invalidation Self, Subtree`, a style a script forced in the same task (getComputedStyle; `Page.UpdateStyleNow` reports no restyled elements, so the figures do not show it) |
+| 5.3 | `subtree dirty <script depth=3> Insertion`, three times: ResourceLoader appends its scripts to `<head>` | 5.4: `subtree restyle <head>: flags ChildListStyleDirty, invalidation Self, Subtree, Siblings`; 6.0: 13693 elements, no full recalculation, in the first layout task |
+| 14.8, 20.0 | no insertion and no attribute change down to depth 4: `subtree restyle <head>: flags ChildListStyleDirty, invalidation Self, Subtree, Siblings` again, the element count falls by one each time (ResourceLoader removes its loaded scripts from the head; a removal marks only the parent) | 15.6: 13691 and 20.8: 13690 elements, no full recalculation |
+| 28.3 | `sheets of the document: 13 -> 14, full restyle: a sheet was inserted before others; new sheets at: 2` | 28.8: 13697 elements, the `StyleSheets` full recalculation |
+| 30.9 | `attr <html> class`: `vector-sticky-header-enabled` removed (after `vector-animations-ready` added) | 32.0: 13710 elements, the `Attribute` full recalculation (font family and scroll padding of the root change) |
+
+1. **The root's class, client-nojs to client-js**: the first inline script of the head
+   (`document.documentElement.className = "client-js vector-feature-…"`, the markup has `<html class="client-nojs …">`)
+   changes the class of the root. The engine parses the whole document and styles it (`InstallDocument`, for the background
+   images) before it runs the parser-blocking scripts (Q13); a browser runs this script before the body exists, so its first
+   style already sees `client-js`. The root's class restyles its subtree, the whole page; on the branch a script forces that
+   style in the style task, so it is in no restyle count.
+2. **Scripts appended to and removed from the head**: ResourceLoader (`mw.loader`) appends `<script>` elements to `<head>`
+   and removes them once they ran. The page's sheets have `:empty` without a type selector (`.thumbcaption:empty{…}`), so
+   every element depends on its children (`RuleSet.DependsOnChildren`: `_childListAnyTag`), the head too; a changed child
+   list of the head invalidates the head, its subtree and, as the sheets have sibling combinators, its following siblings:
+   the body with the whole page. The head has children before and after, its `:empty` never changes, so these restyles are
+   wasted. These are the recalculations without a full recalculation: the insertion (6.0 s) and the two removals (15.6 s,
+   20.8 s).
+3. **A style sheet inserted in the middle of the order** (the `StyleSheets` full recalculation): ResourceLoader inserts the
+   style elements of the modules it loads before `<meta name="ResourceLoaderDynamicStyles">`, which stands in front of the
+   three linked `load.php?…only=styles` sheets (the log: the new sheet at position 2 of 14). The sheet change of #1616
+   (`AngleSharpStyleEngine.ApplySheetChange`) extends the rule set only for sheets appended after the others; a sheet before
+   others restyles the whole document.
+
+#1624's "twice without a full recalculation, once full for a sheet" after the first task are 2 and 3; which two of the
+three head changes its runs kept among their longest tasks depends on the run (the figures keep five per page). The later
+`Attribute` recalculation (Vector's sticky header class) is a fourth kind, and 1 a whole-page restyle that no count shows.
+Fixes as follow-ups: run the head's parser-blocking scripts before the first style (1), a child-list invalidation for
+`:empty` that restyles only where the emptiness of the element changed (2), an inserted sheet's rules applied with their
+order without a full restyle (3).
