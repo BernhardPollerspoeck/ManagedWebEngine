@@ -253,6 +253,59 @@ public sealed class LayoutCacheTests
         return (root!, inner!, text!);
     }
 
+    [Fact]
+    public void A_change_elsewhere_keeps_the_placed_absolute_and_fixed_boxes_whose_containing_block_stayed()
+    {
+        // #1620: the placement walk skips subtrees without out-of-flow boxes and takes a box placed for the same placeholder
+        // in the same containing block as it was; the document's size comes from the cached extents of unchanged subtrees.
+        var page = new LayoutHarness();
+        var container = page.Add(page.Body, "div", BlockStyle with { Position = Position.Relative, Height = Px(50) });
+        var absolute = page.Add(container, "div", BlockStyle with { Position = Position.Absolute, Top = Px(10), Left = Px(900), Width = Px(40) });
+        page.AddText(absolute, "absolute");
+        var fixedBox = page.Add(container, "div", BlockStyle with { Position = Position.Fixed, Top = Px(2000), Left = Px(0), Width = Px(40) });
+        page.AddText(fixedBox, "fixed");
+        var text = page.AddText(page.Add(page.Body, "p", BlockStyle), "paragraph");
+        var engine = new LayoutEngine(page.Services());
+        var before = engine.Layout(page.Document, Environment());
+
+        text.Data = "changed, and long enough now to take more than one line in its paragraph of the page " + new string('x', 40);
+        var tree = engine.Layout(page.Document, Environment());
+
+        Assert.Same(FragmentOf(before, absolute), FragmentOf(tree, absolute));
+        Assert.Same(FragmentOf(before, fixedBox), FragmentOf(tree, fixedBox));
+        var full = FullLayout(page);
+        Assert.Equal(Geometry(full), Geometry(tree));
+        Assert.Equal(full.DocumentSize, tree.DocumentSize);
+        // The absolute box widens the document; the fixed box, which stays in the viewport, does not make it taller.
+        Assert.True(tree.DocumentSize.Width > 900);
+        Assert.True(tree.DocumentSize.Height < 2000);
+    }
+
+    [Fact]
+    public void An_absolute_box_whose_containing_block_moves_is_placed_again()
+    {
+        var page = new LayoutHarness();
+        var text = page.AddText(page.Add(page.Body, "p", BlockStyle), "paragraph");
+        var container = page.Add(page.Body, "div", BlockStyle with { Position = Position.Relative, Height = Px(50) });
+        var absolute = page.Add(container, "div", BlockStyle with { Position = Position.Absolute, Top = Px(700), Left = Px(10), Width = Px(40) });
+        page.AddText(absolute, "absolute");
+        var engine = new LayoutEngine(page.Services());
+        var before = engine.Layout(page.Document, Environment());
+
+        text.Data = "changed, and long enough now to take more than one line in its paragraph of the page " + new string('x', 40);
+        var tree = engine.Layout(page.Document, Environment());
+
+        var full = FullLayout(page);
+        Assert.Equal(Geometry(full), Geometry(tree));
+        Assert.Equal(full.DocumentSize, tree.DocumentSize);
+        var moved = tree.All().First(p => p.Fragment.Node == absolute);
+        var old = before.All().First(p => p.Fragment.Node == absolute);
+        Assert.True(moved.Y > old.Y);
+        Assert.Equal(moved.Y + moved.Height, tree.DocumentSize.Height);
+    }
+
+    private static Fragment FragmentOf(FragmentTree tree, Node node) => tree.All().First(p => p.Fragment.Node == node).Fragment;
+
     private static LayoutEnvironment Environment(float width = 800) => new(new Size(width, 600), 1);
 
     // A layout without kept boxes, so without cached results.

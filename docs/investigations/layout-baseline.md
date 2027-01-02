@@ -263,6 +263,28 @@ floor as long as its public form stays (#1618 keeps it; grouped fields would be 
 ClassToggle restyles the 2000 list items: its allocation falls to 0.18, its time by a fifth (the style update is not the
 larger part of it). Typing restyles nothing. ListInsert's allocation is mostly layout (the 1000 items after the insert).
 
+## After the walks over the whole page (#1620)
+
+Measured on 2027-01-01 in the agent container, `main` at `09ea03281` against the ticket branch of #1620 (Release, one run
+each with the short job, nothing else running): `tests/run-benchmarks.sh <folder> --filter '*DomChange*Typing*'`.
+
+| Change | main: mean | main: allocated | #1620: mean | #1620: allocated |
+|---|---:|---:|---:|---:|
+| Typing (style and layout) | 24.35 ms | 870 KB | 1.62 ms | 203 KB |
+
+What #1620 takes out after a small layout: the placement of the out-of-flow boxes walks only the subtrees that hold one (a
+bit per fragment, found once, as fragments are immutable and unchanged subtrees keep theirs) and takes a box placed for the
+same placeholder in the same containing block as it was; the document's size takes the cached extent of every subtree
+without out-of-flow and transformed boxes; the scroll containers and the query containers' sizes are collected only in the
+subtrees that hold one (the scroll containers a second time only where clamping changed an offset). `getComputedStyle`
+styles the page without a layout; it lays out only when a value that depends on layout is read (width and height other than a
+length, the percentage and calc() insets of a positioned box, as Chrome), or the page has query containers.
+
+The per-change figures of the sample page (`IncrementalLayoutSample.html`, the table of #1479) were not measured again: the
+headless host's `render` writes its frame before the page's `?start=N` changes have run (no
+`incremental-layout-sample: done` in the console), so the difference of two runs says nothing. The micro-benchmark above is
+the same change (one character more in the text field) on the same kind of page.
+
 ## Parse caches of the style engine (#1617)
 
 The style attribute, the presentational hints and every `var()` substitution are parsed once per text (caches per style

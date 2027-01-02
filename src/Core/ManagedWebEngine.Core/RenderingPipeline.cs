@@ -139,16 +139,49 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var laidOut = Stopwatch.GetTimestamp();
 
         var containers = ScrollContainers.Collect(fragments, scrollOffsets);
-        ScrollContainers.Clamp(scrollOffsets, containers);
-        if (scrollOffsets.Count > 0)
+        if (ScrollContainers.Clamp(scrollOffsets, containers) && scrollOffsets.Count > 0)
         {
-            // The clamped offsets move the containers inside scrolled containers.
+            // The clamped offsets move the containers inside scrolled containers (unchanged offsets moved them already).
             containers = ScrollContainers.Collect(fragments, scrollOffsets);
         }
 
         return new LaidOutDocument(fragments, containers, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
             laidOutAgain);
     }
+
+    /// <summary>
+    /// Styles the document without laying it out (getComputedStyle, #1620): the style engine and the animation timeline, as
+    /// the style phase of <see cref="LayOut"/> does. A changed style marks the document layout-dirty, so the next
+    /// <see cref="LayOut"/> lays it out; so does an animated value the timeline wrote, whose change that layout then no longer
+    /// sees. Returns how long it took.
+    /// </summary>
+    public TimeSpan UpdateStyle(Document document, Size viewport, float devicePixelRatio, AnimationTimeline? animations)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var environment = new StyleEnvironment(viewport, devicePixelRatio);
+        animations?.RestoreBaseStyles();
+        beforeStyle?.Invoke(document);
+        styleEngine.UpdateStyles(document, environment);
+        if (animations is not null)
+        {
+            var animated = animations.Update(document);
+            if (animated.NeedsRestyle)
+            {
+                styleEngine.UpdateStyles(document, environment);
+                animations.Update(document, restylePass: true);
+            }
+
+            if (animated.Changed || animated.NeedsLayout || animated.NeedsRestyle)
+            {
+                document.MarkLayoutDirty();
+            }
+        }
+
+        return Stopwatch.GetElapsedTime(start);
+    }
+
+    /// <summary>True if the document has query containers (container queries, #1242) after its last style update.</summary>
+    public bool HasQueryContainers(Document document) => styleEngine.GetQueryContainers(document).Count > 0;
 
     /// <summary>
     /// The print layout (#1301): styles the document for print (media type print) and lays it out at the pages' content size
@@ -245,6 +278,12 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     // The content-box size of the first box fragment of every container.
     private static void CollectContainerSizes(Fragment fragment, IReadOnlySet<Element> containers, Dictionary<Element, Size> sizes)
     {
+        if (!fragment.ContainsQueryContainer)
+        {
+            // No query container below (#1620).
+            return;
+        }
+
         switch (fragment)
         {
             case BoxFragment box:

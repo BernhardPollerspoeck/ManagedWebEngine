@@ -62,15 +62,35 @@ internal static class PositionedLayout
         for (var i = 0; i < children.Count; i++)
         {
             var child = children[i];
+            if (!child.ContainsOutOfFlow)
+            {
+                // No placeholder below (#1620): the subtree stays as it is.
+                continue;
+            }
+
             var childPosition = new Point(position.X + child.Offset.X, position.Y + child.Offset.Y);
             Fragment result;
             if (child is BoxFragment candidate && IsPlaceholder(candidate))
             {
-                var fixedBox = candidate.Style.Position == Position.Fixed;
-                var laidOut = Layout(candidate.Box, fixedBox ? viewport : containingBlock, childPosition, context);
-                var at = laidOut.Offset;
-                var walked = Walk(laidOut, at, containingBlock, viewport, context);
-                result = LayoutHelpers.MoveTo((BoxFragment)walked, new Point(at.X - position.X, at.Y - position.Y));
+                var cache = CacheOf(candidate.Box, context);
+                if (candidate.Placed is PlacedBox placedBox && cache is not null && ReferenceEquals(placedBox.Cache, cache)
+                    && placedBox.Position == childPosition && placedBox.ContainingBlock == containingBlock && placedBox.Viewport == viewport)
+                {
+                    // The same placeholder of the same box (a parent's result taken from the layout cache) with the same
+                    // containing block: the box as placed last time.
+                    result = placedBox.Result;
+                }
+                else
+                {
+                    var fixedBox = candidate.Style.Position == Position.Fixed;
+                    var laidOut = Layout(candidate.Box, fixedBox ? viewport : containingBlock, childPosition, context);
+                    var at = laidOut.Offset;
+                    var walked = Walk(laidOut, at, containingBlock, viewport, context);
+                    result = LayoutHelpers.MoveTo((BoxFragment)walked, new Point(at.X - position.X, at.Y - position.Y));
+                    candidate.Placed = CacheOf(candidate.Box, context) is { } made
+                        ? new PlacedBox(made, childPosition, containingBlock, viewport, result)
+                        : null;
+                }
             }
             else
             {
@@ -104,6 +124,17 @@ internal static class PositionedLayout
             _ => fragment,
         };
     }
+
+    // The layout cache of the box (#1479) when it is valid for this layout: its results, and so the box's placement, hold
+    // while it is the same cache object.
+    private static LayoutCache? CacheOf(Box box, ILayoutContext context) =>
+        context is LayoutDispatcher dispatcher && box.LayoutCache is LayoutCache cache
+            && cache.Matches(box.Style, dispatcher.Environment, dispatcher.FontGeneration)
+            ? cache
+            : null;
+
+    /// <summary>An out-of-flow box as placed for a placeholder, and what it was placed for.</summary>
+    private sealed record PlacedBox(LayoutCache Cache, Point Position, Rect ContainingBlock, Rect Viewport, Fragment Result);
 
     private static bool IsPlaceholder(BoxFragment fragment) =>
         BoxTreeBuilder.IsOutOfFlow(fragment.Style) && fragment.Children.Count == 0 && fragment.Size == default
