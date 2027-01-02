@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ManagedWebEngine.Script.Parser;
 
 namespace ManagedWebEngine.Script.IL;
@@ -25,11 +26,18 @@ internal sealed partial class Realm
     /// <summary>The URL of the running classic script (null between scripts): the script of the functions its top level makes.</summary>
     public string? RunningScriptUrl => _scriptUrl;
 
+    private static ScriptError SyntaxErrorOf(SyntaxError syntax, ScriptSource source) =>
+        new(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url, syntax.Position.Line + source.LineOffset,
+            syntax.Position.Column + 1) { Name = "SyntaxError" };
+
     public ScriptResult EvaluateModule(ScriptSource source, bool inline = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        // The entry module's parse and compile are part of its time (#1650), as a classic script's.
+        var preparedAt = (Stopwatch.GetTimestamp(), CompileTime.Now());
         var previous = Operations.CurrentRealm;
+        var outermost = !ReferenceEquals(previous, this);
         Operations.CurrentRealm = this;
         ModuleRecord root;
         try
@@ -44,8 +52,10 @@ internal sealed partial class Realm
                 var parsed = CompileTime.Measure(() => JavaScriptParser.ParseModule(source.Text));
                 if (parsed.Error is { } syntax)
                 {
-                    return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url,
-                        syntax.Position.Line + source.LineOffset, syntax.Position.Column + 1) { Name = "SyntaxError" });
+                    Operations.CurrentRealm = previous;
+                    return outermost
+                        ? NotRun(source.Url, preparedAt, SyntaxErrorOf(syntax, source))
+                        : new ScriptResult(SyntaxErrorOf(syntax, source));
                 }
 
                 root = CreateModule(source.BaseUrl ?? source.Url, parsed.Program!, source.Text, source.LineOffset);
@@ -57,14 +67,16 @@ internal sealed partial class Realm
         }
         catch (JsThrow thrown)
         {
-            return new ScriptResult(ErrorOf(thrown.Value, source.Url) with { Kind = ScriptErrorKind.Syntax });
+            var error = ErrorOf(thrown.Value, source.Url) with { Kind = ScriptErrorKind.Syntax };
+            Operations.CurrentRealm = previous;
+            return outermost ? NotRun(source.Url, preparedAt, error) : new ScriptResult(error);
         }
         finally
         {
             Operations.CurrentRealm = previous;
         }
 
-        return Run(source.Url, () =>
+        return Run(source.Url, preparedAt: preparedAt, body: () =>
         {
             LoadGraph(root);
             Link(root);

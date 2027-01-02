@@ -90,7 +90,10 @@ public class SummaryTests
     public void A_run_with_the_firefox_mask_shows_it_as_a_third_column_with_the_evidence_of_each_page()
     {
         var evidence = new PageEvidence("https://de.wikipedia.org/wiki/Wien", "Wien", "Wien ist die Hauptstadt", 2, 3, 812.4, 1500, 4, 420,
-            ["180.0 ms Script https://de.wikipedia.org/a.js"]);
+            ["180.0 ms Script (compile 40.0 ms) https://de.wikipedia.org/a.js"])
+        {
+            Scripts = ["https://de.wikipedia.org/a.js compile 40.0 ms, run 700.5 ms, 12 runs", "unknown compile 0.0 ms, run 3.0 ms, 1 runs"],
+        };
         var masked = Loaded("engine-firefox", 3, 1, 0) with { Evidence = evidence };
         var summary = Build([new SiteResult(Wikipedia, Loaded("engine", 4, 0, 0), Loaded("chromium", 1, 0, 0), 0.5, masked)]);
 
@@ -99,7 +102,8 @@ public class SummaryTests
         Assert.Contains("| ![wikipedia in ManagedWebEngine](wikipedia/engine.png) | ![wikipedia in ManagedWebEngine with the Firefox mask](wikipedia/engine-firefox.png) | ![wikipedia in Chromium](wikipedia/chromium.png) |\n", summary, StringComparison.Ordinal);
         Assert.Contains("**ManagedWebEngine (Firefox mask)**: loaded, 1 console errors", summary, StringComparison.Ordinal);
         Assert.Contains("- page: https://de.wikipedia.org/wiki/Wien, title \"Wien\", 2 iframes, 3 documents committed\n"
-            + "- script 812 ms, tasks 1500 ms, long tasks 4 (420 ms), longest: 180.0 ms Script https://de.wikipedia.org/a.js\n"
+            + "- script 812 ms, tasks 1500 ms, long tasks 4 (420 ms), longest: 180.0 ms Script (compile 40.0 ms) https://de.wikipedia.org/a.js\n"
+            + "- scripts: https://de.wikipedia.org/a.js compile 40.0 ms, run 700.5 ms, 12 runs; unknown compile 0.0 ms, run 3.0 ms, 1 runs\n"
             + "- text: `Wien ist die Hauptstadt`\n", summary, StringComparison.Ordinal);
     }
 

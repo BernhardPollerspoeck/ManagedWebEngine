@@ -76,6 +76,12 @@ internal sealed record PageEvidence(
     /// <summary>The engine's style and layout figures (#1477); null in Chromium and when the engine did not answer.</summary>
     public LayoutFigures? Layout { get; init; }
 
+    /// <summary>
+    /// The engine's scripts with the most time (#1650), at most five, the most first: URL, compile and run ms and runs as one
+    /// text each; empty in Chromium.
+    /// </summary>
+    public IReadOnlyList<string> Scripts { get; init; } = [];
+
     /// <summary>How many characters of the page's text are kept.</summary>
     public const int TextLength = 300;
 

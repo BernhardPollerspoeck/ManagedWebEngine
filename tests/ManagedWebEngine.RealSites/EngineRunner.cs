@@ -54,6 +54,7 @@ internal static class EngineRunner
         LayoutFigures? layout = null;
         var longest = new List<string>();
         var splits = new List<LongTaskSplit>();
+        var scripts = new List<string>();
         using var process = Process.Start(start)!;
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();
@@ -91,6 +92,9 @@ internal static class EngineRunner
                         break;
                     case ["longtask", var text]:
                         longest.Add(text);
+                        break;
+                    case ["script", var text]:
+                        scripts.Add(text);
                         break;
                     case ["layout", var recalcs, var styleMs, var layouts, var layoutMs, var tasks, var tasksMs, var longestMs, var restyled, var full]:
                         layout = new LayoutFigures(long.Parse(recalcs, CultureInfo.InvariantCulture), double.Parse(styleMs, CultureInfo.InvariantCulture),
@@ -130,7 +134,7 @@ internal static class EngineRunner
             File.Exists(Path.Combine(resultsFolder, viewport)) ? viewport : null,
             File.Exists(Path.Combine(resultsFolder, fullPage)) ? fullPage : null,
             new PageEvidence(page.Url, page.Title, page.Text, page.Iframes, documents, metrics.ScriptMs, metrics.TaskMs, metrics.LongTasks,
-                metrics.LongTaskMs, longest) { Layout = layout }) with { NetworkRequests = cacheCounts?.Network, CacheHits = cacheCounts?.Cache };
+                metrics.LongTaskMs, longest) { Layout = layout, Scripts = scripts }) with { NetworkRequests = cacheCounts?.Network, CacheHits = cacheCounts?.Cache };
     }
 
     /// <summary>The site of the mask list for a URL: its host's registrable domain, the host itself without one.</summary>
@@ -386,7 +390,15 @@ internal static class EngineRunner
                             metrics.LongTasks.Length.ToString(CultureInfo.InvariantCulture), F(metrics.LongTasks.Sum(task => task.DurationMs))]);
                         foreach (var task in metrics.LongTasks.OrderByDescending(task => task.DurationMs).Take(LongestTasks))
                         {
-                            await send(["longtask", $"{F(task.DurationMs)} ms {task.Kind} {task.Source}".Trim()]);
+                            // With the part the engine spent compiling (#1650; Script.IL only).
+                            var compile = task.CompileMs > 0 ? $" (compile {F(task.CompileMs)} ms)" : "";
+                            await send(["longtask", $"{F(task.DurationMs)} ms {task.Kind}{compile} {task.Source}".Trim()]);
+                        }
+
+                        // The scripts with the most time, split into compiling and running (#1650).
+                        foreach (var script in metrics.Scripts.Take(LongestTasks))
+                        {
+                            await send(["script", $"{(script.Url.Length == 0 ? "unknown" : script.Url)} compile {F(script.CompileMs)} ms, run {F(script.RunMs)} ms, {script.Runs} runs"]);
                         }
 
                         // The split of the page's longest tasks (#1613), sent before the figures that take them along.

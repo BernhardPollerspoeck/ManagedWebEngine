@@ -148,6 +148,11 @@ internal static class Summary
                 .Append(CultureInfo.InvariantCulture, $"- script {Ms(evidence.ScriptMs)}, tasks {Ms(evidence.TaskMs)}, long tasks {(evidence.LongTasks is { } count ? count.ToString(CultureInfo.InvariantCulture) : "?")} ({Ms(evidence.LongTaskMs)})")
                 .Append(evidence.LongestTasks.Count > 0 ? ", longest: " + Cell(string.Join("; ", evidence.LongestTasks)) : "")
                 .Append('\n');
+            if (evidence.Scripts.Count > 0)
+            {
+                text.Append("- scripts: ").Append(Cell(string.Join("; ", evidence.Scripts))).Append('\n');
+            }
+
             if (!string.IsNullOrEmpty(evidence.Text))
             {
                 text.Append("- text: `").Append(Code(evidence.Text)).Append("`\n");

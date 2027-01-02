@@ -54,6 +54,23 @@ public sealed class PerformanceMetricsTests
         Assert.True(after.Counters.ScriptMs - before.Counters.ScriptMs >= 195);
         Assert.True(after.Counters.TaskMs - before.Counters.TaskMs >= 195);
         Assert.True(after.Counters.TaskMs >= after.Counters.ScriptMs);
+
+        // The compile share (#1650): the own engine compiles the handler on its first call, in the task; Jint reports none.
+        var script = Assert.Single(after.Scripts, s => s.Url == server.Url("/app.js"));
+        Assert.True(script.Runs >= 2, "the script and its handler");
+        Assert.InRange(task.CompileMs, 0, task.ScriptMs);
+        if (engine == "il")
+        {
+            Assert.True(task.CompileMs > 0, "the handler was compiled on its first call");
+            Assert.True(script.CompileMs > 0);
+        }
+        else
+        {
+            Assert.Equal(0, task.CompileMs);
+            Assert.Equal(0, script.CompileMs);
+        }
+
+        Assert.True(script.RunMs >= 195);
     }
 
     [Fact]

@@ -20,10 +20,15 @@ internal sealed partial class Realm
 
         // As the spec does, the parameters are checked on their own as formal parameters and the body on its own as a
         // function body, so a comment or a brace cannot reach from one into the other (#1409).
-        ParseSingleFunction($"function anonymous({parameters}\n) {{\n}}");
-        ParseSingleFunction($"function anonymous(\n) {{\n{body}\n}}");
+        // The parses count as compiling (#1650).
+        CompileTime.Measure(() =>
+        {
+            ParseSingleFunction($"function anonymous({parameters}\n) {{\n}}");
+            ParseSingleFunction($"function anonymous(\n) {{\n{body}\n}}");
+            return 0;
+        });
         var text = $"(function anonymous({parameters}\n) {{\n{body}\n}})";
-        var parsed = JavaScriptParser.ParseScript(text);
+        var parsed = CompileTime.Measure(() => JavaScriptParser.ParseScript(text));
         if (parsed.Error is { } error)
         {
             throw new JsThrow(MakeError("SyntaxError", error.Message));

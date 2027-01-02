@@ -38,4 +38,32 @@ public sealed class CompileTimeTests
         Assert.True(callback.CompileTicks > 0, "the timer's function and its arrow function were compiled in the callback");
         Assert.True(callback.CompileTicks <= callback.Ticks);
     }
+
+    [Fact]
+    public void A_module_script_reports_the_parse_and_compile_of_its_entry_module()
+    {
+        var host = new TestHost();
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("about:blank", host));
+
+        Assert.True(realm.EvaluateModule(new ScriptSource("const twice = x => x * 2; console.log(twice(4));", "http://example.test/main.mjs")).Succeeded);
+
+        Assert.Equal("8", Assert.Single(host.Lines));
+        var run = Assert.Single(host.Runs);
+        Assert.Equal("http://example.test/main.mjs", run.Url);
+        Assert.True(run.CompileTicks > 0, "the entry module was parsed and compiled");
+        Assert.True(run.CompileTicks <= run.Ticks);
+    }
+
+    [Fact]
+    public void A_script_with_a_syntax_error_reports_its_parse_as_compile_time()
+    {
+        var host = new TestHost();
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("about:blank", host));
+
+        Assert.Equal(ScriptErrorKind.Syntax, realm.Evaluate(new ScriptSource("let x = ;", "http://example.test/broken.js")).Error?.Kind);
+        Assert.Equal(ScriptErrorKind.Syntax, realm.EvaluateModule(new ScriptSource("export let = 1;", "http://example.test/broken.mjs")).Error?.Kind);
+
+        Assert.Equal(["http://example.test/broken.js", "http://example.test/broken.mjs"], host.Runs.Select(r => r.Url));
+        Assert.All(host.Runs, run => Assert.True(run.CompileTicks > 0 && run.CompileTicks <= run.Ticks, "its parse is its time"));
+    }
 }

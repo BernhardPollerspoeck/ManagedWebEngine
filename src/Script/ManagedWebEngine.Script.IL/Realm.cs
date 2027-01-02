@@ -412,7 +412,7 @@ internal sealed partial class Realm : IScriptRealm
         var parsed = _engine.Parse(source.Text);
         if (parsed.Error is { } syntax)
         {
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url,
+            return NotRun(source.Url, preparedAt, new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url,
                 syntax.Position.Line + source.LineOffset, syntax.Position.Column + 1) { Name = "SyntaxError" });
         }
 
@@ -421,16 +421,16 @@ internal sealed partial class Realm : IScriptRealm
         {
             // With a debugger the script is compiled with sequence points, outside the engine's cache of compiled scripts.
             code = DebugState is { } debugger
-                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!))
+                ? CompileTime.Measure(() => Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!)))
                 : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + notSupported.Message, null, source.Url, 0, 0) { Name = "SyntaxError" });
+            return NotRun(source.Url, preparedAt, new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + notSupported.Message, null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
         catch (InvalidOperationException compileError)
         {
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
+            return NotRun(source.Url, preparedAt, new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
         return RunReported(source.Url, scriptUrl: source.Url, preparedAt: preparedAt, body: () =>
@@ -469,7 +469,7 @@ internal sealed partial class Realm : IScriptRealm
         {
             // As a classic script: with a debugger it has sequence points and is a script of the Sources tab.
             code = DebugState is { } debugger
-                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!))
+                ? CompileTime.Measure(() => Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!)))
                 : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
@@ -629,7 +629,22 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
-    private ScriptResult Run(string url, Func<object> body) => new(Execute(url, body, out _, out _, scriptUrl: url));
+    private ScriptResult Run(string url, Func<object> body, (long Timestamp, long CompileTime)? preparedAt = null) =>
+        new(Execute(url, body, out _, out _, scriptUrl: url, preparedAt));
+
+    /// <summary>
+    /// A script that ended before its job, with a syntax error or a construct the compiler refuses (#1650): its parse and
+    /// compile from <paramref name="preparedAt"/> on still go to the host as the script's time, all of it compiling.
+    /// </summary>
+    private ScriptResult NotRun(string url, (long Timestamp, long CompileTime) preparedAt, ScriptError error)
+    {
+        if (!_settingUp && !ReferenceEquals(Operations.CurrentRealm, this))
+        {
+            Host.ScriptRan(preparedAt.Timestamp, Stopwatch.GetTimestamp(), url, CompileTime.Now() - preparedAt.CompileTime);
+        }
+
+        return new ScriptResult(error);
+    }
 
     /// <summary>
     /// Runs a script or a callback of the host as a job; a JavaScript exception it did not catch goes to the bindings' "report

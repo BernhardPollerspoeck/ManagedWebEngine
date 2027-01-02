@@ -99,7 +99,7 @@ internal sealed partial class Realm
         }
 
         declaresArguments = false;
-        var parsed = JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict });
+        var parsed = CompileTime.Measure(() => JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict }));
         if (parsed.Error is { } error)
         {
             syntaxError = error.Message;
@@ -107,7 +107,7 @@ internal sealed partial class Realm
         }
 
         var program = parsed.Program!;
-        var code = Compiler.CompileEval(program, text, debugger.Parsed(string.Empty, text, 0, program));
+        var code = CompileTime.Measure(() => Compiler.CompileEval(program, text, debugger.Parsed(string.Empty, text, 0, program)));
         declaresArguments = !program.Strict && program.Scope.VarNames.Contains("arguments");
         _debugEval[(strict, text)] = (code, declaresArguments);
         return code;
