@@ -742,13 +742,16 @@ and restyled elements).
 | wikipedia | #1649 2 | loaded | 3566.6 | 5994.7 | 68392 | Initial 1, StyleSheets 1 | 5998 (style 143, layout 2894, 0); 4604 (style 1677, layout 0, 13677); 1856 (style 311, layout 1385, 13677); 1819 (style 560, layout 495, 13683) |
 | github | #1649 2 | timedOut | 3352.1 | 2654.4 | 10240 | Initial 1, Attribute 1 | 10385 (style 0, layout 0, 0); 5208 (style 0, layout 0, 0); 5023 (style 8, layout 138, 0); 3928 (style 816, layout 190, 3389) |
 | heise | #1649 2 | loaded | 4270.2 | 2519.8 | 22518 | Initial 2, Insertion 2, Attribute 1 | 3152 (style 2042, layout 0, 4622); 2647 (style 1188, layout 1002, 4562); 2588 (style 0, layout 0, 0); 1621 (style 0, layout 0, 0) |
+| wikipedia | #1649 3 | loaded | 3361.9 | 5914.8 | 68392 | Initial 1, StyleSheets 1 | 5282 (style 74, layout 2491, 0); 4122 (style 1494, layout 0, 13677); 2083 (style 443, layout 1455, 13677); 1899 (style 510, layout 1271, 13676) |
+| github | #1649 3 | timedOut | 2562.7 | 2479.1 | 10240 | Initial 1, Attribute 1 | 9317 (style 0, layout 0, 0); 5069 (style 28, layout 175, 0); 4797 (style 0, layout 0, 0); 3637 (style 355, layout 192, 3389) |
+| heise | #1649 3 | loaded | 4503.2 | 2775.7 | 22607 | Initial 2, Insertion 2, Attribute 1 | 3461 (style 2273, layout 0, 4629); 3045 (style 0, layout 0, 0); 2621 (style 1122, layout 1002, 4569); 1900 (style 0, layout 0, 0) |
 
 - **wikipedia**: the first task of 11.8–21.9 s (style about 2 s, layout about 3 s and 7 s of other work in one task) is now
-  two: the style task (4.6–6.2 s: style 1.7–1.9 s, the rest is the other work of showing the document and its scripts'
-  first realm) and the layout task (6.0–7.5 s: layout 2.9–3.9 s, the rest is the paint and raster of the first frame).
-  The longest task drops from 11.8–21.9 s to 6.0–7.5 s; still over 1 s, the goal of the ticket is not reached.
+  two: the style task (4.1–6.2 s: style 1.7–1.9 s, the rest is the other work of showing the document and its scripts'
+  first realm) and the layout task (5.3–7.5 s: layout 2.5–3.9 s, the rest is the paint and raster of the first frame).
+  The longest task drops from 11.8–21.9 s to 5.3–7.5 s; still over 1 s, the goal of the ticket is not reached.
 - **heise**: the longest task drops from 11.9–21.4 s (style 5.8–8.6 s with three full recalculations in one task) to
-  3.2 s (style about 2 s, no layout); its first layout lies in a task of its own. heise gets further and now restyles
+  3.2–3.5 s (style about 2 s, no layout); its first layout lies in a task of its own. heise gets further and now restyles
   more (22518 against about 9200 elements, one more `Insertion` and an `Attribute`), as in #1624 with Script.IL.
 - **github**: timed out in all runs (its scripts run into the 5 s script limit, the engine's figures came too late on
   `main`); on the branch the figures came: its style task (up to 3.9 s) and its layout are separate tasks, the longest
@@ -773,8 +776,9 @@ Each restyles the whole page again (13677–13683 elements) and lays it out agai
    The sheet change of #1616 (`AngleSharpStyleEngine.ApplySheetChange`) extends the rule set only for sheets appended after
    the others; a sheet before others restyles the whole document. Fix: apply an inserted sheet's rules with their order
    without a full restyle (a follow-up).
-3. **Another change of the root's class** (13679 elements, no full recalculation, after the sheet above): the startup
+3. **Most likely another change of the root's class, not proven** (13679 elements, no full recalculation, after the sheet above): the startup
    modules of the Vector 2022 skin and of the client preferences switch classes of the root (`vector-feature-…-clientpref-…`,
-   `skin-theme-clientpref-…`, `vector-sticky-header-enabled`), each one a restyle of the whole subtree, as in 1. Found by
-   the count (the page's element count plus the two elements inserted before it) and the classes of the markup; the
-   engine's figures do not name the changed element, so the single class is not named here.
+   `skin-theme-clientpref-…`, `vector-sticky-header-enabled`), each one a restyle of the whole subtree, as in 1. Inferred
+   from the count (the page's element count plus the two elements inserted before it) and the classes of the markup; the
+   engine's figures do not name the changed element, so the change is not proven: that needs the changed element in the
+   task's figures (a follow-up).
