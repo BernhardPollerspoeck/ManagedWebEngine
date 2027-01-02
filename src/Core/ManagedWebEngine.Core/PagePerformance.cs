@@ -96,6 +96,9 @@ internal sealed class PagePerformance
     /// <summary>Whether the page worked in the current task so far.</summary>
     public bool Touched => _touched;
 
+    /// <summary>The script time of the current task so far (#1648), so work that runs scripts can count only its own part.</summary>
+    public long TaskScriptTicks => _taskScriptTicks;
+
     public void AddScript(long ticks, string? scriptUrl)
     {
         _touched = true;

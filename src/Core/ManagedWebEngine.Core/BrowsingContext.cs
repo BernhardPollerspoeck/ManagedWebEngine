@@ -484,9 +484,12 @@ internal sealed partial class BrowsingContext : IDisposable
             && Document?.ScriptingEnabled != false)
         {
             // The realm's creation is script work of the task (#1648): the engine builds the document's global and bindings.
+            // The scripts it runs (the engine's own set-up jobs, the init scripts) count themselves already.
             var start = Stopwatch.GetTimestamp();
+            var scriptBefore = _page.Performance.TaskScriptTicks;
             create();
-            _page.Performance.AddScript(Stopwatch.GetTimestamp() - start, null);
+            var own = Stopwatch.GetTimestamp() - start - (_page.Performance.TaskScriptTicks - scriptBefore);
+            _page.Performance.AddScript(Math.Max(0, own), null);
         }
 
         return _scripts;
