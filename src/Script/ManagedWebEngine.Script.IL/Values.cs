@@ -929,6 +929,12 @@ internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
     /// <summary>[[Call]].</summary>
     public abstract object Call(object thisValue, object[] arguments);
 
+    /// <summary>[[Call]] of an accessor's getter: no arguments. A binding's getter answers directly (#1622).</summary>
+    public virtual object CallGetter(object thisValue) => Call(thisValue, []);
+
+    /// <summary>[[Call]] of an accessor's setter with the value; a binding's setter takes it without an argument array (#1622).</summary>
+    public virtual void CallSetter(object thisValue, object value) => Call(thisValue, [value]);
+
     /// <summary>[[Construct]]: <paramref name="newTarget"/> gives the prototype of the new object.</summary>
     public virtual object Construct(object[] arguments, JsFunction newTarget)
     {
@@ -939,7 +945,7 @@ internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
     }
 }
 
-internal sealed class NativeFunction : JsFunction
+internal class NativeFunction : JsFunction
 {
     private readonly Func<object, object[], object> _code;
     private readonly Func<object[], JsFunction, object>? _construct;
@@ -951,6 +957,12 @@ internal sealed class NativeFunction : JsFunction
         _construct = construct;
         DefineOwn("length", new PropertySlot((double)length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(name, PropertyFlags.Configurable));
+    }
+
+    /// <summary>A native function that is no constructor and overrides <see cref="Call"/> itself (the DOM bindings' members, #1622).</summary>
+    protected NativeFunction(Realm realm, string name, int length)
+        : this(realm, name, length, static (_, _) => throw new InvalidOperationException("The subclass calls."))
+    {
     }
 
     public override bool IsConstructor => _construct is not null;

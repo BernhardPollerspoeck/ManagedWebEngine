@@ -105,7 +105,7 @@ internal sealed class WindowProperties : JsObject
     {
         if (GetOwnKey(key) is { } slot)
         {
-            return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value : slot.Value;
+            return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.CallGetter(receiver) : Undefined.Value : slot.Value;
         }
 
         return Prototype is { } parent ? Operations.GetFrom(parent, key, receiver) : Undefined.Value;

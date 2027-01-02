@@ -57,35 +57,35 @@ internal sealed partial class DomBindings
                 var target = This<Node>(self);
                 if (target is not (Dom.Document or DocumentType))
                 {
-                    Guard(() => target.TextContent = NullToEmpty(value));
+                    target.TextContent = NullToEmpty(value);
                 }
             }),
         new OperationMember("hasChildNodes", 0, (self, _) => This<Node>(self).HasChildNodes),
         new OperationMember("getRootNode", 0, (self, args) => Wrap(This<Node>(self).GetRootNode(
             WebIdl.Dictionary(WebIdl.Arg(args, 0), "Node", "getRootNode", "GetRootNodeOptions") is { } options
             && WebIdl.Boolean(WebIdl.Member(options, "composed"))))),
-        new OperationMember("appendChild", 1, (self, args) => Guard(() =>
-            Wrap(This<Node>(self).AppendChild(NodeArg(args, 0, "Node", "appendChild"))))),
-        new OperationMember("insertBefore", 2, (self, args) => Guard(() =>
+        new OperationMember("appendChild", 1, (self, args) =>
+            Wrap(This<Node>(self).AppendChild(NodeArg(args, 0, "Node", "appendChild")))),
+        new OperationMember("insertBefore", 2, (self, args) =>
         {
             var parent = This<Node>(self);
             WebIdl.Require(args, 2, "Node", "insertBefore");
             return Wrap(parent.InsertBefore(NodeArg(args, 0, "Node", "insertBefore"), NullableNodeArg(args, 1, "Node", "insertBefore")));
-        })),
-        new OperationMember("removeChild", 1, (self, args) => Guard(() =>
-            Wrap(This<Node>(self).RemoveChild(NodeArg(args, 0, "Node", "removeChild"))))),
-        new OperationMember("replaceChild", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("removeChild", 1, (self, args) =>
+            Wrap(This<Node>(self).RemoveChild(NodeArg(args, 0, "Node", "removeChild")))),
+        new OperationMember("replaceChild", 2, (self, args) =>
         {
             var parent = This<Node>(self);
             WebIdl.Require(args, 2, "Node", "replaceChild");
             return Wrap(parent.ReplaceChild(NodeArg(args, 0, "Node", "replaceChild"), NodeArg(args, 1, "Node", "replaceChild")));
-        })),
-        new OperationMember("cloneNode", 0, (self, args) => Guard(() =>
+        }),
+        new OperationMember("cloneNode", 0, (self, args) =>
         {
             var clone = This<Node>(self).CloneNode(WebIdl.Boolean(WebIdl.Arg(args, 0)));
             EnqueueUpgrades(clone);
             return Wrap(clone);
-        })),
+        }),
         new OperationMember("normalize", 0, (self, _) =>
         {
             This<Node>(self).Normalize();
@@ -138,18 +138,18 @@ internal sealed partial class DomBindings
         new AttributeMember("inputEncoding", self => This<Document>(self).CharacterSet),
         new AttributeMember("compatMode", self => This<Document>(self).Mode == DocumentMode.Quirks ? "BackCompat" : "CSS1Compat"),
         new AttributeMember("readyState", self => This<Document>(self).ReadyState.ToString().ToLowerInvariant()),
-        new OperationMember("createElement", 1, (self, args) => Guard(() =>
+        new OperationMember("createElement", 1, (self, args) =>
         {
             var document = This<Document>(self);
             WebIdl.Require(args, 1, "Document", "createElement");
             return CreateElement(document.CreateElement(WebIdl.DomString(args[0])), IsOption(args, 1));
-        })),
-        new OperationMember("createElementNS", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("createElementNS", 2, (self, args) =>
         {
             var document = This<Document>(self);
             WebIdl.Require(args, 2, "Document", "createElementNS");
             return CreateElement(document.CreateElementNS(NullableString(args[0]), WebIdl.DomString(args[1])), IsOption(args, 2));
-        })),
+        }),
         new OperationMember("createTextNode", 1, (self, args) =>
         {
             var document = This<Document>(self);
@@ -163,18 +163,18 @@ internal sealed partial class DomBindings
             return Wrap(document.CreateComment(WebIdl.DomString(args[0])));
         }),
         new OperationMember("createDocumentFragment", 0, (self, _) => Wrap(This<Document>(self).CreateDocumentFragment())),
-        new OperationMember("createProcessingInstruction", 2, (self, args) => Guard(() =>
+        new OperationMember("createProcessingInstruction", 2, (self, args) =>
         {
             var document = This<Document>(self);
             WebIdl.Require(args, 2, "Document", "createProcessingInstruction");
             return Wrap(document.CreateProcessingInstruction(WebIdl.DomString(args[0]), WebIdl.DomString(args[1])));
-        })),
-        new OperationMember("createEvent", 1, (self, args) => Guard(() =>
+        }),
+        new OperationMember("createEvent", 1, (self, args) =>
         {
             _ = This<Document>(self);
             WebIdl.Require(args, 1, "Document", "createEvent");
             return Wrap(CreateEvent(WebIdl.DomString(args[0])));
-        })),
+        }),
         new OperationMember("getElementById", 1, (self, args) =>
         {
             var document = This<Document>(self);
@@ -217,33 +217,33 @@ internal sealed partial class DomBindings
             data.AppendData(WebIdl.DomString(args[0]));
             return Undefined.Value;
         }),
-        new OperationMember("substringData", 2, (self, args) => Guard(() =>
+        new OperationMember("substringData", 2, (self, args) =>
         {
             var data = This<CharacterData>(self);
             WebIdl.Require(args, 2, "CharacterData", "substringData");
             return NodeOperations.SubstringData(data, ClampOffset(args[0]), ClampOffset(args[1]));
-        })),
-        new OperationMember("insertData", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("insertData", 2, (self, args) =>
         {
             var data = This<CharacterData>(self);
             WebIdl.Require(args, 2, "CharacterData", "insertData");
             data.ReplaceData(ClampOffset(args[0]), 0, WebIdl.DomString(args[1]));
             return Undefined.Value;
-        })),
-        new OperationMember("deleteData", 2, (self, args) => Guard(() =>
+        }),
+        new OperationMember("deleteData", 2, (self, args) =>
         {
             var data = This<CharacterData>(self);
             WebIdl.Require(args, 2, "CharacterData", "deleteData");
             data.ReplaceData(ClampOffset(args[0]), ClampOffset(args[1]), string.Empty);
             return Undefined.Value;
-        })),
-        new OperationMember("replaceData", 3, (self, args) => Guard(() =>
+        }),
+        new OperationMember("replaceData", 3, (self, args) =>
         {
             var data = This<CharacterData>(self);
             WebIdl.Require(args, 3, "CharacterData", "replaceData");
             data.ReplaceData(ClampOffset(args[0]), ClampOffset(args[1]), WebIdl.DomString(args[2]));
             return Undefined.Value;
-        })),
+        }),
         .. ChildNodeMembers(),
         .. NonDocumentTypeChildNodeMembers(),
     ]);
@@ -251,12 +251,12 @@ internal sealed partial class DomBindings
     private InterfaceDefinition TextInterface() => new("Text", "CharacterData", 0,
         args => RealmDocument.CreateTextNode(WebIdl.Arg(args, 0) is Undefined ? string.Empty : WebIdl.DomString(args[0])),
     [
-        new OperationMember("splitText", 1, (self, args) => Guard(() =>
+        new OperationMember("splitText", 1, (self, args) =>
         {
             var text = This<Dom.Text>(self);
             WebIdl.Require(args, 1, "Text", "splitText");
             return Wrap(text.SplitText(ClampOffset(args[0])));
-        })),
+        }),
         new AttributeMember("wholeText", self => NodeOperations.WholeText(This<Dom.Text>(self))),
     ]);
 
@@ -293,20 +293,20 @@ internal sealed partial class DomBindings
             WebIdl.Require(args, 2, "Element", "getAttributeNS");
             return (object?)element.GetAttributeNS(NullableString(args[0]), WebIdl.DomString(args[1])) ?? null!;
         }),
-        new OperationMember("setAttribute", 2, (self, args) => Guard(() =>
+        new OperationMember("setAttribute", 2, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "setAttribute");
             element.SetAttribute(WebIdl.DomString(args[0]), WebIdl.DomString(args[1]));
             return Undefined.Value;
-        })),
-        new OperationMember("setAttributeNS", 3, (self, args) => Guard(() =>
+        }),
+        new OperationMember("setAttributeNS", 3, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 3, "Element", "setAttributeNS");
             element.SetAttributeNS(NullableString(args[0]), WebIdl.DomString(args[1]), WebIdl.DomString(args[2]));
             return Undefined.Value;
-        })),
+        }),
         new OperationMember("removeAttribute", 1, (self, args) =>
         {
             var element = This<Element>(self);
@@ -331,26 +331,26 @@ internal sealed partial class DomBindings
 
             return array;
         }),
-        new OperationMember("toggleAttribute", 1, (self, args) => Guard(() =>
+        new OperationMember("toggleAttribute", 1, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "toggleAttribute");
             var name = WebIdl.DomString(args[0]);
             return NodeOperations.ToggleAttribute(element, name, WebIdl.Arg(args, 1) is Undefined ? null : WebIdl.Boolean(args[1]));
-        })),
+        }),
         new OperationMember("getAttributeNode", 1, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "getAttributeNode");
             return NodeOperations.FindAttribute(element, WebIdl.DomString(args[0])) is { } attribute ? Wrap(AttrOf(element, attribute)) : null!;
         }),
-        new OperationMember("matches", 1, (self, args) => Guard(() =>
+        new OperationMember("matches", 1, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "matches");
             return Realm.Host.MatchesSelector(element, WebIdl.DomString(args[0]));
-        })),
-        new OperationMember("closest", 1, (self, args) => Guard(() =>
+        }),
+        new OperationMember("closest", 1, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "closest");
@@ -364,7 +364,7 @@ internal sealed partial class DomBindings
             }
 
             return null!;
-        })),
+        }),
         new OperationMember("getElementsByTagName", 1, (self, args) => ByTagName(This<Element>(self), args)),
         new OperationMember("getElementsByClassName", 1, (self, args) => ByClassName(This<Element>(self), args)),
         .. MarkupMembers(),
@@ -381,56 +381,56 @@ internal sealed partial class DomBindings
         new AttributeMember("firstElementChild", self => Wrap(NodeOperations.ElementSibling(This<Node>(self).FirstChild, forward: true))),
         new AttributeMember("lastElementChild", self => Wrap(NodeOperations.ElementSibling(This<Node>(self).LastChild, forward: false))),
         new AttributeMember("childElementCount", self => (double)NodeOperations.ChildElementCount(This<Node>(self))),
-        new OperationMember("append", 0, (self, args) => Guard(() =>
+        new OperationMember("append", 0, (self, args) =>
         {
             var parent = This<Node>(self);
             parent.AppendChild(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)));
             return Undefined.Value;
-        })),
-        new OperationMember("prepend", 0, (self, args) => Guard(() =>
+        }),
+        new OperationMember("prepend", 0, (self, args) =>
         {
             var parent = This<Node>(self);
             parent.InsertBefore(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)), parent.FirstChild);
             return Undefined.Value;
-        })),
-        new OperationMember("replaceChildren", 0, (self, args) => Guard(() =>
+        }),
+        new OperationMember("replaceChildren", 0, (self, args) =>
         {
             NodeOperations.ReplaceChildren(This<Node>(self), NodesOrStrings(args));
             return Undefined.Value;
-        })),
-        new OperationMember("querySelector", 1, (self, args) => Guard(() =>
+        }),
+        new OperationMember("querySelector", 1, (self, args) =>
         {
             var root = This<Node>(self);
             WebIdl.Require(args, 1, interfaceName, "querySelector");
             return Wrap(Realm.Host.QuerySelector(root, WebIdl.DomString(args[0])));
-        })),
-        new OperationMember("querySelectorAll", 1, (self, args) => Guard(() =>
+        }),
+        new OperationMember("querySelectorAll", 1, (self, args) =>
         {
             var root = This<Node>(self);
             WebIdl.Require(args, 1, interfaceName, "querySelectorAll");
             IReadOnlyList<Node> found = [.. Realm.Host.QuerySelectorAll(root, WebIdl.DomString(args[0]))];
             return Wrap(new NodeListData(() => found));
-        })),
+        }),
     ];
 
     /// <summary>ChildNode (Element, CharacterData, DocumentType): before, after, replaceWith, remove.</summary>
     private IEnumerable<InterfaceMember> ChildNodeMembers() =>
     [
-        new OperationMember("before", 0, (self, args) => Guard(() =>
+        new OperationMember("before", 0, (self, args) =>
         {
             NodeOperations.Before(This<Node>(self), NodesOrStrings(args));
             return Undefined.Value;
-        })),
-        new OperationMember("after", 0, (self, args) => Guard(() =>
+        }),
+        new OperationMember("after", 0, (self, args) =>
         {
             NodeOperations.After(This<Node>(self), NodesOrStrings(args));
             return Undefined.Value;
-        })),
-        new OperationMember("replaceWith", 0, (self, args) => Guard(() =>
+        }),
+        new OperationMember("replaceWith", 0, (self, args) =>
         {
             NodeOperations.ReplaceWith(This<Node>(self), NodesOrStrings(args));
             return Undefined.Value;
-        })),
+        }),
         new OperationMember("remove", 0, (self, _) =>
         {
             This<Node>(self).Remove();
