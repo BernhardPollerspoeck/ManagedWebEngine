@@ -1,7 +1,11 @@
 Charts-observable-plot
 Editor-CodeMirror
 Editor-TipTap
+React-Stockcharts-SVG
+TodoMVC-Angular-Complex-DOM
 TodoMVC-Backbone
 TodoMVC-JavaScript-ES5
 TodoMVC-JavaScript-ES6-Webpack-Complex-DOM
+TodoMVC-React-Complex-DOM
 TodoMVC-React-Redux
+TodoMVC-Vue
