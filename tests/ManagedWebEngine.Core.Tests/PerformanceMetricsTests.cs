@@ -56,6 +56,30 @@ public sealed class PerformanceMetricsTests
         Assert.True(after.Counters.TaskMs >= after.Counters.ScriptMs);
     }
 
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task The_first_layout_of_a_document_is_a_task_of_its_own_not_the_one_of_its_scripts(string engine)
+    {
+        // #1649: the task that styles the new document and runs its parser-blocking scripts ends before the first layout, so
+        // style and layout of a large page are no one long task. The busy inline script makes that task long, so it is kept.
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            "<!DOCTYPE html><body style=margin:0><div style=width:100px;height:100px>box</div>"
+            + "<script>const end = performance.now() + 200; while (performance.now() < end) {}</script>",
+            ("Content-Type", "text/html")));
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/page"),
+            engine == "il" ? new ILScriptEngine() : new JintScriptEngine());
+
+        var metrics = await MetricsAsync(session, 1);
+
+        // Its kind is Script, or Other where the first realm of the own engine compiles longer than the script runs.
+        var scripts = Assert.Single(metrics.LongTasks, t => t.ScriptMs >= 195);
+        Assert.Equal(server.Url("/page"), scripts.Source);
+        Assert.True(scripts.ScriptMs <= scripts.DurationMs);
+        Assert.Equal(0, scripts.LayoutMs);
+        Assert.True(metrics.Counters.Layouts >= 1);
+    }
+
     [Fact]
     public async Task A_running_animation_frame_loop_gives_about_the_engine_frame_rate()
     {
