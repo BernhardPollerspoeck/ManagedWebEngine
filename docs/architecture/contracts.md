@@ -502,14 +502,24 @@ public interface IHtmlParser
     // Bytes plus encoding hint in, finished Document out. Synchronous, CPU-bound.
     HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options);
 
-    // The HTML fragment parsing algorithm (innerHTML later; html5lib "document-fragment" tests now).
+    // The HTML fragment parsing algorithm (the clipboard's paste, html5lib "document-fragment" tests).
     IReadOnlyList<Node> ParseFragment(string markup, Element context, in HtmlParseOptions options);
+
+    // #1621: a document from a string (DOMParser, Document.parseHTMLUnsafe), no encoding step; character set UTF-8, a
+    // leading U+FEFF dropped. The default goes through the string's UTF-8; AngleSharp parses the string itself.
+    HtmlParseResult ParseDocument(string html, in HtmlParseOptions options) { ... }
+
+    // #1621: the fragment parsing algorithm straight into target, after its children (innerHTML, outerHTML,
+    // insertAdjacentHTML, setHTMLUnsafe). The default appends the nodes of the list overload.
+    void ParseFragment(string markup, Element context, DocumentFragment target, in HtmlParseOptions options) { ... }
 }
 
 public readonly record struct HtmlParseOptions(Url DocumentUrl)
 {
     public string? TransportEncoding { get; init; }      // charset label from Content-Type, e.g. "iso-8859-1"
     public bool ScriptingEnabled { get; init; }          // HTML "scripting is enabled": <noscript> content is raw text (#1400)
+    public bool AllowDeclarativeShadowRoots { get; init; } // fragment parse: <template shadowrootmode> attaches (setHTMLUnsafe)
+    public bool ScriptsAlreadyStarted { get; init; }     // #1621: light-tree scripts "already started" as they are created
     public bool CollectErrors { get; init; }             // fill HtmlParseResult.Errors
 }
 
@@ -532,9 +542,9 @@ public readonly record struct HtmlParseError(int Line, int Column, string Code);
 **First implementation: `ManagedWebEngine.Html.AngleSharp`** (`src/Html`). AngleSharp's `HtmlParser` builds its own tree; the adapter converts it into our DOM and drops it:
 
 - Decoding: `new TextSource(stream, encoding)` takes a `Stream` over the bytes and the encoding from the transport label (resolved via `CodePagesEncodingProvider` for legacy encodings); AngleSharp handles BOM and `<meta charset>` switching inside `TextSource`. The encoding actually used is read back after parsing (`IDocument.CharacterSet`).
-- Parsing: `new HtmlParser(new HtmlParserOptions { IsScripting = options.ScriptingEnabled })`, `ParseDocument(TextSource)`; fragments via `ParseFragment(string, IElement context)` with a context element created in a throw-away AngleSharp document. Parse errors arrive through the parser's `Error` event and are mapped to `HtmlParseError`.
-- Conversion: one depth-first walk over `IDocument` creating our nodes with `Document.CreateElementNS`, `SetAttributeNS`, `CreateTextNode`, `CreateComment`, `CreateDocumentType`, and copying `IHtmlTemplateElement.Content` into `TemplateElement.Content`. `IDocument.CompatMode`/quirks maps to `Document.Mode`.
-- Cost: the tree is allocated twice. That is accepted for M1; `Html.Native` later builds our DOM directly.
+- Parsing (#1621): one `HtmlParser` per thread and scripting state (`[ThreadStatic]`, so no lock), with `IsKeepingSourceReferences` (`Element.SourceLine`, the declarative shadow roots' matching) and an `OnCreated` hook that records the templates of the document parse under way; only a parse with `CollectErrors` gets a parser of its own, whose `Error` event is mapped to `HtmlParseError`. A string is parsed as it is (`ParseDocument(string)`), with no UTF-8 round trip, so a lone surrogate stays as in browsers and as the fragment parse always kept it. Fragments go through `ParseFragment(string, IElement context)`; the context elements are kept per thread, one per tag name and quirks mode (at most 256), in a small AngleSharp document per quirks mode, which the fragment parse takes its mode from.
+- Conversion: one depth-first walk over the AngleSharp tree creating our nodes with `Document.CreateElement`/`CreateElementNS`, `SetAttribute`/`SetAttributeNS`, `CreateTextNode`, `CreateComment`, `CreateDocumentType`, and copying `IHtmlTemplateElement.Content` into `TemplateElement.Content`. Since #1621 each element is built with its attributes, template content, shadow root and children while detached and is then inserted into its parent once; a fragment is built straight into the caller's `DocumentFragment`. The insertion steps of a connected insert walk the subtree in tree order (ids, scripts, frames, custom elements, mutation records), so they come as with a node-by-node insert. With `ScriptsAlreadyStarted` the light tree's scripts (not those in template content or shadow roots) are marked as they are created. `IDocument` quirks maps to `Document.Mode`.
+- Cost: the tree is allocated twice, and AngleSharp makes a document of its own per parse (also per fragment). That is accepted until the own tree builder builds our DOM directly (#1621 measured DOMParser and innerHTML, `docs/investigations/layout-baseline.md`).
 
 ### 4.3 Css (`ManagedWebEngine.Css.Abstractions`)
 

@@ -509,6 +509,34 @@ and small against a style update: per update a few additions and the struct `Sty
 type checks, per long task one entry in a priority queue of 20. So the counters stay on without an option; a machine without
 other load can measure the 2 % with the same commands.
 
+## DOMParser and innerHTML (#1621)
+
+`MarkupParseBenchmarks` (`tests/run-benchmarks.sh artifacts/benchmarks --filter '*MarkupParse*'`): the parses the script
+host makes for `DOMParser.parseFromString` and for `innerHTML`, on one TodoMVC item as Speedometer's Adding100Items parses
+it and on a list of 100 of them. Before: `main` at `09ea03281`, with the same workloads as the script host made them there
+(the string's UTF-8 with encoding sniffing, a new AngleSharp parser per call, a scratch document and a holder fragment per
+fragment, a walk for the scripts afterwards). After: the string parsed as it is, one parser per thread and scripting state,
+the fragment's context elements kept, nodes built straight into the result fragment, subtrees built detached and inserted
+once, the scripts marked as they are created. Short job, in process, one after the other in the same container (2 CPUs,
+other work running), so the times are rough; the allocations are exact.
+
+| Benchmark | Before | After | Allocated before | Allocated after |
+|---|---:|---:|---:|---:|
+| DOMParser, one item | 336 us | 310 us | 42.5 KB | 18.9 KB |
+| DOMParser, 100 items | 5.69 ms | 4.30 ms | 928.5 KB | 849.0 KB |
+| innerHTML, one item | 97 us | 60 us | 45.7 KB | 15.3 KB |
+| innerHTML, 100 items | 1.91 ms | 1.72 ms | 880.5 KB | 850.1 KB |
+
+The fixed cost per call (parser, browsing context, scratch document, the UTF-8 round trip) is gone: about 25 to 30 KB less
+per call, which is what the small parses of Adding100Items pay. What is left is AngleSharp's own tree and our copy of it;
+that goes only with the own tree builder.
+
+`HtmlFragmentBenchmarks` of #1613 (100 cards) now parses as the script host does since #1621: the string as it is, the
+fragment built straight into a `DocumentFragment` that replaces the div's children (`ReplaceAll`). Allocated: DOMParser
+704.5 KB, innerHTML 704.8 KB (before, in the table of #1613: 0.7 MB each). For these large parses the fixed cost per call
+is a small share, so the allocations hardly change. The times of this run (12.95 ms with a spread of ±43 ms, and 5.58 ms
+with ±25 ms) came on a busy host and cannot be compared with the 6.0 and 2.5 ms of #1613; rerun them on a quiet machine.
+
 ## Measure again
 
 ```
