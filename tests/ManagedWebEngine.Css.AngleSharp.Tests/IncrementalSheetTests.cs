@@ -107,6 +107,26 @@ public sealed class IncrementalSheetTests
     }
 
     [Fact]
+    public void An_appended_sheet_in_quirks_mode_matches_classes_and_ids_in_any_case()
+    {
+        // The quirks buckets of the rule set are built on the first styling; the appended rules must reach them too.
+        var page = new Page();
+        page.Document.Mode = DocumentMode.Quirks;
+        var first = Sheet("div { color: red }");
+        page.Set(first);
+
+        var appended = Sheet(".X { color: green } #TARGET { color: green }");
+        page.Set(first, appended);
+
+        Assert.Null(page.Engine.LastFullRestyleReason);
+        Assert.Equal(new Color(0, 128, 0, 255), StyledDocument.Of(page.Elements[3]).Color);
+        var fresh = new Page();
+        fresh.Document.Mode = DocumentMode.Quirks;
+        fresh.Set(first, appended);
+        AssertSameStyles(fresh, page);
+    }
+
+    [Fact]
     public void An_appended_sheet_restyles_only_for_its_media_rules_that_match()
     {
         var page = new Page();

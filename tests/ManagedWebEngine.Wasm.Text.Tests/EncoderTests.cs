@@ -223,4 +223,27 @@ public sealed class EncoderTests
             + "0B08" + "01" + "00" + "41000B" + "02" + "6869", // data
             Convert.ToHexString(bytes));
     }
+
+    [Fact]
+    public void Limits_from_2_to_the_32_are_written_as_u64_for_the_validator()
+    {
+        // Memory section: one memory, flags 0, minimum 2^32 (u64 LEB128); core 3.0 makes it invalid, not malformed text.
+        Assert.Contains("05070100" + "8080808010", Convert.ToHexString(WatParser.ParseToBinary("(module (memory 0x1_0000_0000))")));
+        Assert.Contains("0408017000" + "8080808010", Convert.ToHexString(WatParser.ParseToBinary("(module (table 0x1_0000_0000 funcref))")));
+    }
+
+    [Fact]
+    public void Code_that_names_a_data_segment_gets_a_data_count_section_without_segments()
+    {
+        // The data count section (id 12) with count 0, so the validator reports the unknown data segment.
+        Assert.Contains("0C0100", Convert.ToHexString(WatParser.ParseToBinary("(module (func (data.drop 0)))")));
+        Assert.DoesNotContain("0C01", Convert.ToHexString(WatParser.ParseToBinary("(module (func nop))")));
+    }
+
+    [Fact]
+    public void A_line_comment_ends_at_a_carriage_return()
+    {
+        // i32.const 1, then the return after the comment (a lone CR is a newline, WebAssembly 3.0, 6.2.4).
+        Assert.Equal("4101" + "41020F", Body("(func (result i32) (i32.const 1) ;; comment\r (return (i32.const 2)))"));
+    }
 }

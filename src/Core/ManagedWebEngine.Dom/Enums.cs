@@ -19,6 +19,23 @@ public enum DocumentMode : byte { NoQuirks, LimitedQuirks, Quirks }
 /// <summary>The document's readiness (HTML "current document readiness"); document.readyState gives it in lower case.</summary>
 public enum DocumentReadyState : byte { Loading, Interactive, Complete }
 
+/// <summary>
+/// Why the whole document's style is computed again (#1613), as the DOM and the style engine note it: the document's first
+/// style, a change of its style sheets, of the viewport or media, nodes inserted or removed directly under the document, its
+/// root element or the body, an attribute of the root element or the body that its subtree depends on, something else.
+/// </summary>
+[Flags]
+public enum FullStyleCause : byte
+{
+    None = 0,
+    Initial = 1,
+    StyleSheets = 2,
+    Viewport = 4,
+    Insertion = 8,
+    Attribute = 16,
+    Other = 32,
+}
+
 /// <summary>Invalidation state of a node (design section 2.6).</summary>
 [Flags]
 public enum NodeFlags : ushort

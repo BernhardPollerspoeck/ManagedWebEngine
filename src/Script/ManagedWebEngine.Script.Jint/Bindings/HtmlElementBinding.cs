@@ -23,6 +23,12 @@ internal sealed partial class DomBindings
         DefineStyleAndDataset(html);
         DefinePopover(html);
         DefineFocus(html);
+        // click() (HTML 6.4.6) through the shared ClickOperations, as the own engine's (#1614).
+        Method(html, "click", 0, (t, _) =>
+        {
+            ClickOperations.Click(This<Element>(t));
+            return JsValue.Undefined;
+        });
         DefineNonce(html);
         // contentEditable and isContentEditable (HTML 6.8.1, #1385).
         Accessor(html, "contentEditable", t => ContentEditable.Get(This<Element>(t)), (t, value) =>
@@ -154,6 +160,15 @@ internal sealed partial class DomBindings
         }
 
         Accessor(validity, "valid", t => FormValidation.Validity(ThisValidity(t)) == ValidityFlags.None);
+
+        // select.options (HTML 4.10.7, #1607): the select's list of options as a live HTMLCollection.
+        Accessor(_prototypes["HTMLSelectElement"], "options", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            var select = This<Element>(t);
+            return wrapper.Options ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], select, childrenOnly: false,
+                element => FormValidation.IsListedOption(select, element));
+        });
 
         var form = _prototypes["HTMLFormElement"];
         Accessor(form, "elements", t =>
@@ -405,6 +420,24 @@ internal sealed partial class DomBindings
                 args.Length > 2 && !args[2].IsUndefined() ? TypeConverter.ToString(args[2]) : null);
             return JsValue.Undefined;
         });
+        Method(prototype, "setRangeText", 1, (t, args) =>
+        {
+            var element = This<Element>(t);
+            var ranged = args.Length > 2;
+            try
+            {
+                TextControlOperations.SetRangeText(element, () => InputValue(element).AsString(), args.Length,
+                    TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined),
+                    ranged ? TypeConverter.ToUint32(args[1]) : null, ranged ? TypeConverter.ToUint32(args[2]) : null,
+                    args.Length > 3 && !args[3].IsUndefined() ? TypeConverter.ToString(args[3]) : "preserve");
+            }
+            catch (BindingError error)
+            {
+                throw ErrorOf(error);
+            }
+
+            return JsValue.Undefined;
+        });
         Accessor(prototype, "selectionStart",
             t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(HiddenOffset(state, state.SelectionStart)) : JsValue.Null,
             (t, value) =>
@@ -436,8 +469,7 @@ internal sealed partial class DomBindings
     // attributes and setSelectionRange do not apply to the email and number types (select() does).
     private static FormControlState? TextState(Element element, bool selectionAttributes)
     {
-        if (!FormValidation.IsTextControl(element)
-            || (selectionAttributes && element.LocalName == "input" && AttributeReflection.EnumeratedType(element, "text") is "email" or "number"))
+        if (!TextControlOperations.SelectionApplies(element, selectionAttributes))
         {
             return null;
         }
@@ -448,8 +480,7 @@ internal sealed partial class DomBindings
     }
 
     private static FormControlState SelectableState(Element element) =>
-        TextState(element, selectionAttributes: true)
-        ?? throw new DomException("InvalidStateError", $"The input element's type ('{AttributeReflection.EnumeratedType(element, "text")}') does not support selection.");
+        TextControlOperations.SelectableState(element, () => InputValue(element).AsString());
 
     private static int SelectionOffset(JsValue[] args, int index) =>
         (int)Math.Min(int.MaxValue, TypeConverter.ToUint32(args.Length > index ? args[index] : JsValue.Undefined));

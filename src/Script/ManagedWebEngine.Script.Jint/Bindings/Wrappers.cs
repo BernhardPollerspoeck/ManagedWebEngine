@@ -89,6 +89,9 @@ internal sealed class NodeWrapper : TargetWrapper
     /// <summary>document.scripts (#1448), the same live HTMLCollection on every access.</summary>
     public HtmlCollectionWrapper? Scripts { get; set; }
 
+    /// <summary>select.options (#1607), the same live HTMLCollection on every access.</summary>
+    public HtmlCollectionWrapper? Options { get; set; }
+
     /// <summary>The labels of a labelable element (#1315), the same live NodeList on every access.</summary>
     public NodeListWrapper? Labels { get; set; }
 

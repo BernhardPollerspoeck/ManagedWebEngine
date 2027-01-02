@@ -295,6 +295,63 @@ public sealed class FormControlTests
         Assert.All(tops, b => Assert.Equal(8, b.Rect.Y + b.Widths.Top / 2));
     }
 
+    [Theory]
+    [InlineData("0.5", null, null, null, 0.5f, 0)]
+    [InlineData("0.9", null, "0.7", null, 0.9f, 1)]
+    [InlineData("0.9", "0.6", "0.7", null, 0.9f, 2)]
+    [InlineData("0.65", "0.6", "0.7", "0.2", 0.65f, 1)]
+    [InlineData("0.1", "0.3", null, "0.2", 0.1f, 0)]
+    [InlineData("+0.5", null, null, null, 0f, 0)]
+    public void A_meter_fills_its_fraction_in_the_colour_of_its_region(string value, string? low, string? high, string? optimum,
+        float fraction, int region)
+    {
+        // The meter (#1607): the value's share of min to max and the gauge region of HTML 4.10.14; a leading plus is no number.
+        var page = new LayoutHarness();
+        var attributes = new List<(string, string)> { ("value", value) };
+        foreach (var (name, attribute) in new[] { ("low", low), ("high", high), ("optimum", optimum) })
+        {
+            if (attribute is not null)
+            {
+                attributes.Add((name, attribute));
+            }
+        }
+        var meter = Control(page, "meter", BareControlStyle, [.. attributes]);
+
+        Assert.Equal((fraction, region), FormControlPainter.MeterGauge(meter));
+    }
+
+    [Fact]
+    public void A_meter_paints_the_rounded_widget_with_appearance_auto_and_flat_bars_with_none()
+    {
+        var page = new LayoutHarness();
+        var style = BareControlStyle with { Width = Px(80), Height = Px(16) };
+        Control(page, "meter", style, ("value", "0.5"));
+        Control(page, "meter", style with { Appearance = Appearance.None }, ("value", "0.5"));
+
+        var items = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600)).Items;
+
+        // Border, track and value of the widget; bar and value of the plain meter, the value half as wide as the bar.
+        Assert.Equal(3, items.OfType<FillRoundedRect>().Count());
+        var bars = items.OfType<FillRect>().Where(r => r.Rect.Height == 16).ToList();
+        Assert.Equal(2, bars.Count);
+        Assert.Equal(bars[0].Rect.Width / 2, bars[1].Rect.Width);
+    }
+
+    [Fact]
+    public void A_right_to_left_meter_fills_from_the_right()
+    {
+        var page = new LayoutHarness();
+        Control(page, "meter", BareControlStyle with { Width = Px(80), Height = Px(16), Appearance = Appearance.None, Direction = Direction.Rtl },
+            ("value", "0.25"));
+
+        var items = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600)).Items;
+
+        var bars = items.OfType<FillRect>().Where(r => r.Rect.Height == 16).ToList();
+        Assert.Equal(2, bars.Count);
+        Assert.Equal(20, bars[1].Rect.Width);
+        Assert.Equal(bars[0].Rect.X + bars[0].Rect.Width, bars[1].Rect.X + bars[1].Rect.Width);
+    }
+
     private static Dom.Element Control(LayoutHarness page, string tag, ComputedStyle style, params (string Name, string Value)[] attributes) =>
         Control(page, tag, style, attributes, page.Body);
 

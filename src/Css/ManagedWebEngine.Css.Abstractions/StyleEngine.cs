@@ -3,6 +3,12 @@ using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Css;
 
+/// <summary>
+/// What one style update did (#1613): the elements computed again, and the causes of a full recalculation (the whole document,
+/// or the subtree of its root element or body, styled again); <see cref="FullStyleCause.None"/> for an incremental one.
+/// </summary>
+public readonly record struct StyleUpdateStats(int RestyledElements, FullStyleCause FullRecalc);
+
 /// <summary>The cascade: stylesheet model plus DOM in, computed styles on the elements out. Synchronous, engine thread.</summary>
 public interface IStyleEngine
 {
@@ -21,6 +27,12 @@ public interface IStyleEngine
     /// writes them to <see cref="Element.StyleData"/> and clears the flags.
     /// </summary>
     void UpdateStyles(Document document, in StyleEnvironment environment);
+
+    /// <summary>
+    /// What the last <see cref="UpdateStyles"/> (of any document) did (#1613): how many elements it computed again, and why it
+    /// styled the whole document again (<see cref="FullStyleCause.None"/> if it did not). Default: nothing known.
+    /// </summary>
+    StyleUpdateStats LastUpdate => default;
 
     /// <summary>
     /// Sets the author style sheets of a shadow tree (CSS Scoping 3): its <c>&lt;style&gt;</c> and

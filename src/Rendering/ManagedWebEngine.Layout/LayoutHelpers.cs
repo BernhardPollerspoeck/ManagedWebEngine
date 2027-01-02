@@ -381,7 +381,8 @@ internal static class LayoutHelpers
             {
                 BoxFragment { ClipsOverflow: true } => [],
                 BoxFragment nested => nested.Children,
-                LineFragment line => line.Children,
+                // A line cut by text-overflow: ellipsis scrolls over its whole text (#1607).
+                LineFragment line => (line.Unellipsized ?? line).Children,
                 _ => [],
             };
             if (fragment is BoxFragment { Style: var style })

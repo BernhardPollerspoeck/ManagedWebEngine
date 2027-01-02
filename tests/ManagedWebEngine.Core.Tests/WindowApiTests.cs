@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
@@ -383,9 +384,11 @@ public sealed class WindowApiTests
     public async Task A_style_element_a_script_inserts_into_the_head_restyles_only_the_elements_its_rules_can_match()
     {
         // #1616: the inserted element marks only its siblings and its parent, not the body after the head; its sheet is
-        // appended at the end of the order, so the style engine restyles only the elements in the buckets of its rules.
+        // appended at the end of the order, so the style engine restyles only the elements in the buckets of its rules. The
+        // sheet of the style element with a media attribute stays the same wrapped sheet, so it is no change.
         await using var session = await Session.OpenAsync($$"""
             <style>div { color: rgb(255, 0, 0) }</style>
+            <style media="screen">p { margin: 0 }</style>
             <div class="x">x</div>{{Fillers}}<p id="t">t</p>
             <script>
               window.colors = () => ['.x', '.f', '#t'].map(q => getComputedStyle(document.querySelector(q)).color).join(' ');
@@ -914,6 +917,88 @@ public sealed class WindowApiTests
     [Theory]
     [InlineData("jint")]
     [InlineData("il")]
+    public async Task Cssom_changes_of_clones_media_lists_and_adopted_sheets_restyle_the_page(string engine)
+    {
+        // The causes of the four css/cssom reftests of #1606: a clone's style attribute, a style element's MediaList, the base
+        // URL of insertRule in a constructed sheet and adoptedStyleSheets with concat and push; the pages name their elements
+        // by id as globals (named access on the window).
+        await using var session = await Session.OpenAsync("""
+            <div id="wrapper" style="display: none"><div id="target" style="color: red">x</div></div>
+            <style id="m" media="all">#m-target { color: rgb(255, 0, 0) }</style>
+            <style media="screen">@font-face { font-family: M; src: url(media-font.woff2) } #m-target { font-family: M }</style>
+            <div id="m-target">m</div><span>s</span><div id="host"></div><i id="addEventListener"></i><i id="toString"></i>
+            <script>
+              console.log('named', target === document.getElementById('target'), window.wrapper === document.getElementById('wrapper'),
+                'host' in window, Object.hasOwn(window, 'host'), typeof window.nothingHere, (() => host.id)());
+              try { nothingHere; } catch (e) { console.log('unnamed', e.name); }
+              target.style.color = 'green';
+              const clone = target.cloneNode(true);
+              clone.style.color = 'blue';
+              wrapper.appendChild(clone);
+              wrapper.style.display = '';
+              console.log('clone', getComputedStyle(target).color, getComputedStyle(clone).color, target.getAttribute('style'));
+
+              const mTarget = document.getElementById('m-target');
+              console.log('media before', getComputedStyle(mTarget).color);
+              document.styleSheets[0].media.mediaText = 'not all';
+              console.log('media after', document.styleSheets[0].media.mediaText, getComputedStyle(mTarget).color);
+
+              const base = new CSSStyleSheet();
+              base.insertRule(':root { background-image: url("img/green.png") }');
+              const before = document.adoptedStyleSheets;
+              console.log('adopted', before.length, before === document.adoptedStyleSheets);
+              document.adoptedStyleSheets.push(base);
+              console.log('pushed', document.adoptedStyleSheets.length, document.adoptedStyleSheets[0] === base);
+
+              const sheet = new CSSStyleSheet();
+              sheet.replaceSync('span { background-color: rgb(0, 128, 0) }');
+              document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+              const shadow = host.attachShadow({ mode: 'open' });
+              shadow.innerHTML = '<span>t</span>';
+              shadow.adoptedStyleSheets = shadow.adoptedStyleSheets.concat([sheet]);
+              console.log('concat', document.adoptedStyleSheets.length, shadow.adoptedStyleSheets.length,
+                getComputedStyle(document.querySelector('span')).backgroundColor,
+                getComputedStyle(shadow.firstChild).backgroundColor);
+              try { document.adoptedStyleSheets.push(document.styleSheets[0]); } catch (e) { console.log('own sheet', e.name); }
+              document.adoptedStyleSheets.length = 0;
+              console.log('emptied', document.adoptedStyleSheets.length, getComputedStyle(document.querySelector('span')).backgroundColor);
+              const held = document.adoptedStyleSheets;
+              document.adoptedStyleSheets = [sheet];
+              held.push(base);
+              console.log('held', held === document.adoptedStyleSheets, held.length,
+                document.adoptedStyleSheets[0] === sheet, document.adoptedStyleSheets[1] === base);
+              const extra = new CSSStyleSheet();
+              held.push(extra);
+              console.log('delete', delete held[0], held.length, delete held[2], held.length, held[1] === base,
+                Reflect.set(held, '5', extra), held.length);
+              console.log('shadowed', typeof window.addEventListener, typeof window.toString);
+            </script>
+            """, engine: engine);
+
+        var console = session.Console();
+
+        Assert.Contains("named true true true false undefined host", console);
+        Assert.Contains("unnamed ReferenceError", console);
+        Assert.Contains("clone rgb(0, 128, 0) rgb(0, 0, 255) color: green;", console);
+        // The root's background image of the sheet a script constructed loads against the document's URL before the load event.
+        Assert.Contains("https://window.test/dir/img/green.png", session.Requests);
+        // A style element's media attribute puts its rules into a media rule; its web fonts still load.
+        Assert.Contains("https://window.test/dir/media-font.woff2", session.Requests);
+        Assert.Contains("media before rgb(255, 0, 0)", console);
+        Assert.Contains("media after not all rgb(0, 0, 0)", console);
+        Assert.Contains("adopted 0 true", console);
+        Assert.Contains("pushed 1 true", console);
+        Assert.Contains("concat 2 1 rgb(0, 128, 0) rgb(0, 128, 0)", console);
+        Assert.Contains("own sheet NotAllowedError", console);
+        Assert.Contains("emptied 0 rgba(0, 0, 0, 0)", console);
+        Assert.Contains("held true 2 true true", console);
+        Assert.Contains("delete false 3 true 2 true false 2", console);
+        Assert.Contains("shadowed function function", console);
+    }
+
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
     public async Task A_frame_message_to_its_parent_names_the_frame_as_source_and_the_reply_comes_from_the_parent(string engine)
     {
         await using var session = await Session.OpenAsync("""
@@ -1284,9 +1369,10 @@ public sealed class WindowApiTests
         private readonly IAsyncEnumerator<EngineMessage> _messages;
         private int _nextMarker = 100;
 
-        private Session(IEngineConnection connection)
+        private Session(IEngineConnection connection, ConcurrentQueue<string> requests)
         {
             _connection = connection;
+            Requests = requests;
             _messages = connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         }
 
@@ -1294,6 +1380,9 @@ public sealed class WindowApiTests
         public List<EngineMessage> All { get; } = [];
 
         public List<string> Console() => All.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        /// <summary>The URLs the page requested, in order.</summary>
+        public ConcurrentQueue<string> Requests { get; }
 
         /// <summary>The style engine of the first browsing context (the page's), once the page opened.</summary>
         public AngleSharpStyleEngine? StyleEngine { get; private set; }
@@ -1313,9 +1402,10 @@ public sealed class WindowApiTests
         public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null, string engine = "jint")
         {
             AngleSharpStyleEngine? first = null;
+            var http = new OnePage("<!DOCTYPE html>" + html);
             var services = Fakes.Services() with
             {
-                Http = new OnePage("<!DOCTYPE html>" + html),
+                Http = http,
                 Html = new AngleSharpHtmlParser(),
                 CssParser = new AngleSharpCssParser(),
                 StyleEngine = parser =>
@@ -1337,7 +1427,7 @@ public sealed class WindowApiTests
                 Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
                 ScriptLimits = limits ?? ScriptLimits.Default,
             };
-            var session = new Session(InProcessEngine.Start(services));
+            var session = new Session(InProcessEngine.Start(services), http.Requests);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), PageUrl));
             while (await session.NextAsync() is not LoadStateChanged { State: LoadState.Complete })
@@ -1428,11 +1518,16 @@ public sealed class WindowApiTests
 
         public const string LateSheet = "#late { color: rgb(4, 5, 6) }";
 
+        /// <summary>The URLs of the requests, in order.</summary>
+        public ConcurrentQueue<string> Requests { get; } = new();
+
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
+            Requests.Enqueue(request.Url.Href);
             var css = request.Url.Href.Split('?')[0].EndsWith(".css", StringComparison.Ordinal);
             var moved = request.Url.Href == "https://window.test/moved.css";
             var late = request.Url.Href.EndsWith("/late.css", StringComparison.Ordinal);
+            var image = request.Url.Href.EndsWith(".png", StringComparison.Ordinal);
             var headers = new HeaderList();
             headers.Add("Content-Type", css ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
             if (moved)
@@ -1443,8 +1538,9 @@ public sealed class WindowApiTests
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
-                Status = moved ? 302 : 200,
-                StatusText = moved ? "Found" : "OK",
+                // An image is not found: the fake image decoder of the tests decodes none.
+                Status = moved ? 302 : image ? 404 : 200,
+                StatusText = moved ? "Found" : image ? "Not Found" : "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
                 Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(late ? LateSheet : css ? LinkedSheet : html)),

@@ -119,10 +119,23 @@ internal sealed record PageEvidence(
 /// <summary>
 /// The engine's style and layout figures of a page at the end (#1477, <c>--layout-metrics</c>), from its performance counters:
 /// the style recalcs and layouts with their ms over the page's lifetime, and among its long tasks (the latest 50 the engine
-/// keeps) those that went mostly to style and layout (kind StyleLayout): their number, total ms and the longest in ms.
+/// keeps) those that went mostly to style and layout (kind StyleLayout): their number, total ms and the longest in ms. Since
+/// #1613 also the elements the style engine computed again, the full style recalculations by reason ("Insertion 17, Initial 1";
+/// empty without one) and the page's longest tasks split into script, style and layout (<see cref="LongestTasks"/>).
 /// </summary>
 internal sealed record LayoutFigures(long StyleRecalcs, double StyleMs, long Layouts, double LayoutMs, int StyleLayoutTasks,
-    double StyleLayoutTaskMs, double LongestStyleLayoutTaskMs);
+    double StyleLayoutTaskMs, double LongestStyleLayoutTaskMs, long RestyledElements = 0, string FullStyleRecalcs = "")
+{
+    /// <summary>The page's longest tasks of its lifetime, longest first (at most five).</summary>
+    public IReadOnlyList<LongTaskSplit> LongestTasks { get; init; } = [];
+}
+
+/// <summary>
+/// Where the time of one long task went (#1613): its duration, script, style and layout in ms, the elements restyled in it, its
+/// full style recalculations and their reasons (empty without one).
+/// </summary>
+internal sealed record LongTaskSplit(double DurationMs, double ScriptMs, double StyleMs, double LayoutMs, long RestyledElements,
+    int FullStyleRecalcs, string Reasons);
 
 /// <summary>
 /// One site in both browsers, and the rough similarity of their first screens (0 to 1; null without both). EngineMasked: the

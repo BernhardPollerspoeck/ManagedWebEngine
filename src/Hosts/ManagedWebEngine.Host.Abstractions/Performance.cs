@@ -21,10 +21,26 @@ public sealed record PerformanceMetricsReported(PageId Page, long RequestId, Per
     /// <summary>The input latency per kind of input (#1460), only the kinds with numbered inputs so far, in the order of the kinds.</summary>
     public InputLatency[] InputLatencies { get; init; } = [];
 
+    /// <summary>
+    /// The longest tasks of the page's lifetime (#1613), at most the engine's limit of them (20), longest first; unlike
+    /// <see cref="LongTasks"/>, which keeps the latest, a long task stays here until longer ones push it out.
+    /// </summary>
+    public LongTask[] LongestTasks { get; init; } = [];
+
+    /// <summary>The elements the style engine computed again over the page's lifetime (#1613), in every style update.</summary>
+    public long RestyledElements { get; init; }
+
+    /// <summary>
+    /// The full style recalculations of the page's lifetime (#1613) per reason, only the reasons that occurred, in the order of
+    /// the reasons. A recalculation with several reasons counts once for each.
+    /// </summary>
+    public FullStyleRecalcCount[] FullStyleRecalcs { get; init; } = [];
+
     public bool Equals(PerformanceMetricsReported? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Counters == other.Counters && LastFrame == other.LastFrame
         && LongTasks.AsSpan().SequenceEqual(other.LongTasks) && Content == other.Content && Process == other.Process
-        && InputLatencies.AsSpan().SequenceEqual(other.InputLatencies);
+        && InputLatencies.AsSpan().SequenceEqual(other.InputLatencies) && LongestTasks.AsSpan().SequenceEqual(other.LongestTasks)
+        && RestyledElements == other.RestyledElements && FullStyleRecalcs.AsSpan().SequenceEqual(other.FullStyleRecalcs);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Counters, LongTasks.Length);
 }
@@ -55,12 +71,54 @@ public readonly record struct FramePhaseTimings(float StyleMs, float LayoutMs, f
 /// <summary>
 /// A task of the page that took longer than 50 ms: Id increases per page, StartMs on the clock of
 /// <see cref="PerformanceCounters.TimestampMs"/>, the kind of work that took most of it and the URL of the script that ran in it
-/// (empty if none or unknown).
+/// (empty if none or unknown). Where its time went (#1613): script, style and layout apart, in milliseconds, the elements the
+/// style engine computed again in it, and its full style recalculations with their reasons.
 /// </summary>
-public readonly record struct LongTask(long Id, long StartMs, float DurationMs, LongTaskKind Kind, string Source);
+public readonly record struct LongTask(long Id, long StartMs, float DurationMs, LongTaskKind Kind, string Source)
+{
+    /// <summary>The page's scripts, callbacks and microtasks in the task, in milliseconds.</summary>
+    public float ScriptMs { get; init; }
+
+    /// <summary>The style updates in the task (forced ones included), in milliseconds.</summary>
+    public float StyleMs { get; init; }
+
+    /// <summary>The layouts in the task (forced ones included), in milliseconds.</summary>
+    public float LayoutMs { get; init; }
+
+    /// <summary>How many elements the style updates of the task computed again (an element styled twice counts twice).</summary>
+    public long RestyledElements { get; init; }
+
+    /// <summary>How many of the task's style updates were full recalculations (the whole document styled again).</summary>
+    public int FullStyleRecalcs { get; init; }
+
+    /// <summary>The reasons of the task's full style recalculations, all of them together; None without one.</summary>
+    public StyleRecalcReasons FullStyleRecalcReasons { get; init; }
+}
 
 /// <summary>What took most of a long task.</summary>
 public enum LongTaskKind : byte { Script, StyleLayout, Paint, Parse, Other }
+
+/// <summary>
+/// Why the style engine styled the whole document again (#1613): the document's first style; its style sheets changed (a sheet
+/// inserted, removed or changed through CSSOM); the viewport, device pixel ratio or media type changed; nodes were inserted or
+/// removed directly under the document, its root element or the body; an attribute of the document's root element or the
+/// body changed that its subtree depends on; something else marked the whole document (an element state, a custom element
+/// state, a shadow root, the top layer, the style attribute policy).
+/// </summary>
+[Flags]
+public enum StyleRecalcReasons : byte
+{
+    None = 0,
+    Initial = 1,
+    StyleSheets = 2,
+    Viewport = 4,
+    Insertion = 8,
+    Attribute = 16,
+    Other = 32,
+}
+
+/// <summary>How often the page's style was recalculated in full for one reason (#1613).</summary>
+public readonly record struct FullStyleRecalcCount(StyleRecalcReasons Reason, long Count);
 
 /// <summary>
 /// What the page holds: its documents (top-level and frames in this process), DOM nodes (shadow trees included), event

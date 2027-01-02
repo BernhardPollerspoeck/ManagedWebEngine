@@ -98,6 +98,19 @@ internal sealed partial class Realm
             });
         }
 
+        // console.assert (Console Standard, #1614): nothing for a true condition, otherwise an error line "Assertion failed" with the rest.
+        Method(console, "assert", 0, (_, a) =>
+        {
+            if (a.Length == 0 || !Operations.ToBoolean(a[0]))
+            {
+                Host.Console(ScriptConsoleLevel.Error,
+                    a.Length > 1 ? "Assertion failed: " + string.Join(" ", a.Skip(1).Select(v => Operations.ToString(v))) : "Assertion failed",
+                    _options.DocumentUrl, 0);
+            }
+
+            return Undefined.Value;
+        });
+
         Method(GlobalObject, "queueMicrotask", 1, (_, a) =>
         {
             QueueMicrotask(new Callback(A(a, 0) as JsFunction ?? throw TypeError("The callback provided as parameter 1 is not a function.")));

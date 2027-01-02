@@ -139,6 +139,56 @@ public sealed class MutationObserverTests
     }
 
     [Fact]
+    public void ReplaceAll_makes_one_record_for_the_children_it_removes_and_adds_and_none_for_an_empty_replacement()
+    {
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        body.AppendChild(document.CreateElement("i"));
+        body.AppendChild(document.CreateElement("u"));
+        var fragment = document.CreateDocumentFragment();
+        fragment.AppendChild(document.CreateElement("a"));
+        fragment.AppendChild(document.CreateElement("b"));
+        var observer = Observe(body, None with { ChildList = true });
+
+        body.ReplaceAll(fragment);
+        body.ReplaceAll(document.CreateElement("em"));
+        body.ReplaceAll(null);
+        body.ReplaceAll(null);
+
+        Assert.Equal(
+        [
+            "childList body +a,b -i,u prev=- next=-",
+            "childList body +em -a,b prev=- next=-",
+            "childList body + -em prev=- next=-",
+        ], observer.TakeRecords().Select(Describe));
+        Assert.Null(body.FirstChild);
+    }
+
+    [Fact]
+    public void ReplaceAll_with_a_child_of_the_node_moves_it_out_and_back()
+    {
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        var keep = document.CreateElement("i");
+        body.AppendChild(document.CreateElement("u"));
+        body.AppendChild(keep);
+
+        body.ReplaceAll(keep);
+
+        Assert.Same(keep, body.FirstChild);
+        Assert.Same(keep, body.LastChild);
+    }
+
+    [Fact]
+    public void EnsureCanReplaceAllWith_throws_HierarchyRequestError_for_an_ancestor_and_for_a_second_element_of_a_document()
+    {
+        var (document, root, _, body) = TestDocuments.CreateHtml();
+
+        Assert.Equal("HierarchyRequestError", Assert.Throws<DomException>(() => body.EnsureCanReplaceAllWith(root)).Name);
+        Assert.Equal("HierarchyRequestError", Assert.Throws<DomException>(() => document.EnsureCanReplaceAllWith(document.CreateElement("p"))).Name);
+        Assert.Equal("HierarchyRequestError", Assert.Throws<DomException>(() => document.EnsureCanReplaceAllWith(document.CreateTextNode("t"))).Name);
+        document.EnsureCanReplaceAllWith(document.CreateDocumentFragment());
+    }
+
+    [Fact]
     public void Moving_a_node_reports_the_removal_from_the_old_parent_first()
     {
         var (document, _, head, body) = TestDocuments.CreateHtml();

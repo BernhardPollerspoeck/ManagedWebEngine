@@ -48,8 +48,13 @@ internal sealed class RuleSet
     /// rules appended to the last sheet. The rules must declare no layer (the layers' ranks stay as they are); they cascade
     /// in the unlayered layer, after every rule already in the set.
     /// </summary>
-    public void Append(StyleSheet sheet, IReadOnlyList<CssRule> rules) =>
+    public void Append(StyleSheet sheet, IReadOnlyList<CssRule> rules)
+    {
         Add(new RuleSource(sheet, null), rules, sheet.Origin, _environment, _unlayered, ref _order);
+        // The quirks buckets are built from the buckets on first use: built again with the new rules.
+        _byIdQuirks = null;
+        _byClassQuirks = null;
+    }
 
     /// <summary>Some rule sits in a @container rule (#1242): a container's new size restyles its subtree.</summary>
     public bool HasContainerRules { get; private set; }
@@ -96,7 +101,7 @@ internal sealed class RuleSet
         }
 
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
-        if (element.Id is { } id && Lookup(_byId, id, quirks) is { Count: > 0 })
+        if (element.Id is { } id && LookupId(id, quirks) is { Count: > 0 })
         {
             return true;
         }
@@ -104,7 +109,7 @@ internal sealed class RuleSet
         var classes = element.ClassList;
         for (var i = 0; i < classes.Count; i++)
         {
-            if (Lookup(_byClass, classes[i], quirks) is { Count: > 0 })
+            if (LookupClass(classes[i], quirks) is { Count: > 0 })
             {
                 return true;
             }
@@ -182,13 +187,13 @@ internal sealed class RuleSet
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(Lookup(_byId, id, quirks), element, result, this, scopeHost);
+            AddMatches(LookupId(id, quirks), element, result, this, scopeHost);
         }
 
         var classes = element.ClassList;
         for (var i = 0; i < classes.Count; i++)
         {
-            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this, scopeHost);
+            AddMatches(LookupClass(classes[i], quirks), element, result, this, scopeHost);
         }
 
         AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost);
@@ -198,15 +203,34 @@ internal sealed class RuleSet
         return result.Count < 2 ? result : result.Distinct().ToList();
     }
 
-    // Quirks mode matches ids and classes case-insensitively (Selectors 4, 6.6 and 6.7), so the lookup must too.
-    private static List<MatchedRule>? Lookup(Dictionary<string, List<MatchedRule>> map, string key, bool quirks)
+    // Quirks mode matches ids and classes case-insensitively (Selectors 4, 6.6 and 6.7), so the lookup must too: through
+    // buckets by the key in any case, built once per rule set on the first lookup in a quirks document (#1617).
+    private Dictionary<string, List<MatchedRule>>? _byIdQuirks;
+    private Dictionary<string, List<MatchedRule>>? _byClassQuirks;
+
+    private List<MatchedRule>? LookupId(string id, bool quirks) =>
+        quirks ? (_byIdQuirks ??= CaseInsensitive(_byId)).GetValueOrDefault(id) : _byId.GetValueOrDefault(id);
+
+    private List<MatchedRule>? LookupClass(string name, bool quirks) =>
+        quirks ? (_byClassQuirks ??= CaseInsensitive(_byClass)).GetValueOrDefault(name) : _byClass.GetValueOrDefault(name);
+
+    // The buckets merged by the key in any case, in the order of the case-sensitive buckets.
+    private static Dictionary<string, List<MatchedRule>> CaseInsensitive(Dictionary<string, List<MatchedRule>> map)
     {
-        if (!quirks)
+        var result = new Dictionary<string, List<MatchedRule>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, rules) in map)
         {
-            return map.GetValueOrDefault(key);
+            if (result.TryGetValue(key, out var merged))
+            {
+                merged.AddRange(rules);
+            }
+            else
+            {
+                result[key] = [.. rules];
+            }
         }
 
-        return map.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList();
+        return result;
     }
 
     private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost)

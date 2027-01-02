@@ -149,10 +149,19 @@ public abstract partial class Node : EventTarget
         MarkAncestorsChildStyleDirty();
     }
 
-    /// <summary>Sets SubtreeStyleDirty on this node and ChildStyleDirty on its ancestors.</summary>
-    public void MarkSubtreeStyleDirty()
+    /// <summary>
+    /// Sets SubtreeStyleDirty on this node and ChildStyleDirty on its ancestors. On the document, its root element or the body
+    /// (whose subtree is the whole page) the document notes <paramref name="cause"/> as a cause of a full style recalculation
+    /// (<see cref="Document.TakeFullStyleCauses"/>, #1613).
+    /// </summary>
+    public void MarkSubtreeStyleDirty(FullStyleCause cause = FullStyleCause.Other)
     {
         _flags |= NodeFlags.SubtreeStyleDirty;
+        if (this is Document || _parent is Document || (_parent?._parent is Document && this is Element { IsHtml: true, LocalName: "body" }))
+        {
+            _document.FullStyleCauses |= cause;
+        }
+
         MarkAncestorsChildStyleDirty();
     }
 
@@ -554,6 +563,22 @@ public abstract partial class Node : EventTarget
     private protected void ReplaceAllChildrenWithText(string text)
     {
         _document.VerifyAccess();
+        ReplaceAll(text.Length > 0 ? _document.CreateTextNode(text) : null);
+    }
+
+    /// <summary>
+    /// The DOM standard's "replace all": <paramref name="node"/> (a fragment's children, if it is one) becomes the only
+    /// content of this node, or nothing does for null. No validity checks (the caller's); one mutation record for the whole
+    /// replacement, none if nothing is removed or added.
+    /// </summary>
+    public void ReplaceAll(Node? node)
+    {
+        _document.VerifyAccess();
+        if (node is not null)
+        {
+            _document.Adopt(node);
+        }
+
         if (!_document.HasMutationObservers)
         {
             while (_firstChild is not null)
@@ -561,15 +586,14 @@ public abstract partial class Node : EventTarget
                 RemoveCore(_firstChild);
             }
 
-            if (text.Length > 0)
+            if (node is not null)
             {
-                InsertCore(_document.CreateTextNode(text), null);
+                InsertCore(node, null);
             }
 
             return;
         }
 
-        // One record for the whole replacement (DOM standard, "replace all").
         var removed = ChildList(this);
         while (_firstChild is not null)
         {
@@ -577,10 +601,9 @@ public abstract partial class Node : EventTarget
         }
 
         IReadOnlyList<Node> added = [];
-        if (text.Length > 0)
+        if (node is not null)
         {
-            var node = _document.CreateTextNode(text);
-            added = [node];
+            added = node is DocumentFragment ? ChildList(node) : [node];
             InsertCore(node, null, suppressObservers: true);
         }
 
@@ -588,6 +611,16 @@ public abstract partial class Node : EventTarget
         {
             MutationRecords.QueueChildList(this, added, removed, null, null);
         }
+    }
+
+    /// <summary>
+    /// ParentNode.replaceChildren's pre-insertion check: the checks of "ensure pre-insertion validity" of
+    /// <paramref name="node"/> before null in this node (HierarchyRequestError).
+    /// </summary>
+    public void EnsureCanReplaceAllWith(Node node)
+    {
+        _document.VerifyAccess();
+        EnsurePreInsertionValidity(node, null);
     }
 
     private static List<Node> ChildList(Node parent)
@@ -828,13 +861,13 @@ public abstract partial class Node : EventTarget
             {
                 if (child is Element)
                 {
-                    child.MarkSubtreeStyleDirty();
+                    child.MarkSubtreeStyleDirty(FullStyleCause.Insertion);
                 }
             }
         }
         else
         {
-            MarkSubtreeStyleDirty();
+            MarkSubtreeStyleDirty(FullStyleCause.Insertion);
         }
 
         // The parent's boxes are built again; the inserted node's too, as its place, inherited style and counters are new.
@@ -952,7 +985,7 @@ public abstract partial class Node : EventTarget
             _document.MarkDocumentStyleSheetsDirty();
         }
 
-        MarkSubtreeStyleDirty();
+        MarkSubtreeStyleDirty(FullStyleCause.Insertion);
         MarkSelfLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
         if (child is Element { IsHtml: true, LocalName: "link" } removedLink)
