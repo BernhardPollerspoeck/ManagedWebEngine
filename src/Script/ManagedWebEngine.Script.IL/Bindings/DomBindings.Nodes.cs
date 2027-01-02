@@ -192,6 +192,27 @@ internal sealed partial class DomBindings
         }),
         new OperationMember("getElementsByTagName", 1, (self, args) => ByTagName(This<Document>(self), args)),
         new OperationMember("getElementsByClassName", 1, (self, args) => ByClassName(This<Document>(self), args)),
+        // elementFromPoint and elementsFromPoint (CSSOM View), as Jint's: the hit element, and it with its ancestors for the
+        // list (the hit test finds one element; the others under the point are not listed). Speedometer's runner calls
+        // elementFromPoint after every step (#1653).
+        new OperationMember("elementFromPoint", 2, (self, args) =>
+        {
+            _ = This<Document>(self);
+            WebIdl.Require(args, 2, "Document", "elementFromPoint");
+            return Wrap(Realm.Host.ElementFromPoint(Operations.ToNumber(args[0]), Operations.ToNumber(args[1])));
+        }),
+        new OperationMember("elementsFromPoint", 2, (self, args) =>
+        {
+            _ = This<Document>(self);
+            WebIdl.Require(args, 2, "Document", "elementsFromPoint");
+            var array = new JsArray(Realm.ArrayPrototype);
+            for (Node? node = Realm.Host.ElementFromPoint(Operations.ToNumber(args[0]), Operations.ToNumber(args[1])); node is Element element; node = node.ParentNode)
+            {
+                array.Items.Add(Wrap(element));
+            }
+
+            return array;
+        }),
         .. ParentNodeMembers("Document"),
     ]);
 

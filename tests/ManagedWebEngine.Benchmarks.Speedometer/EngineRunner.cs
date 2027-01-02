@@ -341,6 +341,21 @@ internal static class EngineRunner
                     case FrameReady frame:
                         await connection.SendAsync(new FrameAck(page, frame.FrameId));
                         break;
+                    // A script dialog blocks the engine thread until the host answers (#1653: Perf-Dashboard's alert stopped
+                    // everything, the result polls too); answered with the default as the headless host and Playwright's
+                    // Chromium do, and named like a console error, since a workload raises one only when something failed.
+                    case JavaScriptDialogRequested dialog:
+                        await connection.SendAsync(new JavaScriptDialogClosed(page, dialog.RequestId,
+                            dialog.Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload));
+                        var dialogText = $"{dialog.Kind.ToString().ToLowerInvariant()}: {dialog.Message}";
+                        stepLog?.Event("dialog", dialogText);
+                        if (firstError is null)
+                        {
+                            firstError = dialogText;
+                            await reportFirstError(firstError);
+                        }
+
+                        break;
                 }
             }
 

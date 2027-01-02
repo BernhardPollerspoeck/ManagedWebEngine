@@ -118,9 +118,12 @@ public sealed class WindowApiTests
         Assert.Contains("flip 0 200 40 20", console);
     }
 
-    [Fact]
-    public async Task Hit_testing_visibility_performance_now_and_promise_jobs_after_a_timer()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Hit_testing_visibility_performance_now_and_promise_jobs_after_a_timer(string engine)
     {
+        // Speedometer's runner calls elementFromPoint after every step (NewsSite-Nuxt on Script.IL, #1653).
         await using var session = await Session.OpenAsync("""
             <style>body{margin:0}#a{width:100px;height:50px}#b{margin-left:10px;width:40px;height:20px}#gone{display:none}
             #ghost{visibility:hidden;height:10px}</style>
@@ -135,7 +138,7 @@ public sealed class WindowApiTests
               console.log('now', typeof t0, t0 >= 0, t1 >= t0, performance.timeOrigin > 0);
               setTimeout(() => Promise.resolve().then(() => console.log('then after timer')), 0);
             </script>
-            """);
+            """, engine: engine);
 
         // The reaction a timer callback queued runs in the timer's task, not only with the next script.
         for (var i = 0; i < 50 && !session.Console().Contains("then after timer"); i++)
