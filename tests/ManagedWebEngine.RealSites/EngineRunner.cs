@@ -93,7 +93,7 @@ internal static class EngineRunner
                     case ["longtask", var text]:
                         longest.Add(text);
                         break;
-                    case ["script", var text]:
+                    case ["scripttime", var text]:
                         scripts.Add(text);
                         break;
                     case ["layout", var recalcs, var styleMs, var layouts, var layoutMs, var tasks, var tasksMs, var longestMs, var restyled, var full]:
@@ -184,7 +184,7 @@ internal static class EngineRunner
 
     /// <summary>
     /// The child side: loads the site, writes what it finds to stdout ("console", "script", "request", "loaded", "http", and the
-    /// evidence before the screenshots: "page", "metrics", "longtask", "layout") and ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The
+    /// evidence before the screenshots: "page", "metrics", "longtask", "scripttime", "layout") and ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The
     /// screenshots go to the two paths. <paramref name="maskSite"/>: the site of the mask list, "-" for the own identity.
     /// <paramref name="cacheFolder"/>: the folder of the HTTP cache on disk (#1431), "-" for one in memory; with it, the cache is
     /// closed (its bodies and index written) and "requests\t&lt;to the network&gt;\t&lt;from the cache&gt;" sent before "done".
@@ -398,7 +398,7 @@ internal static class EngineRunner
                         // The scripts with the most time, split into compiling and running (#1650).
                         foreach (var script in metrics.Scripts.Take(LongestTasks))
                         {
-                            await send(["script", $"{(script.Url.Length == 0 ? "unknown" : script.Url)} compile {F(script.CompileMs)} ms, run {F(script.RunMs)} ms, {script.Runs} runs"]);
+                            await send(["scripttime", $"{(script.Url.Length == 0 ? "unknown" : script.Url)} compile {F(script.CompileMs)} ms, run {F(script.RunMs)} ms, {script.Runs} runs"]);
                         }
 
                         // The split of the page's longest tasks (#1613), sent before the figures that take them along.
