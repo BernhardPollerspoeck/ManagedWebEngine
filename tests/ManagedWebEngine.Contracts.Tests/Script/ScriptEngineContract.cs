@@ -489,7 +489,9 @@ public abstract class ScriptEngineContract : ScriptToolValueContract
             [new List<ScriptIntersectionEntry> { new(body, 5, null, new Primitives.Rect(0, 0, 10, 10), new Primitives.Rect(0, 5, 10, 5), true, 0.5) }]).Succeeded);
         Assert.True(realm.Invoke(host.Observers[2],
             [new List<ScriptResizeEntry> { new(body, new Primitives.Rect(1, 2, 30, 40), new Primitives.Size(34, 44), new Primitives.Size(30, 40), new Primitives.Size(60, 80)) }]).Succeeded);
-        Assert.True(realm.Invoke(host.Observers[3], [false, 20d]).Succeeded);
+        // timeRemaining() counts down on the realm's performance.now(), the real clock (neither engine injects one): the host's
+        // time left is a minute, so no delay of a loaded machine between the call and the check can use it up (#1607).
+        Assert.True(realm.Invoke(host.Observers[3], [false, 60_000d]).Succeeded);
         Assert.StartsWith("Log io true true 0.5 0,5,10,5 null true", host.Console[0], StringComparison.Ordinal);
         Assert.StartsWith("Log ro 1,2,30,40 34 40 60", host.Console[1], StringComparison.Ordinal);
         Assert.StartsWith("Log idle false true", host.Console[2], StringComparison.Ordinal);

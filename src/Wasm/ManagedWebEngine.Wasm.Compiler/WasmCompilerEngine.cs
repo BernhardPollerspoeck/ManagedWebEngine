@@ -308,7 +308,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
     /// </summary>
     private static void CheckSupported(WasmValueType type)
     {
-        if (type.IsReference && type.Heap.Kind is WasmHeapKind.Concrete or WasmHeapKind.Exn)
+        if (type.IsReference && type.Heap.Kind is WasmHeapKind.Concrete or WasmHeapKind.Exn or WasmHeapKind.NoExn)
         {
             throw new ArgumentException($"The type {type} is not supported yet.", nameof(type));
         }

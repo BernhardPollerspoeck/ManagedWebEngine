@@ -93,6 +93,7 @@ internal static class Report
             .Append("NaN results by the patterns `nan:canonical` and `nan:arithmetic`, v128 lane by lane. A call that runs longer ")
             .Append("than 10 s is stopped through the interrupt and fails. ")
             .Append(CultureInfo.InvariantCulture, $"Not counted: {files.Sum(f => f.TextFormatOnly)} `assert_malformed` of quoted modules that only the text format rejects. ")
+            .Append(CultureInfo.InvariantCulture, $"Left out: {KnownDeviations.All.Count} assertions that contradict core 3.0 (see \"Left out\"). ")
             .Append("Failing assertions do not fail the run. ")
             .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {threads} threads. ")
             .Append("Per file: `wasm-spec/results.tsv`, per feature: `wasm-spec/per-dir.md`.\n\n")

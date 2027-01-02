@@ -389,6 +389,36 @@ internal sealed partial class FunctionCompiler
         }
     }
 
+    /// <summary>
+    /// A memory argument (WebAssembly 3.0, 5.4.7): the flags (u32) hold the alignment exponent below bit 6, and bit 6 says
+    /// a memory index follows; then the offset (u64), which a 32-bit memory bounds to 2^32 - 1. The caller checks the
+    /// alignment against the access's size.
+    /// </summary>
+    private (int Align, long Offset) MemArgument()
+    {
+        var flagsOffset = _reader.Position;
+        var flags = _reader.U32();
+        if (flags >= 128)
+        {
+            throw WasmReader.Malformed("malformed memop flags", flagsOffset);
+        }
+
+        var memory = flags >= 64 ? _reader.U32() : 0;
+        var offset = _reader.U64();
+        RequireMemory();
+        if (memory >= _module.Memories.Count)
+        {
+            throw Invalid($"unknown memory {memory}");
+        }
+
+        if (offset > uint.MaxValue)
+        {
+            throw Invalid("offset out of range");
+        }
+
+        return ((int)(flags & 63), (long)offset);
+    }
+
     private uint ElementSegment(uint index) => index < _module.Elements.Count ? index : throw Invalid("unknown elem segment");
 
     private uint DataSegment(uint index)
@@ -1290,15 +1320,40 @@ internal sealed partial class FunctionCompiler
 
             case 0x43:
             {
-                var value = BitConverter.Int32BitsToSingle(_reader.F32Bits());
-                Op([], F32, null, () => IL.Emit(OpCodes.Ldc_R4, value));
+                var bits = _reader.F32Bits();
+                var value = BitConverter.Int32BitsToSingle(bits);
+                Op([], F32, null, () =>
+                {
+                    // A signaling NaN, which the JIT would quiet (see Ops.F32Constant).
+                    if (float.IsNaN(value) && (bits & 0x0040_0000) == 0)
+                    {
+                        IL.Emit(OpCodes.Ldc_I4, bits);
+                        Call(nameof(Ops.F32Constant));
+                    }
+                    else
+                    {
+                        IL.Emit(OpCodes.Ldc_R4, value);
+                    }
+                });
                 break;
             }
 
             case 0x44:
             {
-                var value = BitConverter.Int64BitsToDouble(_reader.F64Bits());
-                Op([], F64, null, () => IL.Emit(OpCodes.Ldc_R8, value));
+                var bits = _reader.F64Bits();
+                var value = BitConverter.Int64BitsToDouble(bits);
+                Op([], F64, null, () =>
+                {
+                    if (double.IsNaN(value) && (bits & 0x0008_0000_0000_0000) == 0)
+                    {
+                        IL.Emit(OpCodes.Ldc_I8, bits);
+                        Call(nameof(Ops.F64Constant));
+                    }
+                    else
+                    {
+                        IL.Emit(OpCodes.Ldc_R8, value);
+                    }
+                });
                 break;
             }
 
@@ -1825,16 +1880,8 @@ internal sealed partial class FunctionCompiler
             0x3D => (I64, 2, "I64Store16", true),
             _ => (I64, 4, "I64Store32", true),
         };
-        var alignOffset = _reader.Position;
-        var align = _reader.U32();
-        var offset = (long)_reader.U32();
-        if (align >= 32)
-        {
-            throw WasmReader.Malformed("malformed memop flags", alignOffset);
-        }
-
-        RequireMemory();
-        if ((1L << (int)align) > size)
+        var (align, offset) = MemArgument();
+        if (1UL << align > (ulong)size)
         {
             throw Invalid("alignment must not be larger than natural");
         }
@@ -1891,16 +1938,8 @@ internal sealed partial class FunctionCompiler
             },
             _ => throw WasmReader.Malformed("illegal opcode", _offset),
         };
-        var alignOffset = _reader.Position;
-        var align = _reader.U32();
-        var offset = (long)_reader.U32();
-        if (align >= 32)
-        {
-            throw WasmReader.Malformed("malformed memop flags", alignOffset);
-        }
-
-        RequireMemory();
-        if ((1L << (int)align) != size)
+        var (align, offset) = MemArgument();
+        if (1UL << align != (ulong)size)
         {
             throw Invalid("alignment must be equal to natural");
         }

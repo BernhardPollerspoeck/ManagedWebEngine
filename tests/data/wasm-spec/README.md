@@ -42,6 +42,16 @@ Not vendored, as the ticket's scope excludes these proposals:
   are malformed text; core 3.0 (`core/memory.wast`) makes the same module well-formed but invalid, so one parser cannot
   read both.
 
+## Known deviations (left out of the counts)
+
+The spec test runner leaves these assertions out (`tests/ManagedWebEngine.Conformance.WasmSpec/KnownDeviations.cs`, #1599);
+report.md names them under "Left out":
+
+- `proposals/threads/imports.wast` lines 309, 313 and 317: they expect a module with two tables (two imported, one
+  imported and one defined, two defined) to be invalid with "multiple tables". That is the rule before WebAssembly 3.0;
+  core 3.0 allows several tables (reference types, merged in 2.0; `core/table.wast` and `core/imports.wast` test it), and
+  the engine follows core. The threads proposal's folder has not been rebased onto 3.0.
+
 ## Updating
 
 1. Download the testsuite at the new commit (`https://codeload.github.com/WebAssembly/testsuite/tar.gz/<commit>`).

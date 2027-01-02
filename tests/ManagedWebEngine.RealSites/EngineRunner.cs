@@ -53,6 +53,7 @@ internal static class EngineRunner
         (double? ScriptMs, double? TaskMs, int? LongTasks, double? LongTaskMs) metrics = (null, null, null, null);
         LayoutFigures? layout = null;
         var longest = new List<string>();
+        var splits = new List<LongTaskSplit>();
         using var process = Process.Start(start)!;
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();
@@ -91,11 +92,19 @@ internal static class EngineRunner
                     case ["longtask", var text]:
                         longest.Add(text);
                         break;
-                    case ["layout", var recalcs, var styleMs, var layouts, var layoutMs, var tasks, var tasksMs, var longestMs]:
+                    case ["layout", var recalcs, var styleMs, var layouts, var layoutMs, var tasks, var tasksMs, var longestMs, var restyled, var full]:
                         layout = new LayoutFigures(long.Parse(recalcs, CultureInfo.InvariantCulture), double.Parse(styleMs, CultureInfo.InvariantCulture),
                             long.Parse(layouts, CultureInfo.InvariantCulture), double.Parse(layoutMs, CultureInfo.InvariantCulture),
                             int.Parse(tasks, CultureInfo.InvariantCulture), double.Parse(tasksMs, CultureInfo.InvariantCulture),
-                            double.Parse(longestMs, CultureInfo.InvariantCulture));
+                            double.Parse(longestMs, CultureInfo.InvariantCulture), long.Parse(restyled, CultureInfo.InvariantCulture), full)
+                        {
+                            LongestTasks = [.. splits],
+                        };
+                        break;
+                    case ["split", var duration, var script, var style, var layoutPart, var restyledInTask, var fullInTask, var reasons]:
+                        splits.Add(new LongTaskSplit(double.Parse(duration, CultureInfo.InvariantCulture), double.Parse(script, CultureInfo.InvariantCulture),
+                            double.Parse(style, CultureInfo.InvariantCulture), double.Parse(layoutPart, CultureInfo.InvariantCulture),
+                            long.Parse(restyledInTask, CultureInfo.InvariantCulture), int.Parse(fullInTask, CultureInfo.InvariantCulture), reasons));
                         break;
                     case ["requests", var network, var cached]:
                         cacheCounts = (int.Parse(network, CultureInfo.InvariantCulture), int.Parse(cached, CultureInfo.InvariantCulture));
@@ -380,12 +389,23 @@ internal static class EngineRunner
                             await send(["longtask", $"{F(task.DurationMs)} ms {task.Kind} {task.Source}".Trim()]);
                         }
 
-                        // The style and layout figures (#1477): the page's counters and its long tasks of kind StyleLayout.
+                        // The split of the page's longest tasks (#1613), sent before the figures that take them along.
+                        foreach (var task in metrics.LongestTasks.Take(LongestTasks))
+                        {
+                            await send(["split", F(task.DurationMs), F(task.ScriptMs), F(task.StyleMs), F(task.LayoutMs),
+                                task.RestyledElements.ToString(CultureInfo.InvariantCulture), task.FullStyleRecalcs.ToString(CultureInfo.InvariantCulture),
+                                task.FullStyleRecalcReasons == StyleRecalcReasons.None ? "" : task.FullStyleRecalcReasons.ToString()]);
+                        }
+
+                        // The style and layout figures (#1477): the page's counters and its long tasks of kind StyleLayout; since
+                        // #1613 the restyled elements and the full style recalculations by reason.
                         var styleLayout = metrics.LongTasks.Where(task => task.Kind == LongTaskKind.StyleLayout).ToList();
                         await send(["layout", metrics.Counters.StyleRecalcs.ToString(CultureInfo.InvariantCulture), F(metrics.Counters.StyleMs),
                             metrics.Counters.Layouts.ToString(CultureInfo.InvariantCulture), F(metrics.Counters.LayoutMs),
                             styleLayout.Count.ToString(CultureInfo.InvariantCulture), F(styleLayout.Sum(task => task.DurationMs)),
-                            F(styleLayout.Count == 0 ? 0 : styleLayout.Max(task => task.DurationMs))]);
+                            F(styleLayout.Count == 0 ? 0 : styleLayout.Max(task => task.DurationMs)),
+                            metrics.RestyledElements.ToString(CultureInfo.InvariantCulture),
+                            string.Join(", ", metrics.FullStyleRecalcs.OrderByDescending(r => r.Count).Select(r => string.Create(CultureInfo.InvariantCulture, $"{r.Reason} {r.Count}")))]);
 
                         if (await EvidenceAnsweredAsync())
                         {

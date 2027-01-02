@@ -333,6 +333,13 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>
+    /// The engine's activation behaviour of the activation target of a script's click() (#1614: a link, a submit or reset
+    /// button, a summary, a file input), after a click no listener canceled; set by the engine. Checkbox, radio and label are
+    /// the bindings' own steps.
+    /// </summary>
+    public Action<Element>? ClickActivation { get; set; }
+
     /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
     public Func<Element?>? FocusedElement { get; set; }
 
@@ -594,6 +601,7 @@ public sealed class Document : Node
     internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
 
     private bool _documentStyleSheetsDirty;
+    private IReadOnlyList<CssStyleSheet> _adoptedStyleSheets = [];
 
     /// <summary>
     /// Marks the sheets of the document tree changed (#1452): a style element was inserted, removed or got other text, or a
@@ -604,6 +612,43 @@ public sealed class Document : Node
     {
         _documentStyleSheetsDirty = true;
         MarkLayoutDirty();
+    }
+
+    /// <summary>
+    /// The constructed style sheets adopted by the document (CSSOM <c>adoptedStyleSheets</c>), after the sheets of its style and
+    /// link elements in the cascade.
+    /// </summary>
+    public IReadOnlyList<CssStyleSheet> AdoptedStyleSheets
+    {
+        get => _adoptedStyleSheets;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            VerifyAccess();
+            foreach (var sheet in _adoptedStyleSheets)
+            {
+                sheet.Adopters.Remove(this);
+            }
+
+            _adoptedStyleSheets = [.. value];
+            foreach (var sheet in _adoptedStyleSheets)
+            {
+                sheet.Adopters.Add(this);
+            }
+
+            MarkDocumentStyleSheetsDirty();
+        }
+    }
+
+    /// <summary>The causes of a full style recalculation noted since the last <see cref="TakeFullStyleCauses"/> (#1613).</summary>
+    internal FullStyleCause FullStyleCauses { get; set; }
+
+    /// <summary>The causes of a full style recalculation noted since the last call (the style engine takes them when it styles).</summary>
+    public FullStyleCause TakeFullStyleCauses()
+    {
+        var causes = FullStyleCauses;
+        FullStyleCauses = FullStyleCause.None;
+        return causes;
     }
 
     /// <summary>True once if the document tree's sheets changed since the last call.</summary>

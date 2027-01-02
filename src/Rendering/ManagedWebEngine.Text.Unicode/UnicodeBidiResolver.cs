@@ -33,14 +33,30 @@ public sealed class UnicodeBidiResolver : IBidiResolver
             index += consumed;
         }
 
-        var resolved = Resolve([.. classes], [.. codePoints], baseDirection, out var paragraphLevel);
-        for (var i = 0; i < starts.Count; i++)
+        // P1: the text splits into paragraphs after each paragraph separator (a line feed, for example), each resolved on its
+        // own; the level returned is the first paragraph's.
+        byte? firstLevel = null;
+        for (var from = 0; from < classes.Count;)
         {
-            var end = i + 1 < starts.Count ? starts[i + 1] : text.Length;
-            levels[starts[i]..end].Fill(resolved[i]);
+            var to = from;
+            while (to < classes.Count && classes[to] != BidiClass.B)
+            {
+                to++;
+            }
+
+            to = Math.Min(to + 1, classes.Count);
+            var resolved = Resolve([.. classes[from..to]], [.. codePoints[from..to]], baseDirection, out var paragraphLevel);
+            firstLevel ??= paragraphLevel;
+            for (var i = from; i < to; i++)
+            {
+                var end = i + 1 < starts.Count ? starts[i + 1] : text.Length;
+                levels[starts[i]..end].Fill(resolved[i - from]);
+            }
+
+            from = to;
         }
 
-        return paragraphLevel;
+        return firstLevel ?? baseDirection switch { TextDirection.Rtl => 1, _ => 0 };
     }
 
     /// <summary>Resolves the levels of code points given by their bidi classes (the code points are needed for N0 only).</summary>

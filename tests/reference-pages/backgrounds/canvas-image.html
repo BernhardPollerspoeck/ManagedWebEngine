@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Canvas background image, adopted sheets and named access</title>
+<!--
+  #1606: the root element's background image tiles over the whole canvas, though the document is far shorter than the
+  viewport; a style element's media set to "not all" by script stops applying; a constructed sheet pushed onto
+  document.adoptedStyleSheets applies; the script names its elements by their id as globals.
+-->
+<style>
+  html { background: url(checker-64x64.png); }
+  body { margin: 48px; font: 20px/1.4 sans-serif; }
+  #card { background: white; border: 2px solid #333; padding: 16px 24px; width: 520px; }
+</style>
+<style media="all">#card { color: red; }</style>
+</head>
+<body>
+<div id="card">
+  <p id="named">Named access: not run</p>
+  <p id="media">Media "not all": the text is red</p>
+  <p id="adopted">Adopted sheet: not applied</p>
+</div>
+<script>
+  named.textContent = 'Named access: the script found its elements by id';
+  document.styleSheets[1].media.mediaText = 'not all';
+  media.textContent = 'Media "not all": the red sheet no longer applies';
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('#adopted { color: green; font-weight: bold; }');
+  document.adoptedStyleSheets.push(sheet);
+  adopted.textContent = 'Adopted sheet: green and bold';
+</script>
+</body>
+</html>

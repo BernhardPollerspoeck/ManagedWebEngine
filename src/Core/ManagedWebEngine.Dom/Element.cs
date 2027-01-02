@@ -512,7 +512,7 @@ public class Element : Node
 
         if (affectsSubtree)
         {
-            MarkSubtreeStyleDirty();
+            MarkSubtreeStyleDirty(FullStyleCause.Attribute);
         }
         else
         {
