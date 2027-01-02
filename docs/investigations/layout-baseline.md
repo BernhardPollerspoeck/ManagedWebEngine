@@ -450,8 +450,8 @@ Measured on 2027-01-01 in the agent container: the ticket branch of #1619 before
 against its commit `f65b79018` (the ancestor Bloom filter in the style traversal, the index cache of `:nth-child()` and its
 kin per parent, `:default` without a search of the document, `:has()` without allocation per element, its compound's other
 keys tested first and its results cached per style run). One run each, one after the other, nothing else running: read the
-numbers as a direction, not as a median. The design-token page of the measurement ticket was not on `main`, so the page is a
-generated one: 8 sections of 400 list items each under 400 descendant rules of 200 themes (`.theme-N .token-N`,
+numbers as a direction, not as a median. The design-token page of the measurement ticket (#1613) was not on `main` then, so
+the page is a generated one (the design-token benchmark after the merge of `main` follows below): 8 sections of 400 list items each under 400 descendant rules of 200 themes (`.theme-N .token-N`,
 `.theme-N > .row .swatch-N`), 300 cards with `:has(img)`, `:has(> .badge)` and `:has(+ .card .note)`, `:nth-child(2n+1)`,
 `:nth-child(3n of .on)`, `:nth-last-child(-n+3)`, `:nth-of-type(5n)` and `form :default` on a button and a checkbox in every
 card. The page is checked in as `docs/investigations/selector-matching/style-page.html`; it is served from localhost and run
@@ -478,6 +478,22 @@ dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/gi
 - GitHub loaded in both runs (in #1477 it timed out three times). Its style ms halve (8569 to 4099) although the run after the
   change made 8 recalcs instead of 5 (the live page loads differently from run to run); the longest style and layout task
   falls from 10.3 to 6.9 s.
+
+The design-token benchmark of #1613 (`DesignTokenBenchmarks`), measured on 2027-01-02 after `main` with #1613 and #1617 was
+merged into the branch: `origin/main` at `557546e82` against the branch at `78f7dffdd`, each twice in turn with
+`tests/run-benchmarks.sh <folder> --filter '*DesignTokenBenchmarks*' --iterationCount 12` (the short job's 3 iterations
+spread too much on the 2 cores: single runs of BodyAppend gave 154 to 293 ms on either side). Mean of the two runs each:
+
+| Operation | `main`: mean | #1619: mean | `main`: allocated | #1619: allocated |
+|---|---:|---:|---:|---:|
+| FullStyle | 46.1 ms (47.4, 44.7) | 48.7 ms (47.9, 49.6) | 52.8 MB | 52.1 MB |
+| SheetInsert | 54.8 ms (53.6, 56.0) | 54.3 ms (55.3, 53.3) | 55.5 MB | 54.8 MB |
+| BodyAppend | 158.7 ms (156.9, 160.6) | 146.5 ms (138.0, 154.9) | 55.3 MB | 54.5 MB |
+
+On this page the change is within the spread: its style is dominated by the 1000 custom properties and their var() (the
+parse caches of #1617), it has only a few :has() and :nth-child() rules and no long descendant chains, and its 300 cards are
+short lists. The selector work pays where the generated page above and GitHub have it: many descendant rules, :has() over
+large content and long lists.
 
 Correctness, run by hand on the branch: the WPT reftests with `--gate` against `baseline.txt` over `css/selectors/` (the
 `:has()` pages included), `css/css-lists/`, `css/css-nesting/`, `css/css-conditional/`, `css/css-content/`,
