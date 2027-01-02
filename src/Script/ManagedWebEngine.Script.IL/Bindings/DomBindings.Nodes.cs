@@ -481,6 +481,7 @@ internal sealed partial class DomBindings
             return Operations.Call(Operations.Get(Realm.GlobalObject, "open"), Realm.GlobalObject, [args[0], args[1], args[2]], "open");
         }
 
+        // A document is an XML document unless it is an HTML one (DOM 4.5), which the DOM tells by its content type.
         if (document.ContentType != "text/html")
         {
             throw new DomException("InvalidStateError", "Failed to execute 'open' on 'Document': Only HTML documents support open().");
