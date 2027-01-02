@@ -159,6 +159,9 @@ public sealed class RunTests : IDisposable
         Assert.Equal(0, first.Evidence.Iframes);
         Assert.Equal(1, first.Evidence.Documents);
         Assert.NotNull(first.Evidence.ScriptMs);
+        // Its scripts with their compile and run time (#1650), through the child's "scripttime" lines.
+        Assert.NotEmpty(first.Evidence.Scripts);
+        Assert.Contains("\n- scripts: ", summary, StringComparison.Ordinal);
 
         // The style and layout figures (#1477): the engine laid the page out at least once, and the summary has their section.
         Assert.NotNull(first.Evidence.Layout);

@@ -27,9 +27,16 @@ internal enum FunctionKind
 /// </summary>
 internal sealed class FunctionTemplate
 {
-    private readonly Lazy<FunctionCode> _code;
     private readonly Lazy<ResumableCode>? _resumable;
     private readonly int? _sourceStart;
+    private readonly CompileScope? _outer;
+    private readonly Lock _tiers = new();
+
+    // The tiers of the code (#1650): the expression tree is built on the first call and, unless the body has a loop, interpreted
+    // for that call; the second call compiles the same tree to machine code, which every later call runs.
+    private FunctionCode? _compiled;
+    private FunctionCode? _interpreted;
+    private System.Linq.Expressions.Expression<FunctionCode>? _tree;
 
     public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string? source = null, int? sourceStart = null)
     {
@@ -40,7 +47,7 @@ internal sealed class FunctionTemplate
         Name = name;
         Strict = node.Strict;
         Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
-        _code = new Lazy<FunctionCode>(() => CompileTime.Measure(() => Compiler.CompileFunction(this, outer)), LazyThreadSafetyMode.ExecutionAndPublication);
+        _outer = outer;
         IsAsync = node.Async && !node.Generator;
         IsGenerator = node.Generator;
         IsAsyncGenerator = node.Async && node.Generator;
@@ -57,7 +64,7 @@ internal sealed class FunctionTemplate
         Kind = kind;
         Name = name;
         Strict = true;
-        _code = new Lazy<FunctionCode>(code);
+        _compiled = code;
     }
 
     /// <summary>The function's AST; null only for a template made from C# code.</summary>
@@ -82,7 +89,68 @@ internal sealed class FunctionTemplate
 
     public int Length { get; }
 
-    public FunctionCode Code => _code.Value;
+    /// <summary>
+    /// The code of the next call (#1650): a function is compiled to machine code only from its second call on. Its first call
+    /// runs the expression tree in the interpreter, since RyuJIT's compile of the large functions of a script bundle that run
+    /// once (module factories, set-up code) cost far more than running them; a body with a loop is compiled at once, as is
+    /// one with a debugger's sequence points and a body that runs once per realm (<see cref="RunsOnce"/>) is only interpreted.
+    /// </summary>
+    public FunctionCode Code => _compiled ?? NextTier();
+
+    private FunctionCode NextTier()
+    {
+        lock (_tiers)
+        {
+            if (_compiled is { } compiled)
+            {
+                return compiled;
+            }
+
+            if (_tree is not { } tree)
+            {
+                var (built, hasLoop) = CompileTime.Measure(() => Compiler.FunctionTree(this, _outer));
+                if (RunsOnce)
+                {
+                    return _compiled = CompileTime.Measure(() => built.Compile(preferInterpretation: true));
+                }
+
+                _tree = built;
+                if (!hasLoop && Debug is null && TryInterpret(built) is { } interpreted)
+                {
+                    return _interpreted = interpreted;
+                }
+
+                tree = built;
+            }
+
+            try
+            {
+                _compiled = CompileTime.Measure(() => tree.Compile());
+            }
+            catch (Exception) when (_interpreted is not null)
+            {
+                // A tree the interpreter runs but the compiler refuses keeps running in the interpreter.
+                _compiled = _interpreted;
+            }
+
+            _tree = null;
+            _interpreted = null;
+            return _compiled;
+        }
+    }
+
+    /// <summary>The tree in the interpreter; null when the interpreter refuses it (the compiler then takes it at once).</summary>
+    private static FunctionCode? TryInterpret(System.Linq.Expressions.Expression<FunctionCode> tree)
+    {
+        try
+        {
+            return CompileTime.Measure(() => tree.Compile(preferInterpretation: true));
+        }
+        catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>An async function (not an async generator): its body is a resumable state machine.</summary>
     public bool IsAsync { get; }

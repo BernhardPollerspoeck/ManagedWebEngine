@@ -37,7 +37,6 @@ internal sealed partial class Realm
         // The entry module's parse and compile are part of its time (#1650), as a classic script's.
         var preparedAt = (Stopwatch.GetTimestamp(), CompileTime.Now());
         var previous = Operations.CurrentRealm;
-        var outermost = !ReferenceEquals(previous, this);
         Operations.CurrentRealm = this;
         ModuleRecord root;
         try
@@ -53,9 +52,7 @@ internal sealed partial class Realm
                 if (parsed.Error is { } syntax)
                 {
                     Operations.CurrentRealm = previous;
-                    return outermost
-                        ? NotRun(source.Url, preparedAt, SyntaxErrorOf(syntax, source))
-                        : new ScriptResult(SyntaxErrorOf(syntax, source));
+                    return NotRun(source.Url, preparedAt, SyntaxErrorOf(syntax, source));
                 }
 
                 root = CreateModule(source.BaseUrl ?? source.Url, parsed.Program!, source.Text, source.LineOffset);
@@ -69,7 +66,7 @@ internal sealed partial class Realm
         {
             var error = ErrorOf(thrown.Value, source.Url) with { Kind = ScriptErrorKind.Syntax };
             Operations.CurrentRealm = previous;
-            return outermost ? NotRun(source.Url, preparedAt, error) : new ScriptResult(error);
+            return NotRun(source.Url, preparedAt, error);
         }
         finally
         {

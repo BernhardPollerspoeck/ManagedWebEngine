@@ -56,6 +56,13 @@ internal static class CompileTime
         }
     }
 
+    /// <summary>Runs <paramref name="compile"/> as a compile section, as <see cref="Measure{T}"/>.</summary>
+    public static void Measure(Action compile) => Measure(() =>
+    {
+        compile();
+        return true;
+    });
+
     private static long JitTicks() =>
         (long)(JitInfo.GetCompilationTime(currentThread: true).TotalSeconds * Stopwatch.Frequency);
 }

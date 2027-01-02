@@ -412,8 +412,7 @@ internal sealed partial class Realm : IScriptRealm
         var parsed = _engine.Parse(source.Text);
         if (parsed.Error is { } syntax)
         {
-            return NotRun(source.Url, preparedAt, new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url,
-                syntax.Position.Line + source.LineOffset, syntax.Position.Column + 1) { Name = "SyntaxError" });
+            return NotRun(source.Url, preparedAt, SyntaxErrorOf(syntax, source));
         }
 
         FunctionCode code;
@@ -685,7 +684,7 @@ internal sealed partial class Realm : IScriptRealm
         var compileStarted = started != 0 ? CompileTime.Now() : 0;
         if (preparedAt is { } prepared && started != 0)
         {
-            // A classic script's parse and compile before its job are part of its time (#1650).
+            // A classic script's or an entry module's parse and compile before its job are part of its time (#1650).
             (started, compileStarted) = prepared;
         }
 

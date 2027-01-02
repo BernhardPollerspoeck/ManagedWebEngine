@@ -25,7 +25,6 @@ internal sealed partial class Realm
         {
             ParseSingleFunction($"function anonymous({parameters}\n) {{\n}}");
             ParseSingleFunction($"function anonymous(\n) {{\n{body}\n}}");
-            return 0;
         });
         var text = $"(function anonymous({parameters}\n) {{\n{body}\n}})";
         var parsed = CompileTime.Measure(() => JavaScriptParser.ParseScript(text));

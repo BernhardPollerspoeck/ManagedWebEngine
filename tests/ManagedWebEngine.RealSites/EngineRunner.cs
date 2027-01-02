@@ -253,6 +253,9 @@ internal static class EngineRunner
         /// <summary>How many of the longest tasks are reported.</summary>
         private const int LongestTasks = 5;
 
+        /// <summary>How many of the page's scripts with the most time the evidence names (#1650).</summary>
+        private const int TopScripts = 5;
+
         private const long EvidenceRequest = 1;
         private const long MetricsRequest = 2;
 
@@ -396,7 +399,7 @@ internal static class EngineRunner
                         }
 
                         // The scripts with the most time, split into compiling and running (#1650).
-                        foreach (var script in metrics.Scripts.Take(LongestTasks))
+                        foreach (var script in metrics.Scripts.Take(TopScripts))
                         {
                             await send(["scripttime", $"{(script.Url.Length == 0 ? "unknown" : script.Url)} compile {F(script.CompileMs)} ms, run {F(script.RunMs)} ms, {script.Runs} runs"]);
                         }

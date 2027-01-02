@@ -79,6 +79,9 @@ internal sealed class FunctionContext(bool strict)
 
     public List<JumpEntry> Jumps { get; } = [];
 
+    /// <summary>The body has a loop of its own (not of a nested function): it is compiled on its first call (#1650).</summary>
+    public bool HasLoop { get; set; }
+
     public List<ParameterExpression> Locals { get; } = [];
 
     /// <summary>The try statements with a finally block (and the finally blocks) the code being compiled is inside, innermost last.</summary>
@@ -182,7 +185,22 @@ internal sealed partial class Compiler
 
         body.Add(E.Label(fn.Return, UndefinedConstant));
         var block = E.Block(typeof(object), [env, .. fn.Locals], body);
-        return E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
+        // A script's body runs once: without a loop of its own it is interpreted rather than compiled to machine code (#1650);
+        // its functions are compiled on their second call.
+        var lambda = E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]);
+        if (!fn.HasLoop && debug is null)
+        {
+            try
+            {
+                return lambda.Compile(preferInterpretation: true);
+            }
+            catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
+            {
+                // The compiler takes a tree the interpreter refuses.
+            }
+        }
+
+        return lambda.Compile();
     }
 
     /// <summary>
@@ -192,12 +210,15 @@ internal sealed partial class Compiler
     public static FunctionTemplate DynamicFunction(FunctionExpression node, string source, DebugScript? debug = null) =>
         new(node, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source) { Debug = debug };
 
-    /// <summary>Compiles a function's body (lazily, on its first call).</summary>
-    public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)
+    /// <summary>
+    /// A function body's expression tree (built lazily, on its first call) and whether it has a loop of its own; the template
+    /// interprets or compiles it (#1650).
+    /// </summary>
+    public static (Expression<FunctionCode> Tree, bool HasLoop) FunctionTree(FunctionTemplate template, CompileScope? outer)
     {
         var (block, fn) = FunctionBody(template, outer);
-        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget])
-            .Compile(preferInterpretation: template.RunsOnce);
+        return (E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]),
+            fn.HasLoop);
     }
 
     /// <summary>Compiles an async function's body as a resumable state machine (Compiler.Async.cs), lazily on its first call.</summary>
@@ -598,18 +619,23 @@ internal sealed partial class Compiler
             case ContinueStatement continueStatement:
                 return Jump(FindJump(continueStatement.Label?.Name, isContinue: true), isContinue: true, null);
             case WhileStatement loop:
+                _fn.HasLoop = true;
                 return Loop(labels, null, loop.Test, null, loop.Body, testFirst: true);
             case DoWhileStatement loop:
+                _fn.HasLoop = true;
                 return Loop(labels, null, loop.Test, null, loop.Body, testFirst: false);
             case ForStatement loop:
+                _fn.HasLoop = true;
                 return For(loop, labels);
             case ForInStatement loop:
+                _fn.HasLoop = true;
                 return ForIn(loop, labels);
             case SwitchStatement switchStatement:
                 return Switch(switchStatement, labels);
             case TryStatement tryStatement:
                 return Try(tryStatement);
             case ForOfStatement loop:
+                _fn.HasLoop = true;
                 return ForOf(loop, labels);
             case WithStatement with:
                 return With(with);
