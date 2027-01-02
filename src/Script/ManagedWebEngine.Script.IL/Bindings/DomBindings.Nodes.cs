@@ -172,6 +172,15 @@ internal sealed partial class DomBindings
             return Wrap(document.CreateComment(WebIdl.DomString(args[0])));
         }),
         new OperationMember("createDocumentFragment", 0, (self, _) => Wrap(This<Document>(self).CreateDocumentFragment())),
+        // DOM 4.5: a copy of the node in this document (TodoMVC-WebComponents of Speedometer imports its templates, #1624).
+        new OperationMember("importNode", 1, (self, args) =>
+        {
+            var document = This<Document>(self);
+            WebIdl.Require(args, 1, "Document", "importNode");
+            var clone = document.ImportNode(NodeArg(args, 0, "Document", "importNode"), WebIdl.Boolean(WebIdl.Arg(args, 1)));
+            EnqueueUpgrades(clone);
+            return Wrap(clone);
+        }),
         new OperationMember("createProcessingInstruction", 2, (self, args) =>
         {
             var document = This<Document>(self);

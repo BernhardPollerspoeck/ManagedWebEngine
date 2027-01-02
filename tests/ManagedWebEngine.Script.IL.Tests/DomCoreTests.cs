@@ -78,6 +78,34 @@ public sealed class DomCoreTests
     }
 
     [Fact]
+    public void ImportNode_copies_a_node_of_another_document_into_this_one_and_leaves_the_node_where_it_is() =>
+        // DOM standard 4.5 (#1624): TodoMVC-WebComponents of Speedometer imports its templates' content with importNode.
+        Assert.Equal("true|true|DocumentFragment|true|LI,LI|one,two|2|true|0|NotSupportedError|TypeError", Run("""
+            const template = document.createElement('template');
+            document.body.append(template);
+            const content = template.content;
+            const one = content.ownerDocument.createElement('li');
+            one.className = 'a';
+            one.append('one');
+            const two = content.ownerDocument.createElement('li');
+            two.append('two');
+            content.append(one, two);
+            console.log(content.ownerDocument !== document);
+            const copy = document.importNode(content, true);
+            console.log(copy !== content && copy.ownerDocument === document);
+            console.log(Object.prototype.toString.call(copy).slice(8, -1));
+            console.log(copy.firstChild.ownerDocument === document && copy.firstChild.className === 'a');
+            console.log([...copy.childNodes].map(n => n.tagName).join(','));
+            console.log([...copy.childNodes].map(n => n.textContent).join(','));
+            console.log(content.childNodes.length);
+            const shallow = document.importNode(content.firstChild);
+            console.log(shallow.ownerDocument === document && shallow.getAttribute('class') === 'a');
+            console.log(shallow.childNodes.length);
+            try { document.importNode(document, true); } catch (e) { console.log(e.name); }
+            try { document.importNode(); } catch (e) { console.log(e.name); }
+            """));
+
+    [Fact]
     public void CreateEvent_makes_an_uninitialized_event_of_the_legacy_interface_name_that_initEvent_initializes() =>
         // As Jint's (DOM standard 4.5, #1582): the name is ASCII case-insensitive, an unknown one throws NotSupportedError.
         Assert.Equal("Event||false|InvalidStateError|true|true|true|1|true|false|CustomEvent|MouseEvent|true|KeyboardEvent|NotSupportedError", Run("""

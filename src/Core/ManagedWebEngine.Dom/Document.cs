@@ -461,6 +461,21 @@ public sealed class Document : Node
 
     public DocumentFragment CreateDocumentFragment() => new(this);
 
+    /// <summary>
+    /// The DOM standard's <c>importNode</c> (#1624): a copy of <paramref name="node"/> in this document, with its children if
+    /// <paramref name="deep"/>; the node itself stays where it is. NotSupportedError for a document or a shadow root.
+    /// </summary>
+    public Node ImportNode(Node node, bool deep = false)
+    {
+        VerifyAccess();
+        if (node is Document or ShadowRoot)
+        {
+            throw new DomException("NotSupportedError", $"A {(node is Document ? "document" : "shadow root")} cannot be imported.");
+        }
+
+        return node.CloneCore(this, deep);
+    }
+
     public DocumentType CreateDocumentType(string name, string publicId, string systemId) =>
         new(this, name ?? string.Empty, publicId ?? string.Empty, systemId ?? string.Empty);
 

@@ -369,7 +369,8 @@ public abstract partial class Node : EventTarget
         return CloneCore(_document, deep);
     }
 
-    private Node CloneCore(Document document, bool deep)
+    /// <summary>The DOM standard's "clone a node" into <paramref name="document"/> (cloneNode, and importNode, #1624).</summary>
+    internal Node CloneCore(Document document, bool deep)
     {
         Node copy;
         switch (this)
