@@ -960,8 +960,8 @@ internal class NativeFunction : JsFunction
     {
         _code = code;
         _construct = construct;
-        DefineOwn("length", new PropertySlot((double)length, PropertyFlags.Configurable));
-        DefineOwn("name", new PropertySlot(name, PropertyFlags.Configurable));
+        DefineOwn("length", (uint)length < (uint)LengthSlots.Length ? LengthSlots[length] : new PropertySlot((double)length, PropertyFlags.Configurable));
+        DefineOwn("name", NameSlot(name));
     }
 
     /// <summary>A native function that is no constructor and overrides <see cref="Call"/> itself (the DOM bindings' members, #1622).</summary>
@@ -969,6 +969,19 @@ internal class NativeFunction : JsFunction
         : this(realm, name, length, static (_, _) => throw new InvalidOperationException("The subclass calls."))
     {
     }
+
+    // The length and name of the native functions (#1623): not writable, so no code changes their slots in place (a redefinition
+    // puts a new slot, PropertyDescriptor.ValidateAndApply), and every native function shares them instead of making its own two.
+    private static readonly PropertySlot[] LengthSlots = [.. Enumerable.Range(0, 8).Select(l => new PropertySlot((double)l, PropertyFlags.Configurable))];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PropertySlot> NameSlots = new(StringComparer.Ordinal);
+
+    // The names of the bindings and built-ins are a fixed set; past the bound (names made at run time), a slot of its own.
+    private const int NameSlotLimit = 16384;
+
+    private static PropertySlot NameSlot(string name) =>
+        NameSlots.TryGetValue(name, out var slot) ? slot
+        : NameSlots.Count < NameSlotLimit ? NameSlots.GetOrAdd(name, static n => new PropertySlot(n, PropertyFlags.Configurable))
+        : new PropertySlot(name, PropertyFlags.Configurable);
 
     public override bool IsConstructor => _construct is not null;
 

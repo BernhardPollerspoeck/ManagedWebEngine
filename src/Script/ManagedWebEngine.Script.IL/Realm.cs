@@ -48,7 +48,7 @@ internal sealed partial class Realm : IScriptRealm
             NumberPrototype = new JsObject(ObjectPrototype) { Internal = 0.0 };
             BooleanPrototype = new JsObject(ObjectPrototype) { Internal = false };
             ErrorPrototype = new JsObject(ObjectPrototype);
-            GlobalObject = new JsObject(ObjectPrototype);
+            GlobalObject = new JsGlobalObject(ObjectPrototype);
             ThrowTypeError = new NativeFunction(this, string.Empty, 0, (_, _) => throw Operations.TypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
             ThrowTypeError.Extensible = false;
             SetUpGlobals();
@@ -100,7 +100,8 @@ internal sealed partial class Realm : IScriptRealm
             if (options.Worker is null)
             {
                 _ = new StorageBindings(this);
-                _indexedDb = new IndexedDbBindings(this, Bindings);
+                // IndexedDB (#1623): installed on the first access to one of its global names.
+                InstallLazily("indexeddb", () => _indexedDb = new IndexedDbBindings(this, Bindings));
             }
 
             InstallMessaging();
@@ -111,8 +112,9 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new CanvasBindings(this);
                 // WebGPU (#1495): navigator.gpu and getContext('webgpu'); its adapters and devices go with the realm.
                 _gpu = new GpuBindings(this);
-                // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context.
-                _ = new WebGlBindings(this);
+                // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context; installed on
+                // first use (#1623).
+                InstallWebGl();
                 // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
                 RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
                 // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.
@@ -132,20 +134,24 @@ internal sealed partial class Realm : IScriptRealm
                 {
                     _ = new CredentialBindings(this);
                     _ = new ClipboardBindings(this);
-                    _ = new WebCodecsBindings(this, Bindings);
+                    var dom = Bindings;
+                    InstallLazily("webcodecs", () => _ = new WebCodecsBindings(this, dom));
                 }
                 // Web Audio (#1510, #1579): the JavaScript Jint runs, over the audio graphs the host keeps.
-                _ = new WebAudioBindings(this, Bindings, capture.StreamOf);
+                // Installed on the first access to one of its global names (#1623).
+                var domBindings = Bindings;
+                InstallLazily("webaudio", () => _ = new WebAudioBindings(this, domBindings, capture.StreamOf));
             }
         }
 
         if (Bindings is not null)
         {
             // WebAssembly (#1253, #1258, #1496) in window, worker and worklet realms (#1571), as in Jint: the JavaScript Jint
-            // runs; no WebAssembly global without the host's engine.
+            // runs; no WebAssembly global without the host's engine. Installed on the first access to WebAssembly (#1623).
             if (Host.Wasm is { } wasm)
             {
-                _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
+                var timeout = options.Limits.WasmCallTimeout;
+                InstallLazily("wasm", () => _wasm = new WasmBindings(this, wasm, timeout));
             }
 
             // crossOriginIsolated on the global of a window, worker or worklet scope, as in Jint (#1571).
@@ -154,8 +160,18 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
-    // The WebAssembly API of a window, worker or worklet realm with the host's WebAssembly engine; null otherwise.
-    private readonly WasmBindings? _wasm;
+    // The WebAssembly API of a window, worker or worklet realm with the host's WebAssembly engine, once installed; null otherwise.
+    private WasmBindings? _wasm;
+
+    /// <summary>The WebAssembly API, installed now if it is still pending (#1623): null without the host's engine.</summary>
+    private WasmBindings? WasmApi
+    {
+        get
+        {
+            _ = GlobalObject.GetOwn("WebAssembly");
+            return _wasm;
+        }
+    }
 
     public JsObject ObjectPrototype { get; }
 
@@ -561,7 +577,8 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     // The IndexedDB bindings of a realm with a document: their open transactions end with the realm (#1565).
-    private readonly IndexedDbBindings? _indexedDb;
+    // Null until the page first reaches IndexedDB (#1623).
+    private IndexedDbBindings? _indexedDb;
 
     /// <summary>The realm's document is gone (<see cref="Dispose"/>): its bindings and natives no longer act (#1582).</summary>
     internal bool Disposed => _disposed;
@@ -801,7 +818,9 @@ internal sealed partial class Realm : IScriptRealm
     /// </summary>
     public object RunBindingScript(string text, string url, object[] arguments)
     {
-        // Evaluated as the tool evaluations are (the completion value, no CSP check: it is the engine's own script).
+        // Evaluated as the tool evaluations are (the completion value, no CSP check: it is the engine's own script). A binding
+        // group installed on first access (#1623) runs it inside the page's script: the setting up ends with the group.
+        var settingUp = _settingUp;
         _settingUp = true;
         ScriptError? error;
         object? value;
@@ -822,7 +841,7 @@ internal sealed partial class Realm : IScriptRealm
         }
         finally
         {
-            _settingUp = false;
+            _settingUp = settingUp;
         }
 
         return error is null ? value! : throw new InvalidOperationException($"{url}: {error.Message}");
