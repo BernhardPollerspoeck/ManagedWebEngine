@@ -745,4 +745,5 @@ dotnet-trace report <folder>/<workload>.nettrace topN -n 80 --inclusive
 - After the cut-off the runner's `layout()` after the first step called `document.elementFromPoint`, which Script.IL
   did not have (`Uncaught TypeError: document.elementFromPoint is not a function`, so the `NavigateToUS-sync-end` mark
   was missing). Fixed: `elementFromPoint` and `elementsFromPoint` in Script.IL, as in Jint (`WindowApiTests` runs the
-  hit test on both engines). The run afterwards got past it; within 90 s it did not report a result.
+  hit test on both engines). A whole run of the workload with only this fix was not made in the ticket; with the
+  chain cut off after 5 s the workload still needs the layouts to get faster (the ticket of the chain) to report a value.
